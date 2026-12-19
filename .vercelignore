@@ -1,6 +1,6 @@
 # The FastAPI backend ships as a Vercel Python function (api/index.py imports backend/).
 # Root main.py is only the local uvicorn runner; leaving it out also avoids FastAPI auto-detection.
-main.py
+/main.py
 __pycache__/
 .pytest_cache/
 backend/**/test_*.py
