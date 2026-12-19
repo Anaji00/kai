@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Beyond The Retreats | Newsletter & Press | KAI Wellness Retreats",
+  title: "Beyond The Retreats: Newsletter & Press",
   description:
     "Beyond The Retreats is the newsletter from Kareena and Armaan Islam—sharing reflections on wellness, gratitude, travel, press features, and early updates on upcoming KAI retreats.",
   alternates: {

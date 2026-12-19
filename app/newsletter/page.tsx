@@ -28,12 +28,23 @@ export const KAREENA_PRESS_ARTICLES: PressArticle[] = [
     id: "taw-future-leaders-watch-list",
     publication: "TravelAge West",
     date: "September 2026",
-    title: "5 Future Leaders to Watch List",
+    title: "Top 5 Future Leaders in Travel Watch List 2026",
     url: "https://www.travelagewest.com/Industry-Insight/Business-Features/future-leaders-in-travel-watch-list-2026",
     summary:
       "TravelAge West profiled Kareena on how her background in nursing, teaching yoga, and growing up in her family's 35-year-old agency, Grand Travel & Cruise, led to launching KAI Wellness Retreats.",
     quote:
       "As someone with a biracial background, I bring a 'melting pot' approach to relationships, allowing me to build trust and create meaningful client experiences across different cultures and communities.",
+  },
+  {
+    id: "travel-weekly-wellness-demand",
+    publication: "Travel Weekly",
+    date: "November 2026",
+    title: "The Growing Demand for Wellness Travel",
+    url: "https://www.travelweekly.com/Strategic-Content/the-growing-demand-for-wellness-travel-croatia",
+    summary:
+      "Travel Weekly asked advisors what wellness travel means now. Kareena explained how the pandemic changed the way people think about travel, and why taking care of yourself is part of how you live, not an extra.",
+    quote:
+      "Wellness travel has evolved from a specific type of trip into more of a mindset.",
   },
   {
     id: "taw-next-chapter-panel",
@@ -276,7 +287,7 @@ export default function BeyondTheRetreatsPage() {
         </article>
 
         {/* Other Articles Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {otherArticles.map((article) => (
             <article
               key={article.id}
