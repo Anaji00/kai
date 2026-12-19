@@ -123,7 +123,7 @@ function RetreatDetailTabs({ retreat }: { retreat: Retreat }) {
           <div className="space-y-6">
             <p className="text-sm leading-relaxed text-sage/85">{retreat.description}</p>
             <div>
-              <SectionHeading>Clinical & Somatic Core</SectionHeading>
+              <SectionHeading>Highlights</SectionHeading>
               <BulletList items={retreat.clinicalFocus} />
             </div>
             <div>
@@ -132,7 +132,7 @@ function RetreatDetailTabs({ retreat }: { retreat: Retreat }) {
             </div>
             {retreat.culturalIntegrations && retreat.culturalIntegrations.length > 0 && (
               <div>
-                <SectionHeading>Cultural Integrations</SectionHeading>
+                <SectionHeading>Local Culture</SectionHeading>
                 <BulletList items={retreat.culturalIntegrations} />
               </div>
             )}
@@ -225,7 +225,7 @@ export default function RetreatCard({ retreat, priority = false, isExpanded, ano
   const wasExpanded = useRef(false);
 
   const statusLabel = isCompleted
-    ? "Completed Sanctuary"
+    ? "Completed"
     : isComingSoon
     ? "Coming Soon"
     : `${retreat.spotsRemaining} spots left`;
@@ -387,7 +387,7 @@ export default function RetreatCard({ retreat, priority = false, isExpanded, ano
               <div className="space-y-2 border-t border-b border-sand-border/60 py-3.5">
                 <div className="flex items-center gap-2 text-xs font-medium text-olive">
                   <Sparkles className="h-3.5 w-3.5 text-terracotta" aria-hidden="true" />
-                  <span className="uppercase tracking-wider text-[10px]">Clinical & Somatic Core</span>
+                  <span className="uppercase tracking-wider text-[10px]">Highlights</span>
                 </div>
                 <ul className="space-y-1.5 text-xs text-sage/85">
                   {retreat.clinicalFocus.slice(0, 2).map((focus) => (

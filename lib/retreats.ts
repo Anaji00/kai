@@ -14,8 +14,8 @@ export const RETREATS: Retreat[] = [
     year: 2027,
     season: "Spring",
     duration: "5 Days / 4 Nights",
-    spotsTotal: 16,
-    spotsRemaining: 16,
+    spotsTotal: 14,
+    spotsRemaining: 14,
     investmentStarting: "$2,450",
     tagline: "Five days on Cozumel: reef-clear water, slow mornings, and a group that feels like old friends by the second dinner.",
     description: "Cozumel sits twelve miles off the Yucatán coast, ringed by the Mesoamerican Reef, the largest reef system in the Western Hemisphere. The Maya called it Cuzamil, the island of swallows, and women once crossed the channel by canoe to honor Ixchel, goddess of the moon and fertility. From April 1 – 5, 2027, it’s our home base. Mornings start with yoga facing the Caribbean. Days belong to the water: the starfish shallows of El Cielo, a long swim, or an afternoon nap in your ocean view suite. Evenings close with a sound bath at sunset and dinner with the group. Kareena and Armaan host the whole way through, so coming solo is easy. Full day-by-day itinerary coming soon.",
@@ -23,7 +23,7 @@ export const RETREATS: Retreat[] = [
       "Mornings with nowhere to be: yoga, coffee, and the Caribbean outside your suite",
       "Movement and breathwork led by Kareena Islam, BSN, RN, a certified yoga instructor, adjusted for every body and every level",
       "Recovery know-how from Ironman athlete Armaan Islam, whether you want to swim, stretch, or just walk the beach",
-      "Sixteen guests max. Small enough that you’ll know everyone’s name by the first dinner"
+      "Free time that’s actually free: snorkel, swim, or nap by the pool"
     ],
     somaticPractices: [
       "Sunrise yoga facing the water, for first-timers and regulars alike",
@@ -39,11 +39,10 @@ export const RETREATS: Retreat[] = [
       "San Miguel’s waterfront at dusk, then the town plaza, where locals gather and there’s often live music on Sunday nights"
     ],
     inclusions: [
-      "4 nights at Dreams Cape Cozumel",
-      "Room categories: Ocean View Double Suite or Ocean View Single Suite",
+      "4 nights in an ocean view suite at Dreams Cape Cozumel",
       "Excursion to El Cielo"
     ],
-    accommodations: "Ocean View Double Suite or Ocean View Single Suite at Dreams Cape Cozumel.",
+    accommodations: "Choose an Ocean View Double Suite or an Ocean View Single Suite.",
     roomLabels: {
       "private-suite": "Ocean View Single Suite (Single Occupancy)",
       "shared-luxury": "Ocean View Double Suite (Double Occupancy)",
@@ -59,37 +58,37 @@ export const RETREATS: Retreat[] = [
   {
     id: "puerto-vallarta-2027",
     slug: "puerto-vallarta-mexico-2027",
-    title: "Marival Harmony: Banderas Bay Somatic & Cultural Awakening",
+    title: "Marival Armony: Banderas Bay Retreat",
     destination: "Puerto Vallarta, Jalisco",
     country: "Mexico",
-    locationDetails: "Marival Armony (Harmony) Luxury Resort & Suites • Punta de Mita & Banderas Bay",
+    locationDetails: "Marival Armony Luxury Resort & Suites • Punta de Mita",
     dates: "January 28 – 31, 2027",
     startDate: "2027-01-28",
     endDate: "2027-01-31",
     year: 2027,
     season: "Winter",
     duration: "4 Days / 3 Nights",
-    spotsTotal: 16,
-    spotsRemaining: 16,
+    spotsTotal: 14,
+    spotsRemaining: 14,
     investmentStarting: "$2,450",
-    tagline: "The inaugural 2027 KAI retreat at Marival Armony — where your peace within blends with the pieces around on the Sierra Madre coast.",
-    description: "Our flagship First Retreat of 2027 at Marival Armony (Harmony) in Puerto Vallarta / Punta de Mita. Set where the emerald Sierra Madre Occidental mountains meet the tranquil sapphire waters of Banderas Bay, this 4-day sanctuary blends Kareena Islam's clinical somatic restoration and 432Hz crystal bowl acoustics with Armaan Islam's endurance recovery protocols and deep Jalisco cultural integration.",
+    tagline: "Four days on Banderas Bay, where the Sierra Madre runs down to the Pacific and humpback whales pass offshore in winter.",
+    description: "Marival Armony sits in Punta de Mita, on the north shore of Banderas Bay outside Puerto Vallarta. The mountains come right down to the water here, and late January is peak season for humpback whales in the bay. Expect sunrise yoga by the ocean, evening sound baths, Jalisco cooking, and plenty of quiet time, with Kareena and Armaan hosting throughout. Details are still coming together; join the waitlist to hear first.",
     clinicalFocus: [
       "A winter break with morning sunshine and time by the Pacific",
       "Crystal singing bowls and ocean sounds that can help you unwind",
-      "Endurance recovery & metabolic restoration co-designed with Ironman athlete Armaan Islam & nurse clinician Kareena Islam, BSN, RN"
+      "Recovery tips from Ironman finisher Armaan Islam and nurse Kareena Islam, BSN, RN"
     ],
     somaticPractices: [
-      "Sunrise oceanfront anatomical alignment vinyasa overlooking Banderas Bay",
-      "Evening 432Hz crystal singing bowl sound bath on the Marival Harmony ocean terrace",
-      "Melange World Spa thermal hydrotherapy & Mexican herbal steam ritual",
-      "Endurance breathwork, HRV pacing, and myofascial release for high-performing professionals"
+      "Sunrise yoga overlooking Banderas Bay",
+      "Evening crystal singing bowl sound bath on the ocean terrace",
+      "Spa time: thermal pools and a Mexican herbal steam",
+      "Breathwork and stretching for travel-tired bodies"
     ],
     culturalIntegrations: [
-      "Wixárika (Huichol) sacred beadwork & ancestral storytelling dialogue with local Sierra Madre artisans",
-      "Cacao & copal intention ceremony honoring coastal Jalisco Indigenous traditions",
-      "Regional Nayarit & Jalisco sea-to-table healing gastronomy featuring heritage corn, Pacific catch, and anti-inflammatory botanicals",
-      "Guided coastal ecology walk & Banderas Bay humpback whale migration observation (peak late-January season)"
+      "Huichol (Wixárika) beadwork with local artisans, and the stories behind the patterns",
+      "A cacao ceremony drawing on coastal Jalisco traditions",
+      "Jalisco and Nayarit cooking: heirloom corn, Pacific seafood, and regional herbs",
+      "A guided nature walk and whale watching on the bay"
     ],
     weatherProfile: {
       targetWindow: "January 28 – 31 (Peak Dry Winter Season)",
@@ -103,33 +102,33 @@ export const RETREATS: Retreat[] = [
       rainDays: "0.8 days / month (3% daily rain probability)",
       uvIndex: "8 (High midday solar index; gentle morning/late-afternoon rays)",
       climateClassification: "Tropical Savanna (Aw) — Dry Winter Microclimate",
-      climateSummary: "Late January is the statistical pinnacle of Puerto Vallarta's climate calendar: crystal-clear azure skies, warm 81°F (27°C) afternoons tempered by gentle onshore Pacific thermal breezes, zero tropical storm activity, and crisp 63°F (17°C) evenings ideal for outdoor sound baths and deep sleep.",
+      climateSummary: "Late January is one of the best times to visit Puerto Vallarta: clear skies, warm 81°F (27°C) afternoons with a sea breeze, almost no rain, and cool 63°F (17°C) evenings that are perfect for sound baths outside.",
       historicalPattern: "Based on 30-year NOAA & SMN (Servicio Meteorológico Nacional) station norms for Licenciado Gustavo Díaz Ordaz (PVR) & Punta de Mita (1995–2025): Jan 28–31 averages 9.5 hours of daily sunshine, 8–12 mph afternoon WSW sea breezes, dew points near 59°F (low mugginess), and calm morning bay swells.",
-      weatherModelNote: "ECMWF & GFS seasonal ensemble climatology models indicate stable high-pressure ridging over western Mexico during late January, producing predictable diurnal land-sea breeze cycles and optimal barometric stability (~1015 hPa) for autonomic nervous system regulation.",
+      weatherModelNote: "High pressure usually settles over western Mexico in late January, which means steady weather, calm mornings, and a reliable afternoon sea breeze.",
       whatToWear: {
         morningPractice: "Moisture-wicking yoga layers with a light breathable bamboo or linen wrap for the crisp 64°F (18°C) 7:00 AM sunrise breeze.",
         daytimeExcursion: "Sun-protective UPF linen shirt, breathable resort shorts or flowy maxi dress, polarized sunglasses, and wide-brim hat for 81°F sunshine.",
-        eveningDining: "Elevated coastal resort casual — lightweight cashmere pashmina, linen trousers or silk dress for 65°F oceanfront evenings."
+        eveningDining: "Resort casual: linen trousers or a light dress, plus a wrap for 65°F evenings by the water."
       },
       whatToPack: [
-        "2–3 sets of breathable yoga & somatic movement attire",
+        "2–3 breathable yoga outfits",
         "1 light cardigan, kimono, or cashmere wrap for evening sound baths & coastal breezes",
-        "2 swimsuits for Marival Harmony infinity pools, Melange Spa hydrotherapy & Banderas Bay immersion",
+        "2 swimsuits for the pools, the spa, and the ocean",
         "Reef-safe mineral sunscreen (SPF 30+), polarized sunglasses, and wide-brim sun hat",
         "Supportive walking sandals and slip-on beach footwear",
         "Valid passport (with 6+ months validity) and reusable insulated water bottle"
       ]
     },
     inclusions: [
-      "3 nights luxury all-inclusive oceanfront or lush botanical suite accommodations at Marival Armony (Harmony) Resort & Suites",
-      "All gourmet farm-and-sea-to-table meals, organic cold-pressed juices, and zero-proof botanical elixirs",
-      "Daily sunrise somatic vinyasa, pranayama, and sunset 432Hz crystal bowl sound baths led by Kareena Islam, BSN, RN, RYT",
-      "Endurance recovery, metabolic longevity & nervous-system resilience workshop with Co-Founder & Ironman Athlete Armaan Islam",
-      "Jalisco cultural experiences: Wixárika artisan cultural exchange & sacred coastal cacao ceremony",
-      "VIP roundtrip private transfers from Puerto Vallarta International Airport (PVR) coordinated by Grand Travel & Cruise",
-      "Signature KAI restorative welcome kit (somatic eye pillow, electrolytes, herbal tinctures, custom grounding journal)"
+      "3 nights all-inclusive at Marival Armony in an ocean view or garden suite",
+      "All meals and drinks, including fresh juices and alcohol-free options",
+      "Daily sunrise yoga, breathwork, and sunset sound baths led by Kareena Islam, BSN, RN, RYT",
+      "A recovery workshop with Armaan Islam, Ironman finisher",
+      "A Huichol artisan visit and a cacao ceremony",
+      "Private round-trip transfers from Puerto Vallarta airport (PVR), arranged by Grand Travel & Cruise",
+      "A KAI welcome kit: eye pillow, electrolytes, herbal tinctures, and a journal"
     ],
-    accommodations: "Luxury ocean-view and Sierra Madre botanical suites at Marival Armony (Harmony) featuring private balconies, rainfall showers, organic bath amenities, and serene adults-oriented relaxation zones.",
+    accommodations: "Ocean view and garden suites at Marival Armony, with private balconies, rainfall showers, and quiet adults-only areas.",
     heroImage: "https://images.unsplash.com/photo-1512813195386-6cf811ad3542?auto=format&fit=crop&w=1600&q=85",
     gallery: [
       "https://images.unsplash.com/photo-1512813195386-6cf811ad3542?auto=format&fit=crop&w=1000&q=80",
@@ -139,41 +138,41 @@ export const RETREATS: Retreat[] = [
     schedule: [
       {
         day: "Day 1 • Jan 28",
-        title: "Arrival in Banderas Bay & Somatic Unwinding",
+        title: "Arrival & Unwinding",
         highlights: [
-          "VIP pickup at Puerto Vallarta Airport (PVR) & private coastal transfer to Marival Armony",
-          "Welcome hibiscus-electrolyte elixir & suite check-in",
-          "Sunset oceanfront restorative Yin & travel decompression flow with Kareena Islam",
-          "Cacao intention ceremony & coastal Jalisco welcome dinner under the palms"
+          "Private pickup at the airport and transfer to Marival Armony",
+          "Welcome drink and suite check-in",
+          "Sunset restorative yin with Kareena to shake off the travel day",
+          "Cacao ceremony and welcome dinner under the palms"
         ]
       },
       {
         day: "Day 2 • Jan 29",
-        title: "Peace Within & The Pieces Around: Movement & Culture",
+        title: "Movement & Culture",
         highlights: [
-          "Sunrise anatomical vinyasa & vagal breathwork overlooking Banderas Bay (whale sightings common)",
-          "Founders Seminar with Kareena & Armaan: Clinical Somatics Meets Ironman Endurance Recovery",
-          "Wixárika (Huichol) cultural integration & Melange Spa thermal hydrotherapy circuit",
-          "Starlight 432Hz crystal singing bowl sound bath on the ocean terrace"
+          "Sunrise yoga and breathwork over the bay (whales are often spotted)",
+          "Talk with Kareena & Armaan: what nursing and Ironman training taught them about rest",
+          "Huichol artisan visit, then an afternoon at the spa",
+          "Sound bath under the stars"
         ]
       },
       {
         day: "Day 3 • Jan 30",
-        title: "Ocean Hydrotherapy, Sierra Madre Wisdom & Integration",
+        title: "Ocean & Mountains",
         highlights: [
-          "Morning coastal mobility, myofascial release & guided ocean immersion",
-          "Culinary masterclass: Anti-inflammatory Mexican heritage botanicals & coastal nutrition",
-          "1-on-1 somatic & lifestyle integration check-ins with Kareena and Armaan",
-          "Golden hour farewell banquet & closing acoustic sound ceremony"
+          "Morning stretching and a guided ocean swim",
+          "Cooking class: Mexican heritage ingredients and coastal dishes",
+          "1-on-1 check-ins with Kareena and Armaan",
+          "Farewell dinner at golden hour and a closing sound bath"
         ]
       },
       {
         day: "Day 4 • Jan 31",
         title: "Renewal & Return",
         highlights: [
-          "Sunrise gratitude meditation & circadian anchoring protocol for home",
-          "Nourishing oceanfront farewell brunch",
-          "Private chauffeured transfers to Puerto Vallarta International Airport (PVR)"
+          "Sunrise gratitude meditation, plus a simple routine to take home",
+          "Farewell brunch by the ocean",
+          "Private transfers back to the airport"
         ]
       }
     ],
@@ -183,11 +182,11 @@ export const RETREATS: Retreat[] = [
   {
     id: "riviera-2026",
     slug: "riviera-maya-mexico-2026",
-    title: "KAI Fall Retreat: Oceanfront Autonomic Reset",
+    title: "KAI Fall Retreat: Riviera Maya",
     destination: "Riviera Maya, Quintana Roo",
     country: "Mexico",
-    locationDetails: "El Dorado Seaside Palms Adults-Only Sanctuary • Previously Completed Retreat",
-    dates: "Previously Completed Sanctuary",
+    locationDetails: "El Dorado Seaside Palms • Adults-only",
+    dates: "Fall",
     startDate: "2024-10-01",
     endDate: "2024-10-04",
     year: 2024,
@@ -196,22 +195,22 @@ export const RETREATS: Retreat[] = [
     spotsTotal: 16,
     spotsRemaining: 0,
     investmentStarting: "$1,850",
-    tagline: "Adults-only oceanfront luxury, nervous system decompression, crystal sound baths, and turquoise calm.",
-    description: "Our completed Caribbean coast retreat at the secluded palms of El Dorado Seaside Palms. Held as an intimate restorative sanctuary blending Mayan coastal botanicals with crystal sound baths, morning vinyasa, and nervous system renewal.",
+    tagline: "An adults-only beach, crystal sound baths, and four days of turquoise water.",
+    description: "Our fall retreat at El Dorado Seaside Palms, an adults-only resort on a quiet stretch of the Riviera Maya. Four days of sunrise yoga, crystal sound baths, Maya-inspired food, and a lot of rest.",
     clinicalFocus: [
-      "Rapid acute nervous system reset before end-of-year burnout",
-      "Restoration of natural circadian sleep markers via oceanfront sunrise exposure",
+      "A real break before the end-of-year rush",
+      "Early mornings and sunrise on the beach to help reset your sleep",
       "Beach time, saltwater, and guided breathing"
     ],
     somaticPractices: [
-      "Oceanfront sunrise vinyasa & alignment yoga",
-      "Signature crystal singing bowl sound bath sessions",
-      "Pranayama & evening restorative Yin",
-      "Beachfront somatic meditation and journal inquiry"
+      "Sunrise yoga by the ocean",
+      "Crystal singing bowl sound baths",
+      "Breathwork and evening restorative yin",
+      "Quiet meditation and journaling on the beach"
     ],
     culturalIntegrations: [
-      "Yucatán Melipona honey & Mayan botanical culinary infusions",
-      "Caribbean sunrise gratitude & coastal sound resonance circle"
+      "Yucatán Melipona honey and Maya-inspired dishes",
+      "A sunrise gratitude circle on the beach"
     ],
     weatherProfile: {
       targetWindow: "Caribbean Coastal Window",
@@ -231,7 +230,7 @@ export const RETREATS: Retreat[] = [
       whatToWear: {
         morningPractice: "Light moisture-wicking yoga tank and shorts.",
         daytimeExcursion: "Swimwear, linen cover-up, and sun hat.",
-        eveningDining: "Tropical resort elegant — airy linen or cotton attire."
+        eveningDining: "Resort casual: airy linen or cotton."
       },
       whatToPack: [
         "Breathable yoga sets and swimwear",
@@ -240,13 +239,13 @@ export const RETREATS: Retreat[] = [
       ]
     },
     inclusions: [
-      "3 nights in a luxury oceanfront suite at adults-only El Dorado Seaside Palms (preferred host agency rates)",
-      "Gourmet culinary experiences and restorative botanicals crafted with local Mexican ingredients",
-      "Daily sunrise yoga, breathwork, and crystal singing bowl sessions led by Kareena Islam",
-      "Round-trip Cancun (CUN) airport private chauffeured transfers and flight monitoring by Grand Travel & Cruise",
-      "KAI travel wellness kit & personalized clinical grounding journal"
+      "3 nights in an oceanfront suite at adults-only El Dorado Seaside Palms",
+      "Meals made with local Mexican ingredients",
+      "Daily sunrise yoga, breathwork, and sound baths led by Kareena Islam",
+      "Private round-trip transfers from Cancún airport (CUN), with flight tracking by Grand Travel & Cruise",
+      "A KAI wellness kit and journal"
     ],
-    accommodations: "Oceanfront luxury suites with private swim-up access or ocean-view balconies, hydro-massage tubs, and 24-hour room service.",
+    accommodations: "Suites with swim-up access or ocean view balconies, hydro-massage tubs, and 24-hour room service.",
     heroImage: "https://images.unsplash.com/photo-1749147074412-9b9d8249ad30?auto=format&fit=crop&w=1600&q=85",
     gallery: [
       "https://images.unsplash.com/photo-1749147074412-9b9d8249ad30?auto=format&fit=crop&w=1000&q=80",
@@ -257,22 +256,22 @@ export const RETREATS: Retreat[] = [
       {
         day: "Day 1",
         title: "Arrive & Exhale",
-        highlights: ["Cancun VIP airport pickup", "Oceanfront welcome & grounding mocktail reception", "Sunset restorative Yin to release travel stiffness", "Private oceanfront dinner"]
+        highlights: ["Airport pickup in Cancún", "Welcome mocktails by the beach", "Sunset restorative yin to stretch out the travel day", "Private dinner on the sand"]
       },
       {
         day: "Day 2",
         title: "Sound Bath & Nervous System Reset",
-        highlights: ["Morning sunrise ocean yoga", "Talk with Kareena: How Rest Works", "Signature crystal singing bowl sound bath experience", "Free afternoon for beach lounging and spa hydrotherapy"]
+        highlights: ["Sunrise yoga by the water", "Talk with Kareena: How Rest Works", "Crystal singing bowl sound bath", "Free afternoon for the beach or the spa"]
       },
       {
         day: "Day 3",
-        title: "Somatic Flow & Inner Harmony",
-        highlights: ["Dynamic alignment vinyasa", "Breathwork workshop for anxiety relief", "Evening beachfront sound journey under the palms", "Celebratory group dinner"]
+        title: "Flow & Breath",
+        highlights: ["Vinyasa flow", "Breathwork workshop for stress", "Evening sound bath under the palms", "Group dinner to celebrate"]
       },
       {
         day: "Day 4",
         title: "Renewal & Return",
-        highlights: ["Closing gratitude circle on the sand", "Oceanfront breakfast", "Transfers to Cancun airport"]
+        highlights: ["Closing gratitude circle on the sand", "Breakfast by the ocean", "Transfers to Cancún airport"]
       }
     ],
     featured: true,

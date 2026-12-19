@@ -4,9 +4,9 @@ import { Loader2 } from "lucide-react";
 import BookingForm from "./BookingForm";
 
 export const metadata: Metadata = {
-  title: "Reserve Your Sanctuary | KAI",
+  title: "Reserve Your Spot",
   description:
-    "Reserve your place in a KAI Wellness Retreat in Puerto Vallarta or inquire about private group sanctuaries. Thoughtfully curated by Kareena and Armaan Islam.",
+    "Reserve your place on a KAI Wellness Retreat in Cozumel or Puerto Vallarta, or ask about a private group retreat with Kareena and Armaan Islam.",
   alternates: {
     canonical: "https://kaiwellnessretreats.com/book",
   },
@@ -90,10 +90,10 @@ export default function BookPage() {
         {/* Page Header */}
         <div className="text-center max-w-3xl mx-auto space-y-3">
           <h1 className="font-serif text-4xl sm:text-6xl text-sage font-light tracking-tight">
-            Sanctuary Reservation
+            Reserve Your Spot
           </h1>
           <p className="text-sm sm:text-base text-sage/80 font-light leading-relaxed">
-            Begin your journey toward deep nervous system relaxation and renewal. Each reservation inquiry is personally reviewed by founder Kareena Islam.
+            Tell us a little about yourself, and Kareena will get back to you personally.
           </p>
         </div>
 
@@ -103,7 +103,7 @@ export default function BookPage() {
             <div className="flex h-64 items-center justify-center">
               <div className="flex items-center gap-3 text-sage">
                 <Loader2 className="h-6 w-6 animate-spin text-terracotta" />
-                <span className="font-serif text-lg">Preparing Sanctuary Details...</span>
+                <span className="font-serif text-lg">Loading...</span>
               </div>
             </div>
           }

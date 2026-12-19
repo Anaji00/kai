@@ -97,7 +97,7 @@ export default function FlightConciergeModal({
                   Grand Travel & Cruise Flight Desk
                 </span>
                 <h3 className="font-serif text-2xl sm:text-3xl text-sage font-light mt-0.5">
-                  VIP Flight & Transfer Coordination
+                  Flights & Airport Transfers
                 </h3>
               </div>
               <button
@@ -220,7 +220,7 @@ export default function FlightConciergeModal({
                           {r.destination} ({r.dates})
                         </option>
                       ))}
-                      <option value="custom">Bespoke Private Group</option>
+                      <option value="custom">Private Group</option>
                     </select>
                   </div>
                 </div>

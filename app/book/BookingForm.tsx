@@ -186,10 +186,10 @@ export default function BookingForm() {
         <div className="rounded-2xl border border-sand-border bg-sand/40 p-4 space-y-2 text-xs text-sage/80">
           <div className="flex items-center gap-2 font-medium text-sage">
             <ShieldCheck className="h-4 w-4 text-olive shrink-0" />
-            <span>Direct Founders Review</span>
+            <span>Read by Kareena &amp; Armaan</span>
           </div>
           <p className="text-[11px] leading-relaxed text-sage/75">
-            Every inquiry is sent directly to <strong>kareena@grandtravelcruise.com</strong> &amp; <strong>armaan@grandtravelcruise.com</strong> for personal review by Kareena and Armaan.
+            No call centers or bots: Kareena and Armaan read and answer every inquiry themselves.
           </p>
         </div>
 
@@ -211,12 +211,12 @@ export default function BookingForm() {
               </span>
             </div>
             <span className="rounded-full bg-sand px-2.5 py-0.5 text-[10px] font-medium text-olive border border-sand-border">
-              Premier Host Agency
+              Our Travel Agency
             </span>
           </div>
           <p className="text-[11px] leading-relaxed text-sage/80">
-            Need preferred group air rates, lie-flat seating, or private tarmac SUV transfer coordination to{" "}
-            <strong>{selectedRetreat ? selectedRetreat.destination : "your sanctuary"}</strong>?
+            Need help with flights or airport transfers to{" "}
+            <strong>{selectedRetreat ? selectedRetreat.destination : "your retreat"}</strong>? Our travel team can book them for you.
           </p>
           <button
             type="button"
@@ -224,7 +224,7 @@ export default function BookingForm() {
             className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-sand-border bg-sand hover:bg-sand-muted px-4 py-2.5 text-xs font-medium uppercase tracking-wider text-sage transition-all"
           >
             <Plane className="h-3.5 w-3.5 text-terracotta" />
-            <span>Open VIP Flight &amp; Transfer Concierge</span>
+            <span>Get Help With Flights</span>
           </button>
         </div>
       </div>
@@ -303,10 +303,10 @@ export default function BookingForm() {
             >
               <div className="mb-8 space-y-2">
                 <span className="text-xs uppercase tracking-[0.2em] font-semibold text-olive">
-                  Sanctuary Reservation &amp; Liability Waiver
+                  Reservation Inquiry
                 </span>
                 <h2 className="font-serif text-3xl sm:text-4xl text-sage font-light">
-                  Reserve Your Sanctuary Place
+                  Reserve Your Place
                 </h2>
                 <p className="text-xs sm:text-sm text-sage/75 leading-relaxed">
                   Complete your inquiry below. Your submission is sent directly to{" "}
@@ -329,7 +329,7 @@ export default function BookingForm() {
                 {/* 1. Sanctuary Selection */}
                 <div className="space-y-2">
                   <label htmlFor="retreatId" className="block text-xs uppercase tracking-wider font-semibold text-sage">
-                    Select Sanctuary <span className="text-terracotta">*</span>
+                    Choose a Retreat <span className="text-terracotta">*</span>
                   </label>
                   <select
                     id="retreatId"
@@ -345,7 +345,7 @@ export default function BookingForm() {
                           : `${r.destination} (${r.dates}) — ${r.title}`}
                       </option>
                     ))}
-                    <option value="custom">Bespoke / Private Group Inquiry</option>
+                    <option value="custom">Private Group Inquiry</option>
                   </select>
                   {state.errors?.retreatId && (
                     <p className="text-[11px] text-terracotta">{state.errors.retreatId[0]}</p>
@@ -438,7 +438,7 @@ export default function BookingForm() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <label htmlFor="movementExperience" className="block text-xs uppercase tracking-wider font-semibold text-sage">
-                      Movement &amp; Endurance Experience <span className="text-terracotta">*</span>
+                      Yoga Experience <span className="text-terracotta">*</span>
                     </label>
                     <select
                       id="movementExperience"
@@ -446,10 +446,10 @@ export default function BookingForm() {
                       defaultValue="all-levels"
                       className="w-full rounded-2xl border border-sand-border bg-sand/40 px-4 py-3 text-xs text-sage focus:border-olive focus:outline-none focus:ring-1 focus:ring-olive transition-colors"
                     >
-                      <option value="all-levels">All Levels (Balanced Somatic &amp; Mobility)</option>
-                      <option value="gentle-beginner">Beginner (Gentle, Restorative Focus)</option>
-                      <option value="experienced">Consistent Practice (Vinyasa / Yin / Endurance)</option>
-                      <option value="healing-injury">Recovering from physical strain or injury</option>
+                      <option value="all-levels">Some experience</option>
+                      <option value="gentle-beginner">Beginner</option>
+                      <option value="experienced">I practice regularly</option>
+                      <option value="healing-injury">Recovering from an injury</option>
                     </select>
                   </div>
 
@@ -465,7 +465,7 @@ export default function BookingForm() {
                     >
                       <option value="yes-valid-6mo">Valid for 6+ months from retreat date</option>
                       <option value="renewal-in-progress">Renewal currently in progress</option>
-                      <option value="need-assistance">Need Grand Travel passport expedited assistance</option>
+                      <option value="need-assistance">I need help renewing my passport quickly</option>
                     </select>
                   </div>
                 </div>
@@ -487,7 +487,7 @@ export default function BookingForm() {
                 {/* 6. Intentions for Renewal */}
                 <div className="space-y-2">
                   <label htmlFor="intentions" className="block text-xs uppercase tracking-wider font-semibold text-sage">
-                    Your Personal Intention for this Sanctuary
+                    What Are You Hoping to Get From This Retreat?
                   </label>
                   <textarea
                     id="intentions"
@@ -512,10 +512,10 @@ export default function BookingForm() {
 
                   <div className="max-h-28 overflow-y-auto rounded-xl border border-sand-border bg-linen p-3 text-[11px] text-sage/75 leading-relaxed space-y-1.5">
                     <p>
-                      <strong>Assumption of Risk &amp; Release of Liability for Potential Injuries:</strong> By participating in KAI Wellness Retreats programming—including yoga, somatic movement, breathwork, 432Hz sound baths, thermal hydrotherapy, endurance mobility sessions, ocean/water excursions, and international travel coordinated with Grand Travel &amp; Cruise—I acknowledge that physical movement and travel carry inherent risks of potential physical or musculoskeletal injury, illness, or property loss.
+                      <strong>Assumption of Risk &amp; Release of Liability for Potential Injuries:</strong> By participating in KAI Wellness Retreats programming, including yoga, breathwork, sound baths, spa and water activities, excursions, and international travel coordinated with Grand Travel &amp; Cruise, I acknowledge that physical movement and travel carry inherent risks of potential physical or musculoskeletal injury, illness, or property loss.
                     </p>
                     <p>
-                      I confirm that I am medically fit to participate or will disclose any physical limitations to Kareena Islam, BSN, RN prior to movement sessions. I hereby voluntarily assume all risks and release, waive, and hold harmless KAI Wellness Retreats, Grand Travel &amp; Cruise, Kareena Islam, Armaan Islam, and partner resorts (including Marival Armony) from liability for any potential injuries to the fullest extent permitted by law.
+                      I confirm that I am medically fit to participate or will disclose any physical limitations to Kareena Islam, BSN, RN prior to movement sessions. I hereby voluntarily assume all risks and release, waive, and hold harmless KAI Wellness Retreats, Grand Travel &amp; Cruise, Kareena Islam, Armaan Islam, and partner resorts (including Dreams Cape Cozumel and Marival Armony) from liability for any potential injuries to the fullest extent permitted by law.
                     </p>
                   </div>
 
@@ -530,7 +530,7 @@ export default function BookingForm() {
                       className="mt-0.5 h-4 w-4 rounded border-sand-border text-sage focus:ring-olive accent-sage"
                     />
                     <span className="leading-relaxed">
-                      <strong>I agree to the Liability Waiver for Potential Injuries:</strong> I have read and accept the Release of Liability, Assumption of Risk, and Somatic Wellness Disclaimer above. <span className="text-terracotta">*</span>
+                      <strong>I agree to the Liability Waiver for Potential Injuries:</strong> I have read and accept the Release of Liability, Assumption of Risk, and Wellness Disclaimer above. <span className="text-terracotta">*</span>
                     </span>
                   </label>
                   {state.errors?.waiverAccepted && (
@@ -588,11 +588,6 @@ export default function BookingForm() {
                   )}
                 </button>
 
-                <p className="text-center text-[10px] text-sage/65">
-                  Inquiries route simultaneously to{" "}
-                  <strong>kareena@grandtravelcruise.com</strong> &amp;{" "}
-                  <strong>armaan@grandtravelcruise.com</strong> • Grand Travel &amp; Cruise
-                </p>
               </form>
             </motion.div>
           )}

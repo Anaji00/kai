@@ -264,7 +264,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                 </span>
               ) : (
                 <span className="rounded-full bg-terracotta px-3.5 py-1 text-xs font-semibold text-linen shadow">
-                  Next Retreat • {retreat.spotsRemaining} of {retreat.spotsTotal} spots left
+                  Next Retreat
                 </span>
               )}
             </div>
@@ -310,7 +310,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
           <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-1 text-center sm:text-left">
             <div className="flex items-center justify-center sm:justify-start gap-2 text-olive text-xs font-medium">
               <ShieldCheck className="h-4 w-4" />
-              <span>Starting Tier</span>
+              <span>Starting From</span>
             </div>
             <p className="font-serif text-lg text-sage font-normal">
               {retreat.investmentStarting}
@@ -328,7 +328,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                 Where Your Peace Within Can Blend With The Pieces Around
               </span>
               <h2 className="font-serif text-3xl sm:text-4xl text-sage font-light">
-                The Essence of This Sanctuary
+                About This Retreat
               </h2>
               <p className="text-sm sm:text-base leading-relaxed text-sage/85 font-light">
                 {retreat.description}
@@ -341,13 +341,13 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                 <div className="space-y-2">
                   <span className="text-xs uppercase tracking-[0.2em] text-terracotta font-semibold flex items-center gap-1.5">
                     <Globe2 className="h-4 w-4 text-terracotta" />
-                    Authentic Cultural Integrations
+                    Local Culture
                   </span>
                   <h3 className="font-serif text-2xl sm:text-3xl text-sage font-normal">
-                    Blending Inner Stillness With Regional Heritage
+                    Beyond the Resort
                   </h3>
                   <p className="text-xs sm:text-sm text-sage/75 font-light">
-                    At KAI Wellness Retreats, your peace within blends with the cultural, botanical, and ancestral pieces around you.
+                    Food, history, and places worth leaving your sun lounger for.
                   </p>
                 </div>
 
@@ -370,10 +370,10 @@ export default async function RetreatDetailPage({ params }: PageProps) {
               <div className="space-y-2">
                 <span className="text-xs uppercase tracking-[0.2em] text-olive font-semibold flex items-center gap-1.5">
                   <Sparkles className="h-3.5 w-3.5 text-terracotta" />
-                  Evidence-Based Grounding
+                  Rest & Recovery
                 </span>
                 <h3 className="font-serif text-2xl sm:text-3xl text-sage font-normal">
-                  The Restorative & Endurance Science Behind This Journey
+                  What Your Days Feel Like
                 </h3>
               </div>
 
@@ -391,10 +391,10 @@ export default async function RetreatDetailPage({ params }: PageProps) {
             {retreat.somaticPractices.length > 0 && (
             <section className="space-y-6">
               <span className="text-xs uppercase tracking-[0.25em] text-terracotta font-semibold">
-                Somatic Immersion
+                Daily Practice
               </span>
               <h3 className="font-serif text-2xl sm:text-3xl text-sage font-light">
-                Daily Somatic Movement & Sound Journeys
+                Yoga, Breathwork & Sound Baths
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {retreat.somaticPractices.map((practice, idx) => (
@@ -416,10 +416,10 @@ export default async function RetreatDetailPage({ params }: PageProps) {
             {/* 6. Photo Gallery Showcase */}
             <section className="space-y-6">
               <span className="text-xs uppercase tracking-[0.25em] text-olive font-semibold">
-                Visual Sanctuary
+                Photos
               </span>
               <h3 className="font-serif text-2xl sm:text-3xl text-sage font-light">
-                Sanctuary Accommodations & Surroundings
+                Where You’ll Stay
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {retreat.gallery.map((imgUrl, idx) => (
@@ -438,7 +438,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                 ))}
               </div>
               <p className="text-xs sm:text-sm text-sage/80 leading-relaxed bg-sand/40 rounded-2xl p-4 border border-sand-border/70">
-                <strong className="text-sage">Estate Accommodations: </strong>
+                <strong className="text-sage">Rooms: </strong>
                 {retreat.accommodations}
               </p>
             </section>
@@ -448,7 +448,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
             <section className="space-y-6">
               <div className="space-y-2">
                 <span className="text-xs uppercase tracking-[0.25em] text-terracotta font-semibold">
-                  Intention & Rhythm
+                  Day by Day
                 </span>
                 <h3 className="font-serif text-2xl sm:text-3xl text-sage font-light">
                   Daily Schedule
@@ -484,10 +484,10 @@ export default async function RetreatDetailPage({ params }: PageProps) {
             {/* 8. Inclusions & Amenities */}
             <section className="space-y-6">
               <span className="text-xs uppercase tracking-[0.25em] text-olive font-semibold">
-                Complete Transparency
+                Included
               </span>
               <h3 className="font-serif text-2xl sm:text-3xl text-sage font-light">
-                What Is Included in Your Investment
+                What Your Price Covers
               </h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -507,13 +507,13 @@ export default async function RetreatDetailPage({ params }: PageProps) {
             <section className="rounded-3xl border border-sand-border bg-sand/40 p-6 sm:p-8 space-y-4">
               <div className="flex items-center gap-2 text-xs uppercase tracking-[0.2em] font-semibold text-olive">
                 <Compass className="h-4 w-4 text-terracotta" />
-                <span>The KAI Travel Insider Advantage</span>
+                <span>Travel, Handled</span>
               </div>
               <h3 className="font-serif text-2xl text-sage font-normal">
-                Backed by 35+ Years of Travel Expertise & Cultural Immersion
+                Backed by 35+ Years in Travel
               </h3>
               <p className="text-xs sm:text-sm text-sage/80 leading-relaxed font-light">
-                This sanctuary is orchestrated through <strong>Grand Travel & Cruise</strong> and co-led by <strong>Kareena Islam, BSN, RN, RYT</strong> (national <em>Future Leaders in Travel</em> Honoree) and <strong>Armaan Islam</strong> (Ironman Athlete & Chief Business Officer). With over 35 years of industry experience and longstanding travel partnerships, we take care of flights, accommodations, and ground transportation so you can simply enjoy the journey. All inquiries route directly to <strong>kareena@grandtravelcruise.com</strong> & <strong>armaan@grandtravelcruise.com</strong> for personal consultation.
+                <strong>Grand Travel & Cruise</strong>, our family’s agency, books your flights, room, and airport transfers. <strong>Kareena Islam, BSN, RN, RYT</strong> and <strong>Armaan Islam</strong> lead the retreat in person, so you deal with the same people from your first email to your flight home.
               </p>
             </section>
           </main>
@@ -523,7 +523,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
             <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-8 space-y-6 shadow-md">
               <div className="border-b border-sand-border pb-5 space-y-2">
                 <span className="text-[10px] uppercase tracking-[0.2em] font-semibold text-olive">
-                  {isCompleted ? "Past Investment" : isComingSoon ? "Projected Investment" : "Reservation Investment"}
+                  {isCompleted ? "Past Price" : isComingSoon ? "Expected Price" : "Price"}
                 </span>
                 <div className="flex items-baseline gap-2">
                   <span className="font-serif text-3xl sm:text-4xl font-medium text-sage">
@@ -537,8 +537,8 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                   {isCompleted
                     ? "This retreat has already taken place"
                     : isComingSoon
-                    ? "Coming Soon Placeholder • Priority Waitlist Open"
-                    : `${retreat.spotsRemaining} spots remaining • ${retreat.spotsTotal} total guests`}
+                    ? "Dates and details coming soon"
+                    : `${retreat.spotsRemaining} of ${retreat.spotsTotal} spots left`}
                 </p>
               </div>
 
@@ -557,10 +557,6 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                     <span>{retreat.weatherProfile.avgHighF}°F High / {retreat.weatherProfile.avgLowF}°F Low • Dry Season ({retreat.weatherProfile.oceanTempF}°F Ocean)</span>
                   </div>
                 )}
-                <div className="flex items-center gap-2.5">
-                  <Compass className="h-4 w-4 text-olive shrink-0" />
-                  <span>Logistics by Grand Travel & Cruise</span>
-                </div>
               </div>
 
               <Link
@@ -573,7 +569,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
 
               <div className="border-t border-sand-border pt-4 text-center space-y-2">
                 <p className="text-[11px] text-sage/70 leading-relaxed font-light">
-                  Every inquiry is routed directly to <strong>kareena@grandtravelcruise.com</strong> & <strong>armaan@grandtravelcruise.com</strong> for personal review and suite coordination.
+                  Questions? Email <strong>kareena@grandtravelcruise.com</strong> or <strong>armaan@grandtravelcruise.com</strong>.
                 </p>
                 <Link
                   href="/book?retreat=custom"
@@ -595,17 +591,17 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                     Grand Travel & Cruise Concierge
                   </span>
                   <span className="text-[10px] uppercase tracking-wider text-olive font-semibold">
-                    Best Industry Deals • Future Leaders in Travel
+                    Our family’s travel agency
                   </span>
                 </div>
               </div>
               <p className="text-[11px] text-sage/75 leading-relaxed">
-                Backed by over 35 years of industry experience and trusted partnerships, our travel team finds great value and handles every detail, from flights and airport transfers to authentic cultural experiences.
+                Our travel team finds good rates and handles the details, from flights and airport transfers to outings on the ground.
               </p>
               <div className="pt-2 border-t border-sand-border/60 flex flex-wrap gap-1.5 text-[10px] text-sage/70">
-                <span className="rounded-full bg-linen px-2 py-0.5 border border-sand-border/60">Zero-Friction Transit</span>
-                <span className="rounded-full bg-linen px-2 py-0.5 border border-sand-border/60">Cultural Immersion</span>
-                <span className="rounded-full bg-linen px-2 py-0.5 border border-sand-border/60">Best Contract Rates</span>
+                <span className="rounded-full bg-linen px-2 py-0.5 border border-sand-border/60">Flights & Transfers</span>
+                <span className="rounded-full bg-linen px-2 py-0.5 border border-sand-border/60">Local Outings</span>
+                <span className="rounded-full bg-linen px-2 py-0.5 border border-sand-border/60">Group Rates</span>
               </div>
             </div>
           </aside>

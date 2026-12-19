@@ -47,7 +47,7 @@ export default function Footer() {
             </p>
 
             <p className="text-xs leading-relaxed text-sage/75">
-              Restorative wellness retreats curated by Kareena Islam and Armaan Islam, with mindful movement, sound baths, cultural immersion, and travel planning powered by Grand Travel & Cruise.
+              Small wellness retreats led by Kareena Islam and Armaan Islam, with mindful movement, sound baths, cultural immersion, and travel planning powered by Grand Travel & Cruise.
             </p>
 
             {/* Social & Partner Badges */}
@@ -147,7 +147,7 @@ export default function Footer() {
               </li>
               <li>
                 <Link href="/about#cultural-integrations" className="hover:text-terracotta transition-colors">
-                  Cultural Integrations &amp; Promise
+                  Our Philosophy
                 </Link>
               </li>
               <li>
@@ -163,7 +163,7 @@ export default function Footer() {
               </li>
               <li>
                 <Link href="/book" className="hover:text-terracotta transition-colors">
-                  Sanctuary Reservations
+                  Reserve a Retreat
                 </Link>
               </li>
             </ul>
@@ -261,16 +261,12 @@ export default function Footer() {
         <div className="pt-8 flex flex-col md:flex-row items-center justify-between gap-6 text-[11px] text-sage/60 leading-relaxed">
           <div className="max-w-2xl">
             <p>
-              <strong className="font-medium text-sage/75">Clinical Somatics Notice:</strong> KAI Wellness Retreats provides restorative somatic movement, parasympathetic breathwork, and wellness guidance led by Kareena Islam. Programming is designed for nervous system restoration and stress alleviation; it is not a substitute for diagnostic medical care or acute clinical intervention.
+              <strong className="font-medium text-sage/75">Health note:</strong> KAI retreats offer yoga, breathwork, and wellness guidance led by Kareena Islam, BSN, RN. They are meant for rest and stress relief, and they are not a substitute for medical care.
             </p>
           </div>
           <div className="flex flex-col sm:flex-row items-center gap-4 text-center md:text-right shrink-0">
             <span>© {new Date().getFullYear()} KAI Wellness Retreats. All rights reserved.</span>
             <span>#LivingBIG • Be In Gratitude</span>
-            <span className="inline-flex items-center gap-1.5 text-[10px] text-sage/75">
-              <span className="h-1.5 w-1.5 rounded-full bg-olive animate-pulse" />
-              <span>Sanctuary Concierge Online</span>
-            </span>
           </div>
         </div>
       </div>

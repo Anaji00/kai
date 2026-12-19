@@ -72,15 +72,15 @@ const RECENT_NOTES = [
     title: "Bringing the Slowness Home",
     body: [
       "As a nurse, I spent years watching how easy it is to put everyone else first until you have nothing left in the tank. We tell ourselves we will slow down on vacation, or once work gets quieter, or after the next busy season passes.",
-      "When Armaan and I started KAI, we wanted our retreats to feel like a deep exhale—a place where you don't have to perform or keep up a schedule. Just as importantly, we wanted the simple habits we practice together by the ocean, like a few quiet minutes of breathing before the day starts or an evening walk without your phone, to feel doable once you're back home.",
+      "When Armaan and I started KAI, we wanted our retreats to feel like a deep exhale: a place where you don't have to perform or keep up a schedule. Just as importantly, we wanted the simple habits we practice together by the ocean, like a few quiet minutes of breathing before the day starts or an evening walk without your phone, to feel doable once you're back home.",
     ],
   },
   {
     label: "From Kareena & Armaan",
     title: "Why We Keep Our Groups Small",
     body: [
-      "Growing up in a family travel agency, we saw every kind of trip imaginable. The moments people talked about years later were rarely the biggest resorts or the busiest itineraries—they were the meals that stretched late into the evening and the strangers who became lifelong friends.",
-      "That is why we keep every KAI retreat to 12 to 14 guests. Whether we are in the Riviera Maya or gathering in Puerto Vallarta, a smaller table means nobody gets lost in the crowd. You can show up on your own or with someone you love and immediately feel part of the family.",
+      "Growing up in a family travel agency, we saw every kind of trip imaginable. The moments people talked about years later were rarely the biggest resorts or the busiest itineraries. They were the meals that stretched late into the evening and the strangers who became lifelong friends.",
+      "That is why every KAI retreat has just 14 guests available. Whether we are in the Riviera Maya or gathering in Puerto Vallarta, a smaller table means nobody gets lost in the crowd. You can show up on your own or with someone you love and immediately feel part of the family.",
     ],
   },
   {
@@ -88,7 +88,7 @@ const RECENT_NOTES = [
     title: "Rest Is Part of the Work",
     body: [
       "Training for an Ironman taught me that pushing harder only gets you so far. Real strength comes from how you recover, how you take care of your body between efforts, and the people who keep you grounded along the way.",
-      "Whether you are training for a race, caring for a family, or building a career, stepping away to reset isn't a luxury—it's what lets you show up fully for the things and people you love.",
+      "Whether you are training for a race, caring for a family, or building a career, stepping away to reset is what lets you show up fully for the things and people you love.",
     ],
   },
 ];
@@ -123,10 +123,10 @@ export default function BeyondTheRetreatsPage() {
 
             <div className="space-y-3 text-sm sm:text-base text-sage/85 leading-relaxed font-light max-w-xl">
               <p>
-                We believe wellness isn&rsquo;t just something you practice during a four-day retreat. It&rsquo;s something you carry home and share with the people around you.
+                We believe wellness isn&rsquo;t just something you practice during a retreat. It&rsquo;s something you carry home and share with the people around you.
               </p>
               <p>
-                <em>Beyond The Retreats</em> is our occasional letter where we share simple ways to slow down, stories from our travels, press features, and early word when new 12&ndash;14 guest retreat dates open.
+                <em>Beyond The Retreats</em> is our occasional letter where we share simple ways to slow down, stories from our travels, press features, and early word when new retreat dates open.
               </p>
             </div>
           </div>
@@ -139,7 +139,7 @@ export default function BeyondTheRetreatsPage() {
                   Stay in Touch
                 </h2>
                 <p className="text-xs text-sage/80 leading-relaxed">
-                  Written by Kareena and Armaan. Because our retreats are limited to 12 to 14 guests, we always share new dates with our email list first.
+                  Written by Kareena and Armaan. Each retreat has 14 guests available, so we always share new dates with our email list first.
                 </p>
               </div>
 

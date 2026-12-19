@@ -14,7 +14,7 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
         "year": 2027,
         "season": "Spring",
         "duration": "5 Days / 4 Nights",
-        "spotsTotal": 16,
+        "spotsTotal": 14,
         "investmentStarting": "$2,450",
         "tagline": "Five days on Cozumel: reef-clear water, slow mornings, and a group that feels like old friends by the second dinner.",
         "description": "Cozumel sits twelve miles off the Yucatán coast, ringed by the Mesoamerican Reef, the largest reef system in the Western Hemisphere. The Maya called it Cuzamil, the island of swallows, and women once crossed the channel by canoe to honor Ixchel, goddess of the moon and fertility. From April 1 – 5, 2027, it’s our home base. Mornings start with yoga facing the Caribbean. Days belong to the water: the starfish shallows of El Cielo, a long swim, or an afternoon nap in your ocean view suite. Evenings close with a sound bath at sunset and dinner with the group. Kareena and Armaan host the whole way through, so coming solo is easy. Full day-by-day itinerary coming soon.",
@@ -22,7 +22,7 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
             "Mornings with nowhere to be: yoga, coffee, and the Caribbean outside your suite",
             "Movement and breathwork led by Kareena Islam, BSN, RN, a certified yoga instructor, adjusted for every body and every level",
             "Recovery know-how from Ironman athlete Armaan Islam, whether you want to swim, stretch, or just walk the beach",
-            "Sixteen guests max. Small enough that you’ll know everyone’s name by the first dinner"
+            "Free time that’s actually free: snorkel, swim, or nap by the pool"
         ],
         "somaticPractices": [
             "Sunrise yoga facing the water, for first-timers and regulars alike",
@@ -38,11 +38,10 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
             "San Miguel’s waterfront at dusk, then the town plaza, where locals gather and there’s often live music on Sunday nights"
         ],
         "inclusions": [
-            "4 nights at Dreams Cape Cozumel",
-            "Room categories: Ocean View Double Suite or Ocean View Single Suite",
+            "4 nights in an ocean view suite at Dreams Cape Cozumel",
             "Excursion to El Cielo"
         ],
-        "accommodations": "Ocean View Double Suite or Ocean View Single Suite at Dreams Cape Cozumel.",
+        "accommodations": "Choose an Ocean View Double Suite or an Ocean View Single Suite.",
         "heroImage": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1600&q=85",
         "gallery": [
             "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1000&q=80"
@@ -50,24 +49,24 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
         "schedule": [],
         "featured": True,
         "status": "open",
-        "baseSpotsRemaining": 16
+        "baseSpotsRemaining": 14
     },
     {
         "id": "puerto-vallarta-2027",
         "slug": "puerto-vallarta-mexico-2027",
-        "title": "Marival Harmony: Banderas Bay Somatic & Cultural Awakening",
+        "title": "Marival Armony: Banderas Bay Retreat",
         "destination": "Puerto Vallarta, Jalisco",
         "country": "Mexico",
-        "locationDetails": "Marival Armony (Harmony) Luxury Resort & Suites • Punta de Mita & Banderas Bay",
+        "locationDetails": "Marival Armony Luxury Resort & Suites • Punta de Mita & Banderas Bay",
         "dates": "January 28 – 31, 2027",
         "year": 2027,
         "season": "Winter",
         "duration": "4 Days / 3 Nights",
-        "spotsTotal": 16,
-        "baseSpotsRemaining": 6,
+        "spotsTotal": 14,
+        "baseSpotsRemaining": 14,
         "investmentStarting": "$2,450",
-        "tagline": "The inaugural 2027 KAI retreat at Marival Harmony — where your peace within blends with the pieces around on the Sierra Madre coast.",
-        "description": "Our flagship First Retreat of 2027 at Marival Armony (Harmony) in Puerto Vallarta / Punta de Mita. Set where the emerald Sierra Madre Occidental mountains meet the tranquil sapphire waters of Banderas Bay, this 4-day sanctuary blends Kareena Islam's clinical somatic restoration and 432Hz crystal bowl acoustics with Armaan Islam's endurance recovery protocols and deep Jalisco cultural integration.",
+        "tagline": "The inaugural 2027 KAI retreat at Marival Armony — where your peace within blends with the pieces around on the Sierra Madre coast.",
+        "description": "Our flagship First Retreat of 2027 at Marival Armony in Puerto Vallarta / Punta de Mita. Set where the emerald Sierra Madre Occidental mountains meet the tranquil sapphire waters of Banderas Bay, this 4-day sanctuary blends Kareena Islam's clinical somatic restoration and 432Hz crystal bowl acoustics with Armaan Islam's endurance recovery protocols and deep Jalisco cultural integration.",
         "clinicalFocus": [
             "Post-winter circadian and cortisol reset via morning Pacific solar light and negative marine ion immersion",
             "Vagus nerve down-regulation combining 432Hz crystal singing bowls with rhythmic ocean acoustics",
@@ -75,7 +74,7 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
         ],
         "somaticPractices": [
             "Sunrise oceanfront anatomical alignment vinyasa overlooking Banderas Bay",
-            "Evening 432Hz crystal singing bowl sound healing on the Marival Harmony ocean terrace",
+            "Evening 432Hz crystal singing bowl sound healing on the Marival Armony ocean terrace",
             "Melange World Spa thermal hydrotherapy & Mexican herbal steam ritual",
             "Endurance breathwork, HRV pacing, and myofascial release for high-performing professionals"
         ],
@@ -86,7 +85,7 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
             "Guided coastal ecology walk & Banderas Bay humpback whale migration observation (peak late-January season)"
         ],
         "inclusions": [
-            "3 nights luxury all-inclusive oceanfront or lush botanical suite accommodations at Marival Armony (Harmony) Resort & Suites",
+            "3 nights luxury all-inclusive oceanfront or lush botanical suite accommodations at Marival Armony Resort & Suites",
             "All gourmet farm-and-sea-to-table meals, organic cold-pressed juices, and zero-proof botanical elixirs",
             "Daily sunrise somatic vinyasa, pranayama, and sunset 432Hz crystal bowl sound baths led by Kareena Islam, BSN, RN, RYT",
             "Endurance recovery, metabolic longevity & nervous-system resilience workshop with Co-Founder & Ironman Athlete Armaan Islam",
@@ -94,7 +93,7 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
             "VIP roundtrip private transfers from Puerto Vallarta International Airport (PVR) coordinated by Grand Travel & Cruise",
             "Signature KAI restorative welcome kit (somatic eye pillow, electrolytes, herbal tinctures, custom grounding journal)"
         ],
-        "accommodations": "Luxury ocean-view and Sierra Madre botanical suites at Marival Armony (Harmony) featuring private balconies, rainfall showers, organic bath amenities, and serene adults-oriented relaxation zones.",
+        "accommodations": "Luxury ocean-view and Sierra Madre botanical suites at Marival Armony featuring private balconies, rainfall showers, organic bath amenities, and serene adults-oriented relaxation zones.",
         "heroImage": "https://images.unsplash.com/photo-1512813195386-6cf811ad3542?auto=format&fit=crop&w=1600&q=85",
         "gallery": [
             "https://images.unsplash.com/photo-1512813195386-6cf811ad3542?auto=format&fit=crop&w=1000&q=80",

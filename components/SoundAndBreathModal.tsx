@@ -182,10 +182,10 @@ export default function SoundAndBreathModal({
             <div className="flex items-center justify-between border-b border-sand-border/70 pb-4">
               <div>
                 <span className="text-xs uppercase tracking-widest text-olive font-medium">
-                  Somatic Self-Care Ritual
+                  Take a Few Minutes
                 </span>
                 <h3 className="font-serif text-2xl text-sage font-light">
-                  Nervous System Decompression
+                  Breathe & Listen
                 </h3>
               </div>
               <button
@@ -219,7 +219,7 @@ export default function SoundAndBreathModal({
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                Crystal Bowl Resonance
+                Crystal Bowls
               </button>
             </div>
 
@@ -382,7 +382,7 @@ export default function SoundAndBreathModal({
             {/* Footer Notice */}
             <div className="mt-8 border-t border-sand-border/70 pt-4 text-center">
               <p className="text-[11px] tracking-wide text-olive font-light">
-                KAI Clinical Somatics • Founded by Kareena Islam
+                From Kareena Islam, BSN, RN, KAI founder
               </p>
             </div>
           </motion.div>

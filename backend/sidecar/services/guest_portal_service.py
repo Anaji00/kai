@@ -248,7 +248,7 @@ def revoke_guest_token(token_or_hash: str, db: Optional[Session] = None) -> bool
 
 SANCTUARY_GUEST_DATA = {
     "puerto-vallarta": {
-        "sanctuary_name": "Marival Harmony: Banderas Bay Somatic & Cultural Awakening",
+        "sanctuary_name": "Marival Armony: Banderas Bay Retreat",
         "destination": "Punta de Mita, Puerto Vallarta",
         "country": "Mexico",
         "dates": "January 28 – 31, 2027",

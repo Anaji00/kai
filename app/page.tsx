@@ -13,7 +13,7 @@ import FAQSection from "@/components/FAQSection";
 export default function HomePage() {
   const [somaticModalOpen, setSomaticModalOpen] = useState(false);
 
-  // Featured Sanctuaries: Marival Armony (January 2027) + completed retreat at El Dorado Seaside Palms
+  // Featured retreats: Cozumel (next), Marival Armony (coming soon) and the completed El Dorado Seaside Palms retreat
   const featuredRetreats = RETREATS.filter((r) => r.featured);
 
   return (
@@ -75,7 +75,7 @@ export default function HomePage() {
             transition={{ duration: 0.8, delay: 0.2 }}
             className="mx-auto mt-6 max-w-2xl text-base sm:text-lg text-sage/80 leading-relaxed font-light"
           >
-            <em>Kai</em> represents renewal and restoration — a return to balance, to presence, and to yourself. Thoughtfully curated retreats with restorative movement, sound baths, nourishing culinary design, and deep cultural immersion.
+            <em>Kai</em> means renewal and restoration: a return to balance, to presence, and to yourself. Small retreats with gentle movement, sound baths, good local food, and real time in the places we visit.
           </motion.p>
 
           {/* CTAs */}
@@ -89,7 +89,7 @@ export default function HomePage() {
               href="/retreats"
               className="group flex items-center justify-center gap-3 rounded-full bg-sage px-8 py-4 text-xs uppercase tracking-[0.2em] font-medium text-linen hover:bg-sage-dark transition-all shadow-md hover:shadow-lg w-full sm:w-auto"
             >
-              <span>Explore 2027 Sanctuaries</span>
+              <span>See 2027 Retreats</span>
               <ArrowRight className="h-4 w-4 group-hover:translate-x-1 transition-transform" />
             </Link>
 
@@ -98,7 +98,7 @@ export default function HomePage() {
               className="flex items-center justify-center gap-2.5 rounded-full border border-sand-border bg-sand/80 backdrop-blur-md px-6 py-4 text-xs uppercase tracking-[0.2em] font-medium text-sage hover:bg-sand transition-all w-full sm:w-auto"
             >
               <Wind className="h-4 w-4 text-terracotta" />
-              <span>Experience Somatic Reset</span>
+              <span>Try a Breathing Break</span>
             </button>
           </motion.div>
 
@@ -128,13 +128,13 @@ export default function HomePage() {
         <div className="flex flex-col md:flex-row md:items-end justify-between mb-14 gap-6">
           <div>
             <span className="text-xs uppercase tracking-[0.25em] text-olive font-semibold">
-              Curated Escapes &amp; Sanctuary History
+              Retreats
             </span>
             <h2 className="font-serif text-3xl sm:text-5xl text-sage font-light mt-2">
-              Featured Sanctuaries
+              Where We’re Going
             </h2>
             <p className="text-sm text-sage/75 mt-2 max-w-xl">
-              Explore our next retreat at Dreams Cape Cozumel, see what is coming soon at Marival Harmony, and look back at our completed sanctuary at El Dorado Seaside Palms.
+              Our next retreat is at Dreams Cape Cozumel, Marival Armony is coming soon, and El Dorado Seaside Palms was our fall retreat.
             </p>
           </div>
 
@@ -142,7 +142,7 @@ export default function HomePage() {
             href="/retreats"
             className="inline-flex items-center gap-2 text-xs uppercase tracking-widest text-olive font-semibold hover:text-terracotta transition-colors self-start md:self-auto"
           >
-            <span>View All Destinations &amp; Schedules</span>
+            <span>See All Retreats</span>
             <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
@@ -150,27 +150,6 @@ export default function HomePage() {
         {/* Featured Cards: Marival Armony & El Dorado Seaside Palms */}
         <RetreatGrid retreats={featuredRetreats} className="grid grid-flow-row-dense grid-cols-1 md:grid-cols-2 gap-8" />
 
-        {/* Previously Completed Sanctuary Banner */}
-        <div className="mt-14 rounded-3xl border border-sand-border bg-sand/60 p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-6">
-          <div className="space-y-1 text-center sm:text-left">
-            <span className="rounded-full bg-olive/15 text-olive border border-olive/30 px-3 py-0.5 text-[10px] uppercase tracking-wider font-semibold">
-              Previously Completed Sanctuary
-            </span>
-            <h3 className="font-serif text-2xl text-sage font-normal">
-              Past Retreat • El Dorado Seaside Palms, Riviera Maya
-            </h3>
-            <p className="text-xs text-sage/75 max-w-2xl">
-              Our inaugural adult sanctuary at El Dorado Seaside Palms brought guests together for restorative oceanfront vinyasa, crystal singing bowls, and nervous-system renewal.
-            </p>
-          </div>
-
-          <Link
-            href="/retreats/riviera-maya-mexico-2026"
-            className="shrink-0 rounded-full bg-sage px-6 py-3 text-xs uppercase tracking-widest text-linen hover:bg-sage-dark transition-all font-medium shadow"
-          >
-            View Past Retreat
-          </Link>
-        </div>
       </section>
 
       {/* 3. WHY KAI WELLNESS RETREATS? */}
@@ -184,7 +163,7 @@ export default function HomePage() {
             Where Wellness Meets Heart, Connection &amp; Discovery
           </h2>
           <p className="text-xs sm:text-sm text-sage/80 leading-relaxed font-light">
-            At KAI Wellness Retreats, we believe the most beautiful journeys are the ones that touch your heart, nourish your soul, and bring people together. Rooted in family values, genuine hospitality, and a passion for mindful living, our retreats are thoughtfully created to help you reconnect with yourself, discover new cultures, and build meaningful friendships. More than a retreat, KAI is a community where everyone belongs.
+            At KAI Wellness Retreats, we believe the most beautiful journeys are the ones that touch your heart, nourish your soul, and bring people together. Rooted in family values, genuine hospitality, and a passion for mindful living, our retreats are made to help you reconnect with yourself, discover new cultures, and build meaningful friendships. KAI is a community where everyone belongs.
           </p>
         </div>
 
@@ -207,7 +186,7 @@ export default function HomePage() {
             </div>
             <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center gap-1.5">
               <CheckCircle className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
-              <span>Nurturing Mind, Body &amp; Spirit</span>
+              <span>Yoga, breathwork &amp; sound baths for every level</span>
             </div>
           </div>
 
@@ -229,7 +208,7 @@ export default function HomePage() {
             </div>
             <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center gap-1.5">
               <CheckCircle className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
-              <span>Arrive as Guests. Leave as Family.</span>
+              <span>Small groups, and solo travelers fit right in</span>
             </div>
           </div>
 
@@ -251,7 +230,7 @@ export default function HomePage() {
             </div>
             <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center gap-1.5">
               <CheckCircle className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
-              <span>Decades of Experience. A Lifetime of Care.</span>
+              <span>Flights, rooms &amp; transfers handled for you</span>
             </div>
           </div>
 
@@ -268,12 +247,12 @@ export default function HomePage() {
                 Explore Beyond the Ordinary
               </p>
               <p className="text-xs text-sage/80 leading-relaxed">
-                Every destination has a story worth discovering. From local traditions and cultural encounters to breathtaking natural wonders, we thoughtfully blend wellness with authentic travel experiences that inspire curiosity, appreciation, and unforgettable memories.
+                Every destination has a story worth discovering. From local traditions and cultural encounters to breathtaking natural wonders, we blend wellness with real travel experiences that inspire curiosity, appreciation, and unforgettable memories.
               </p>
             </div>
             <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center gap-1.5">
               <CheckCircle className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
-              <span>Explore Beyond the Ordinary</span>
+              <span>Local food, history &amp; time outdoors</span>
             </div>
           </div>
         </div>
@@ -288,7 +267,7 @@ export default function HomePage() {
               &ldquo;Come as you are. Connect with others. Rediscover yourself.&rdquo;
             </h3>
             <p className="text-xs sm:text-sm text-sage/80 leading-relaxed font-light">
-              At KAI, we don’t simply create wellness retreats. We create a sense of belonging, a journey of discovery, and memories that stay in your heart long after you return home.
+              Our hope is simple: that you leave with new friends, a little more calm, and memories that stay with you long after you’re home.
             </p>
           </div>
 
@@ -296,7 +275,7 @@ export default function HomePage() {
             href="/about"
             className="shrink-0 rounded-full bg-sage px-6 py-3.5 text-xs uppercase tracking-widest text-linen hover:bg-sage-dark transition-all font-medium shadow"
           >
-            Meet The Hearts Behind KAI
+            Meet Kareena &amp; Armaan
           </Link>
         </div>
       </section>

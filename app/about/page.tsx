@@ -53,13 +53,13 @@ export default function AboutPage() {
 
           <div className="max-w-3xl mx-auto text-sm sm:text-base text-sage/85 leading-relaxed font-light space-y-4">
             <p>
-              For Kareena and Armaan Islam, KAI Wellness Retreats is an extension of the values they grew up with &mdash; family, kindness, gratitude, and a genuine love for bringing people together.
+              For Kareena and Armaan Islam, KAI Wellness Retreats is an extension of the values they grew up with: family, kindness, gratitude, and a genuine love for bringing people together.
             </p>
             <p>
               Raised in a family where travel was more than visiting destinations, they learned early that the most meaningful journeys are built around relationships, shared experiences, and caring for others.
             </p>
             <p>
-              Their individual paths &mdash; Kareena’s in healthcare and mindful healing, and Armaan’s in athletics, adventure, and personal growth &mdash; eventually came together through their shared love for yoga, wellness, and travel.
+              Kareena’s path ran through healthcare and mindful healing, and Armaan’s through athletics, adventure, and personal growth. The two eventually came together through their shared love for yoga, wellness, and travel.
             </p>
           </div>
 
@@ -79,7 +79,7 @@ export default function AboutPage() {
           {/* Direct Inquiry Routing Pill */}
           <div className="inline-flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-sand-border bg-linen px-5 py-3 text-xs text-sage shadow-sm">
             <span className="font-semibold text-olive uppercase tracking-wider flex items-center gap-1.5">
-              <Mail className="h-3.5 w-3.5 text-terracotta" /> Direct Inquiry Desk:
+              <Mail className="h-3.5 w-3.5 text-terracotta" /> Email us:
             </span>
             <a
               href="mailto:kareena@grandtravelcruise.com"
@@ -95,7 +95,7 @@ export default function AboutPage() {
               armaan@grandtravelcruise.com
             </a>
             <span className="rounded-full bg-terracotta/15 text-terracotta px-2.5 py-0.5 text-[10px] font-semibold">
-              2027 Sanctuary Inquiries Open
+              2027 Retreat Inquiries Open
             </span>
           </div>
         </div>
@@ -117,9 +117,6 @@ export default function AboutPage() {
                 <div className="absolute top-4 left-4 flex flex-wrap gap-2">
                   <span className="rounded-full bg-linen/95 px-3 py-1 text-[10px] font-semibold uppercase tracking-widest text-olive">
                     Founder
-                  </span>
-                  <span className="rounded-full bg-terracotta px-3 py-1 text-[10px] font-semibold uppercase tracking-widest text-linen">
-                    BSN, RN • Certified Yoga
                   </span>
                 </div>
                 <div className="absolute bottom-5 left-6 right-6 text-linen">
@@ -199,11 +196,11 @@ export default function AboutPage() {
                       rel="noopener noreferrer"
                       className="text-xs text-sage font-medium hover:text-terracotta inline-flex items-center gap-1 transition-colors"
                     >
-                      <span>TravelAge West Future Leader</span>
+                      <span>TravelAge West Honoree</span>
                       <ExternalLink className="h-3 w-3 text-terracotta" />
                     </a>
                     <p className="text-[11px] text-sage/75">
-                      Named to the <em>5 Future Leaders to Watch List</em> and co-owner of Grand Travel &amp; Cruise.
+                      Co-owner of Grand Travel &amp; Cruise, and the travel planner behind every KAI retreat.
                     </p>
                   </div>
                   <div className="rounded-2xl bg-sand/50 border border-sand-border p-3.5 space-y-1">
@@ -262,9 +259,6 @@ export default function AboutPage() {
                   <span className="rounded-full bg-linen/95 px-3 py-1 text-[10px] font-semibold uppercase tracking-widest text-olive">
                     Co-Founder
                   </span>
-                  <span className="rounded-full bg-terracotta px-3 py-1 text-[10px] font-semibold uppercase tracking-widest text-linen">
-                    Ironman Finisher • Certified Yoga
-                  </span>
                 </div>
                 <div className="absolute bottom-5 left-6 right-6 text-linen">
                   <h2 className="font-serif text-3xl sm:text-4xl font-light">
@@ -308,7 +302,7 @@ export default function AboutPage() {
                 </p>
 
                 <p className="text-xs sm:text-sm text-sage/85 leading-relaxed">
-                  Today, he combines his passion for wellness and adventure with his experience in business and travel to help create thoughtfully designed retreats that inspire personal growth, connection, and discovery.
+                  Today, he combines his passion for wellness and adventure with his experience in business and travel to help create retreats that inspire personal growth, connection, and discovery.
                 </p>
 
                 <p className="text-xs sm:text-sm text-sage/85 leading-relaxed">
@@ -333,7 +327,7 @@ export default function AboutPage() {
                     </span>
                     <p className="text-xs text-sage font-medium">Ironman Finisher &amp; Athlete</p>
                     <p className="text-[11px] text-sage/75">
-                      Soccer, endurance sports, mental resilience, and the importance of recovery.
+                      Soccer, endurance racing, and knowing when to rest.
                     </p>
                   </div>
                   <div className="rounded-2xl bg-sand/50 border border-sand-border p-3.5 space-y-1">
@@ -342,7 +336,7 @@ export default function AboutPage() {
                     </span>
                     <p className="text-xs text-sage font-medium">Certified Yoga Instructor</p>
                     <p className="text-[11px] text-sage/75">
-                      Movement, presence, slowing down, and finding joy in simple moments.
+                      Gentle flows for every level, with plenty of room to rest.
                     </p>
                   </div>
                   <div className="rounded-2xl bg-sand/50 border border-sand-border p-3.5 space-y-1">
@@ -351,7 +345,7 @@ export default function AboutPage() {
                     </span>
                     <p className="text-xs text-sage font-medium">Family Travel Heritage</p>
                     <p className="text-[11px] text-sage/75">
-                      Raised in travel and hospitality with a love for new cultures and lasting friendships.
+                      Part of the family business at Grand Travel &amp; Cruise.
                     </p>
                   </div>
                   <div className="rounded-2xl bg-sand/50 border border-sand-border p-3.5 space-y-1">
@@ -360,7 +354,7 @@ export default function AboutPage() {
                     </span>
                     <p className="text-xs text-sage font-medium">Operations &amp; Experience</p>
                     <p className="text-[11px] text-sage/75">
-                      Thoughtfully planned retreats built around connection, adventure, and ease.
+                      Retreats built around connection, adventure, and ease.
                     </p>
                   </div>
                 </div>
@@ -424,7 +418,7 @@ export default function AboutPage() {
                 >
                   Beyond The Retreats
                 </Link>
-                , and Kareena&rsquo;s features in <em>TravelAge West</em>, <em>Travel Weekly</em>, and <em>Click2Houston</em>, they share simple ways to slow down, stories from their family&rsquo;s travel agency, and early word when new 12&ndash;14 guest retreat dates open.
+                , and Kareena&rsquo;s features in <em>TravelAge West</em>, <em>Travel Weekly</em>, and <em>Click2Houston</em>, they share simple ways to slow down, stories from their family&rsquo;s travel agency, and early word when new retreat dates open, with 14 guests available each time.
               </p>
 
               {/* Pull-Quote from TravelAge West */}
@@ -433,7 +427,7 @@ export default function AboutPage() {
                   &ldquo;As someone with a biracial background, I bring a &lsquo;melting pot&rsquo; approach to relationships, allowing me to build trust and create meaningful client experiences across different cultures and communities.&rdquo;
                 </p>
                 <footer className="text-[11px] text-sage/70">
-                  &mdash; Kareena Islam in <em>TravelAge West</em> (5 Future Leaders to Watch)
+                  &mdash; Kareena Islam in <em>TravelAge West</em> (2026)
                 </footer>
               </blockquote>
 
@@ -521,7 +515,7 @@ export default function AboutPage() {
                   Join <em>Beyond The Retreats</em>
                 </h3>
                 <p className="text-xs text-sage/80 leading-relaxed">
-                  Get occasional notes from Kareena and Armaan on mindful living, travel, and early access to our 12&ndash;14 guest retreats.
+                  Get occasional notes from Kareena and Armaan on mindful living, travel, and early access to new retreat dates.
                 </p>
               </div>
 
@@ -606,13 +600,13 @@ export default function AboutPage() {
         <div className="max-w-3xl mx-auto text-center space-y-3">
           <span className="inline-flex items-center justify-center gap-1.5 text-xs uppercase tracking-[0.25em] text-terracotta font-semibold">
             <Globe className="h-4 w-4 text-terracotta" />
-            Cultural Integrations • Core Philosophy
+            Our Retreats
           </span>
           <h2 className="font-serif text-3xl sm:text-5xl text-sage font-light">
-            More than a retreat, KAI is a community where everyone belongs.
+            Go somewhere new, and come home a little more yourself.
           </h2>
           <p className="text-sm sm:text-base text-sage/85 leading-relaxed font-light max-w-2xl mx-auto">
-            True renewal happens when we step outside the everyday resort walls. Kareena and Armaan thoughtfully design each KAI sanctuary to blend mindful movement and quiet rest with the genuine warmth, coastal beauty, and authentic culture of our host destinations.
+            True renewal happens when we step outside the everyday resort walls. Kareena and Armaan plan each KAI retreat to blend mindful movement and quiet rest with the genuine warmth, coastal beauty, and authentic culture of our host destinations.
           </p>
         </div>
 
@@ -645,7 +639,7 @@ export default function AboutPage() {
                 Marival Armony • Puerto Vallarta
               </h3>
               <p className="text-xs sm:text-sm text-sage/80 leading-relaxed font-light">
-                Set where the lush Sierra Madre mountains meet the quiet Pacific waters of Banderas Bay. Guests enjoy sunrise oceanfront yoga, evening crystal sound baths, fresh local Mexican cuisine, and the warm hospitality of coastal Jalisco.
+                Where the Sierra Madre meets the Pacific on Banderas Bay. Sunrise yoga by the ocean, evening sound baths, Jalisco cooking, and humpback whales offshore in winter.
               </p>
             </div>
             <div className="pt-3 border-t border-sand-border/60 text-[11px] text-olive font-medium">
@@ -657,32 +651,19 @@ export default function AboutPage() {
           <div className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-3 flex flex-col justify-between shadow-sm">
             <div className="space-y-3">
               <span className="rounded-full bg-olive/15 text-olive border border-olive/30 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-wider inline-block">
-                Previously Completed Sanctuary
+                Completed Retreat
               </span>
               <h3 className="font-serif text-2xl text-sage font-normal">
                 El Dorado Seaside Palms • Riviera Maya
               </h3>
               <p className="text-xs sm:text-sm text-sage/80 leading-relaxed font-light">
-                Our intimate adults-only gathering on the turquoise shores of the Riviera Maya brought guests together for gentle oceanfront movement, sunset sound baths under the palms, nourishing regional cuisine, and lifelong friendships.
+                Our adults-only retreat on the Riviera Maya: gentle movement by the water, sunset sound baths under the palms, regional food, and friendships that stuck.
               </p>
             </div>
             <div className="pt-3 border-t border-sand-border/60 text-[11px] text-olive font-medium">
-              Adults-Only Caribbean Sanctuary • Past Cohort Reflections
+              Adults-Only • Caribbean Coast
             </div>
           </div>
-        </div>
-
-        {/* The KAI Promise */}
-        <div className="rounded-3xl border border-sand-border bg-linen p-8 sm:p-10 shadow-sm text-center max-w-3xl mx-auto space-y-3 mt-4">
-          <span className="rounded-full bg-terracotta/15 text-terracotta border border-terracotta/30 px-3.5 py-1 text-[10px] uppercase tracking-wider font-semibold inline-block">
-            The KAI Promise
-          </span>
-          <h3 className="font-serif text-2xl sm:text-3xl text-sage font-normal">
-            &ldquo;Come as you are. Connect with others. Rediscover yourself.&rdquo;
-          </h3>
-          <p className="text-xs sm:text-sm text-sage/80 leading-relaxed font-light max-w-xl mx-auto">
-            At KAI, we don’t simply create wellness retreats. We create a sense of belonging, a journey of discovery, and memories that stay in your heart long after you return home.
-          </p>
         </div>
       </section>
 
@@ -692,13 +673,13 @@ export default function AboutPage() {
           <div className="lg:col-span-7 space-y-3">
             <span className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.25em] text-olive font-semibold">
               <Share2 className="h-3.5 w-3.5 text-terracotta" />
-              Grand Travel &amp; Cruise • Official Social Media &amp; Contact Hub
+              Follow Along
             </span>
             <h2 className="font-serif text-3xl sm:text-4xl text-sage font-light">
               Connect With KAI Wellness Retreats &amp; Grand Travel &amp; Cruise
             </h2>
             <p className="text-xs sm:text-sm text-sage/80 leading-relaxed">
-              Backed by 35+ years of industry experience, founded with <strong>Jay Islam</strong>, <strong>Grand Travel &amp; Cruise</strong> handles all air, resort, and transfer logistics for KAI Wellness Retreats. Follow our official channels for live retreat dispatches, cultural previews from Puerto Vallarta, and luxury travel insights.
+              Backed by 35+ years of industry experience, founded with <strong>Jay Islam</strong>, <strong>Grand Travel &amp; Cruise</strong> books the flights, rooms, and transfers for every KAI retreat. Follow along for photos from our trips, previews of Cozumel, and travel tips.
             </p>
           </div>
 
@@ -725,7 +706,7 @@ export default function AboutPage() {
               <InstagramIcon className="h-5 w-5 text-terracotta shrink-0" />
               <div>
                 <span className="font-semibold text-sage block">@kaiwellnessretreats</span>
-                <span className="text-[11px] text-sage/70">Official KAI Sanctuary Feed</span>
+                <span className="text-[11px] text-sage/70">KAI Wellness Retreats</span>
               </div>
             </a>
 
@@ -761,7 +742,7 @@ export default function AboutPage() {
           <div className="flex items-center gap-2 text-xs text-sage/80">
             <Heart className="h-4 w-4 text-terracotta" />
             <span>
-              All inquiries route directly to <strong>kareena@grandtravelcruise.com</strong> &amp; <strong>armaan@grandtravelcruise.com</strong>
+              Kareena and Armaan answer every message themselves.
             </span>
           </div>
           <div className="flex flex-wrap gap-3">

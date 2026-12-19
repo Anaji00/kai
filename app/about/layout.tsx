@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "The Hearts Behind KAI | Kareena Islam, BSN, RN & Armaan Islam | KAI",
+  title: "The Hearts Behind KAI: Kareena Islam, BSN, RN & Armaan Islam",
   description:
     "Meet Kareena Islam, BSN, RN and Armaan Islam—the hearts behind KAI. Discover their passion for caring, healing, movement, and meaningful connection.",
   alternates: {

@@ -20,7 +20,7 @@ export default function RetreatsPage() {
       {/* Page Header */}
       <div className="text-center max-w-3xl mx-auto mb-16 space-y-4">
         <h1 className="font-serif text-4xl sm:text-6xl text-sage font-light tracking-tight">
-          KAI Sanctuary Calendar
+          Retreat Calendar
         </h1>
 
         {/* Filter Pills */}
@@ -32,7 +32,7 @@ export default function RetreatsPage() {
                 : "bg-sand text-sage hover:bg-sand-muted border border-sand-border"
               }`}
           >
-            All Sanctuaries ({RETREATS.length})
+            All ({RETREATS.length})
           </button>
           <button
             onClick={() => setFilter("upcoming")}
@@ -41,7 +41,7 @@ export default function RetreatsPage() {
                 : "bg-sand text-sage hover:bg-sand-muted border border-sand-border"
               }`}
           >
-            Upcoming 2027 Flagship ({RETREATS.filter((r) => r.status !== "completed").length})
+            Upcoming 2027 ({RETREATS.filter((r) => r.status !== "completed").length})
           </button>
           <button
             onClick={() => setFilter("past")}
@@ -50,7 +50,7 @@ export default function RetreatsPage() {
                 : "bg-sand text-sage hover:bg-sand-muted border border-sand-border"
               }`}
           >
-            Previously Completed ({RETREATS.filter((r) => r.status === "completed").length})
+            Completed ({RETREATS.filter((r) => r.status === "completed").length})
           </button>
         </div>
       </div>
@@ -70,20 +70,20 @@ export default function RetreatsPage() {
               Private Group Retreats
             </span>
             <h2 className="font-serif text-3xl sm:text-4xl text-sage font-light">
-              Private Group & Executive Restorative Journeys
+              Plan a Retreat for Your Own Group
             </h2>
             <p className="text-sm leading-relaxed text-sage/80">
-              Seeking a private sanctuary for your family, wellness community, or executive leadership team? In partnership with Grand Travel & Cruise, Kareena and Armaan design fully customized restorative itineraries worldwide, complete with crystal singing bowl sound baths, mindful movement sessions, and cultural experiences.
+              Bringing your family, friends, studio, or team? Kareena and Armaan can build a private retreat around your group, with Grand Travel & Cruise handling the travel. Sound baths, yoga, and local outings are all on the table.
             </p>
             <div className="flex flex-wrap gap-4 pt-2 text-xs text-sage/75">
               <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-4 w-4 text-olive" /> Fully Customized Itineraries
+                <CheckCircle2 className="h-4 w-4 text-olive" /> Your dates, your destination
               </span>
               <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-4 w-4 text-olive" /> Custom Clinical & Somatic Focus
+                <CheckCircle2 className="h-4 w-4 text-olive" /> Yoga and sound baths built in
               </span>
               <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-4 w-4 text-olive" /> VIP Charter & Ground Logistics
+                <CheckCircle2 className="h-4 w-4 text-olive" /> Flights and transfers handled
               </span>
             </div>
           </div>
@@ -108,10 +108,10 @@ export default function RetreatsPage() {
         <div className="max-w-3xl mx-auto space-y-8">
           <div className="text-center">
             <span className="text-xs uppercase tracking-[0.2em] font-semibold text-olive">
-              Transparency & Care
+              Questions
             </span>
             <h3 className="font-serif text-3xl text-sage font-light mt-1">
-              Common Questions About KAI Sanctuaries
+              Common Questions
             </h3>
           </div>
 
@@ -121,7 +121,7 @@ export default function RetreatsPage() {
                 How are retreat groups put together?
               </h4>
               <p className="text-xs sm:text-sm text-sage/80 leading-relaxed">
-                Because KAI retreat groups are limited to 12 to 14 guests, Kareena and Armaan personally review every inquiry. We ensure a harmonious dynamic where all participants share an intention for rest, respect, and nervous system restoration.
+                Each retreat has 14 guests available, so Kareena and Armaan read every inquiry themselves. They look for a group that wants the same things: rest, respect, and a good time together.
               </p>
             </div>
 
@@ -130,7 +130,7 @@ export default function RetreatsPage() {
                 Do I need advanced yoga experience?
               </h4>
               <p className="text-xs sm:text-sm text-sage/80 leading-relaxed">
-                Not at all. Grounded in anatomical safety, Kareena&apos;s nursing background, and Armaan&apos;s endurance recovery protocols, every movement practice is designed for every body, every age, and every stage. Variations and restorative props are always provided.
+                Not at all. Kareena is a nurse and certified yoga instructor, and every class works for beginners. She offers easier and harder versions of each pose, and props are always there.
               </p>
             </div>
 
@@ -139,7 +139,7 @@ export default function RetreatsPage() {
                 How does travel booking work?
               </h4>
               <p className="text-xs sm:text-sm text-sage/80 leading-relaxed">
-                Through our partnership with Grand Travel & Cruise, our dedicated luxury concierge assists you with personalized flight routing, travel insurance, and private VIP transfers directly to our sanctuary gates.
+                Grand Travel & Cruise, our family’s agency, books your flights, can add travel insurance, and arranges private transfers from the airport to the resort.
               </p>
             </div>
           </div>
