@@ -46,8 +46,14 @@ import {
   X,
   WifiOff,
   Layers,
+  Upload,
 } from "lucide-react";
 import { authFetch } from "@/lib/auth-fetch";
+import {
+  uploadGuestSelfServiceDocument,
+  GuestDocumentType,
+  UploadedGuestDocument,
+} from "@/lib/api/guest-docs";
 
 // ──── Types ────
 
@@ -104,6 +110,24 @@ interface FlightData {
   status: string;
 }
 
+interface GuestCheckinStatus {
+  waiver_signed: boolean;
+  flight_submitted: boolean;
+  flight_number?: string;
+  airline?: string;
+  departure_airport?: string;
+  arrival_time?: string;
+  passport_expiry?: string;
+  passport_valid_6mo?: boolean;
+  emergency_contact_name?: string;
+  emergency_contact_phone?: string;
+  emergency_contact_relation?: string;
+  dietary_requirements?: string;
+  seeking_roommate?: boolean;
+  roommate_preferences?: string;
+  uploaded_documents?: UploadedGuestDocument[];
+}
+
 interface GuestPortalData {
   guest_name: string;
   sanctuary: SanctuaryData;
@@ -111,6 +135,7 @@ interface GuestPortalData {
   weather: WeatherData | null;
   chauffeur: ChauffeurData;
   flight: FlightData | null;
+  checkin_status?: GuestCheckinStatus;
   packing_list: string[];
   daily_schedule: DailyActivity[];
   wellness_focus: string;
@@ -309,6 +334,144 @@ function MyRetreatContent() {
   const [showSuiteComparison, setShowSuiteComparison] = useState(false);
   const [isOfflineMode, setIsOfflineMode] = useState(false);
 
+  // Guest Self-Service Pre-Departure Check-In & E-Waiver State
+  const [ssFlightNumber, setSsFlightNumber] = useState("");
+  const [ssAirline, setSsAirline] = useState("");
+  const [ssOriginAirport, setSsOriginAirport] = useState("");
+  const [ssArrivalTime, setSsArrivalTime] = useState("");
+  const [ssPassportExpiry, setSsPassportExpiry] = useState("");
+  const [ssPassportCountry, setSsPassportCountry] = useState("United States");
+  const [ssEmergencyName, setSsEmergencyName] = useState("");
+  const [ssEmergencyPhone, setSsEmergencyPhone] = useState("");
+  const [ssEmergencyRelation, setSsEmergencyRelation] = useState("");
+  const [ssDietary, setSsDietary] = useState("");
+  const [ssAllergies, setSsAllergies] = useState("");
+  const [ssSeekingRoommate, setSsSeekingRoommate] = useState(false);
+  const [ssRoommatePrefs, setSsRoommatePrefs] = useState("");
+  const [ssWaiverSignature, setSsWaiverSignature] = useState("");
+  const [ssWaiverAgreed, setSsWaiverAgreed] = useState(false);
+  const [ssSubmitting, setSsSubmitting] = useState(false);
+  const [ssFeedback, setSsFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const hydrateCheckinFromData = (portal: GuestPortalData) => {
+    const cs = portal.checkin_status;
+    if (!cs) return;
+    setSsFlightNumber(cs.flight_number || "");
+    setSsAirline(cs.airline || "");
+    setSsOriginAirport(cs.departure_airport || "");
+    setSsArrivalTime(cs.arrival_time || "");
+    setSsPassportExpiry(cs.passport_expiry || "");
+    setSsEmergencyName(cs.emergency_contact_name || "");
+    setSsEmergencyPhone(cs.emergency_contact_phone || "");
+    setSsEmergencyRelation(cs.emergency_contact_relation || "");
+    setSsDietary(cs.dietary_requirements || "");
+    setSsSeekingRoommate(Boolean(cs.seeking_roommate));
+    setSsRoommatePrefs(cs.roommate_preferences || "");
+    if (Array.isArray(cs.uploaded_documents)) {
+      setSsUploadedDocs(cs.uploaded_documents);
+    }
+    if (cs.waiver_signed) {
+      setSsWaiverAgreed(true);
+      setSsWaiverSignature(portal.guest_name || "");
+    }
+  };
+
+  const handleSelfServiceCheckin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSsSubmitting(true);
+    setSsFeedback(null);
+    try {
+      const backendUrl = process.env.NEXT_PUBLIC_FASTAPI_BACKEND_URL || "";
+      const res = await authFetch(`${backendUrl}/api/v1/sidecar/guest-portal/self-service-checkin`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          flight_number: ssFlightNumber.trim() || undefined,
+          airline: ssAirline.trim() || undefined,
+          departure_airport: ssOriginAirport.trim().toUpperCase() || undefined,
+          arrival_time: ssArrivalTime.trim() || undefined,
+          passport_expiry: ssPassportExpiry.trim() || undefined,
+          passport_issuing_country: ssPassportCountry.trim() || undefined,
+          emergency_contact_name: ssEmergencyName.trim() || undefined,
+          emergency_contact_phone: ssEmergencyPhone.trim() || undefined,
+          emergency_contact_relation: ssEmergencyRelation.trim() || undefined,
+          dietary_requirements: ssDietary.trim() || undefined,
+          allergies: ssAllergies.trim() || undefined,
+          seeking_roommate: ssSeekingRoommate,
+          roommate_preferences: ssRoommatePrefs.trim() || undefined,
+          e_signature_waiver: ssWaiverSignature.trim() || undefined,
+          waiver_agreed: ssWaiverAgreed,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.detail || "Could not save pre-departure details.");
+      }
+      setSsFeedback({
+        ok: true,
+        text: json.message || "Synced directly to Kareena & Armaan's KAI CRM.",
+      });
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              checkin_status: {
+                ...(prev.checkin_status || { waiver_signed: false, flight_submitted: false }),
+                waiver_signed:
+                  json.waiver_status === "SIGNED" ||
+                  Boolean(prev.checkin_status?.waiver_signed),
+                flight_submitted: Boolean(ssFlightNumber.trim() || prev.checkin_status?.flight_submitted),
+                flight_number: ssFlightNumber.trim() || prev.checkin_status?.flight_number,
+                airline: ssAirline.trim() || prev.checkin_status?.airline,
+                departure_airport: ssOriginAirport.trim().toUpperCase() || prev.checkin_status?.departure_airport,
+                arrival_time: ssArrivalTime.trim() || prev.checkin_status?.arrival_time,
+                passport_expiry: ssPassportExpiry.trim() || prev.checkin_status?.passport_expiry,
+                passport_valid_6mo: json.passport_valid_6mo ?? prev.checkin_status?.passport_valid_6mo,
+                emergency_contact_name: ssEmergencyName.trim() || prev.checkin_status?.emergency_contact_name,
+                emergency_contact_phone: ssEmergencyPhone.trim() || prev.checkin_status?.emergency_contact_phone,
+                dietary_requirements: ssDietary.trim() || prev.checkin_status?.dietary_requirements,
+                seeking_roommate: ssSeekingRoommate,
+                roommate_preferences: ssRoommatePrefs.trim(),
+              },
+            }
+          : prev
+      );
+    } catch (err) {
+      setSsFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : "Could not submit check-in details.",
+      });
+    } finally {
+      setSsSubmitting(false);
+    }
+  };
+
+  const [ssUploadingDoc, setSsUploadingDoc] = useState<GuestDocumentType | null>(null);
+  const [ssUploadedDocs, setSsUploadedDocs] = useState<UploadedGuestDocument[]>([]);
+  const [ssDocFeedback, setSsDocFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const handleGuestDocUpload = async (
+    docType: GuestDocumentType,
+    fileList: FileList | null
+  ) => {
+    const file = fileList?.[0];
+    if (!file) return;
+    setSsUploadingDoc(docType);
+    setSsDocFeedback(null);
+    try {
+      const res = await uploadGuestSelfServiceDocument(file, docType, token);
+      setSsUploadedDocs((prev) => [res.document, ...prev]);
+      setSsDocFeedback({ ok: true, text: res.message });
+    } catch (err) {
+      setSsDocFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : "Could not upload document.",
+      });
+    } finally {
+      setSsUploadingDoc(null);
+    }
+  };
+
   // Sound & Breath
   const sound = useSolfeggioPlayer();
   const breath = useBreathingCycle();
@@ -436,6 +599,7 @@ function MyRetreatContent() {
         }
         const json = await res.json();
         setData(json);
+        hydrateCheckinFromData(json);
         if (typeof window !== "undefined") {
           try {
             window.localStorage.setItem("kai_guest_session_me", JSON.stringify(json));
@@ -1167,6 +1331,7 @@ function MyRetreatContent() {
   const { sanctuary, weather, chauffeur, flight } = data;
   const sections = [
     { id: "overview", label: "Overview", icon: <Sparkles className="h-3.5 w-3.5" /> },
+    { id: "checkin", label: "Check-In & Waiver", icon: <FileCheck2 className="h-3.5 w-3.5" /> },
     { id: "schedule", label: "Schedule", icon: <Calendar className="h-3.5 w-3.5" /> },
     { id: "flight", label: "Travel", icon: <Plane className="h-3.5 w-3.5" /> },
     { id: "packing", label: "Packing", icon: <Luggage className="h-3.5 w-3.5" /> },
@@ -1415,6 +1580,319 @@ function MyRetreatContent() {
                   <p className="text-xs text-sage/80">{weather.prana_breathwork_window}</p>
                 </div>
               )}
+            </motion.div>
+          )}
+
+          {/* ═══════════ PRE-DEPARTURE CHECK-IN & E-WAIVER (2-WAY CRM SYNC) ═══════════ */}
+          {activeSection === "checkin" && (
+            <motion.div
+              key="checkin"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              className="space-y-5"
+            >
+              {(() => {
+                const cs = data.checkin_status;
+                const items = [
+                  { label: "Flight Arrival", done: Boolean(cs?.flight_submitted || ssFlightNumber.trim()) },
+                  { label: "Passport Expiry", done: Boolean(cs?.passport_expiry || ssPassportExpiry.trim()) },
+                  { label: "Emergency Contact", done: Boolean(cs?.emergency_contact_name || ssEmergencyName.trim()) },
+                  { label: "Dietary Notes", done: Boolean(cs?.dietary_requirements || ssDietary.trim()) },
+                  { label: "Liability E-Waiver", done: Boolean(cs?.waiver_signed) },
+                ];
+                const completedCount = items.filter((i) => i.done).length;
+                const pct = Math.round((completedCount / items.length) * 100);
+                return (
+                  <div className="glass-card rounded-2xl p-5 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-xs uppercase tracking-[0.2em] text-sage font-semibold flex items-center gap-2">
+                          <FileCheck2 className="h-4 w-4 text-terracotta" />
+                          Pre-Departure Check-In &amp; E-Waiver
+                        </h2>
+                        <p className="text-xs text-sage/65 mt-1">
+                          Submit once — syncs straight to Kareena &amp; Armaan&apos;s concierge desk.
+                        </p>
+                      </div>
+                      <span className="text-xs font-semibold text-olive bg-olive-soft px-3 py-1 rounded-full shrink-0">
+                        {pct}% Ready
+                      </span>
+                    </div>
+
+                    <div className="h-2 rounded-full bg-sand overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-olive to-sage transition-all duration-300"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {items.map((item) => (
+                        <span
+                          key={item.label}
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium border ${
+                            item.done
+                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                              : "bg-amber-50 text-amber-800 border-amber-200"
+                          }`}
+                        >
+                          {item.done ? <CheckCircle2 className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
+                          {item.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <form onSubmit={handleSelfServiceCheckin} className="glass-card rounded-2xl p-5 sm:p-6 space-y-5">
+                {ssFeedback && (
+                  <div
+                    className={`rounded-xl p-3.5 text-xs font-medium border flex items-center gap-2 ${
+                      ssFeedback.ok
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                        : "bg-rose-50 border-rose-200 text-rose-900"
+                    }`}
+                  >
+                    {ssFeedback.ok ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <AlertCircle className="h-4 w-4 shrink-0" />}
+                    <span>{ssFeedback.text}</span>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  <h3 className="text-[11px] uppercase tracking-[0.18em] text-olive font-semibold">
+                    1. Arrival Flight &amp; Airport Transfer
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      value={ssAirline}
+                      onChange={(e) => setSsAirline(e.target.value)}
+                      placeholder="Airline (e.g. United, American)"
+                      className="rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={ssFlightNumber}
+                      onChange={(e) => setSsFlightNumber(e.target.value)}
+                      placeholder="Flight # (e.g. UA 1420)"
+                      className="rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={ssOriginAirport}
+                      onChange={(e) => setSsOriginAirport(e.target.value)}
+                      placeholder="Departure Airport (e.g. IAH, LAX)"
+                      className="rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={ssArrivalTime}
+                      onChange={(e) => setSsArrivalTime(e.target.value)}
+                      placeholder="Local Arrival Time (e.g. 2:15 PM)"
+                      className="rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-2 border-t border-sand-border/60">
+                  <h3 className="text-[11px] uppercase tracking-[0.18em] text-olive font-semibold">
+                    2. Passport &amp; Emergency Contact
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] uppercase tracking-wider text-sage/60 mb-1">
+                        Passport Expiration Date
+                      </label>
+                      <input
+                        type="date"
+                        value={ssPassportExpiry}
+                        onChange={(e) => setSsPassportExpiry(e.target.value)}
+                        className="w-full rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] uppercase tracking-wider text-sage/60 mb-1">
+                        Issuing Country
+                      </label>
+                      <input
+                        type="text"
+                        value={ssPassportCountry}
+                        onChange={(e) => setSsPassportCountry(e.target.value)}
+                        placeholder="United States"
+                        className="w-full rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={ssEmergencyName}
+                      onChange={(e) => setSsEmergencyName(e.target.value)}
+                      placeholder="Emergency Contact Full Name"
+                      className="rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={ssEmergencyPhone}
+                      onChange={(e) => setSsEmergencyPhone(e.target.value)}
+                      placeholder="Emergency Contact Phone"
+                      className="rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={ssEmergencyRelation}
+                      onChange={(e) => setSsEmergencyRelation(e.target.value)}
+                      placeholder="Relationship (e.g. Spouse, Sister)"
+                      className="sm:col-span-2 rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Direct Passport & Travel Insurance Upload */}
+                  <div className="pt-2 space-y-2">
+                    <p className="text-[10px] uppercase tracking-wider text-sage/60">
+                      Upload Travel Documents (PDF, JPG, PNG · max 8 MB)
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-sand-border bg-linen/80 hover:border-olive px-3.5 py-2.5 text-xs text-sage cursor-pointer transition-colors">
+                        {ssUploadingDoc === "passport" ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-olive" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5 text-olive" />
+                        )}
+                        <span>{ssUploadingDoc === "passport" ? "Uploading Passport…" : "Upload Passport Photo Page"}</span>
+                        <input
+                          type="file"
+                          accept=".pdf,.jpg,.jpeg,.png,.webp"
+                          disabled={ssUploadingDoc !== null}
+                          onChange={(e) => {
+                            void handleGuestDocUpload("passport", e.target.files);
+                            e.target.value = "";
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                      <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-sand-border bg-linen/80 hover:border-olive px-3.5 py-2.5 text-xs text-sage cursor-pointer transition-colors">
+                        {ssUploadingDoc === "travel_insurance" ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-olive" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5 text-olive" />
+                        )}
+                        <span>{ssUploadingDoc === "travel_insurance" ? "Uploading Insurance…" : "Upload Travel Insurance PDF"}</span>
+                        <input
+                          type="file"
+                          accept=".pdf,.jpg,.jpeg,.png,.webp"
+                          disabled={ssUploadingDoc !== null}
+                          onChange={(e) => {
+                            void handleGuestDocUpload("travel_insurance", e.target.files);
+                            e.target.value = "";
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                    {ssDocFeedback && (
+                      <p className={`text-[11px] ${ssDocFeedback.ok ? "text-olive" : "text-terracotta"}`}>
+                        {ssDocFeedback.text}
+                      </p>
+                    )}
+                    {ssUploadedDocs.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {ssUploadedDocs.map((d) => (
+                          <span
+                            key={d.id}
+                            className="inline-flex items-center gap-1 rounded-full bg-olive-soft px-2.5 py-0.5 text-[10px] text-sage font-medium"
+                          >
+                            <CheckCircle2 className="h-3 w-3 text-olive" />
+                            {d.doc_type.replace("_", " ")} · {d.original_filename}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-3 pt-2 border-t border-sand-border/60">
+                  <h3 className="text-[11px] uppercase tracking-[0.18em] text-olive font-semibold">
+                    3. Culinary, Allergies &amp; Roommate Matching
+                  </h3>
+                  <input
+                    type="text"
+                    value={ssDietary}
+                    onChange={(e) => setSsDietary(e.target.value)}
+                    placeholder="Dietary preferences (e.g. Gluten-Free, Pescatarian, Dairy-Free)"
+                    className="w-full rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={ssAllergies}
+                    onChange={(e) => setSsAllergies(e.target.value)}
+                    placeholder="Severe food allergies or EpiPen notes (optional)"
+                    className="w-full rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                  />
+                  <label className="flex items-start gap-2.5 rounded-xl bg-sand/50 border border-sand-border p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ssSeekingRoommate}
+                      onChange={(e) => setSsSeekingRoommate(e.target.checked)}
+                      className="mt-0.5 rounded border-sand-border text-sage focus:ring-olive"
+                    />
+                    <span className="text-xs text-sage/85">
+                      <strong>Solo traveler open to roommate pairing:</strong> Match me with another KAI guest to share a double-occupancy suite.
+                    </span>
+                  </label>
+                  {ssSeekingRoommate && (
+                    <input
+                      type="text"
+                      value={ssRoommatePrefs}
+                      onChange={(e) => setSsRoommatePrefs(e.target.value)}
+                      placeholder="Roommate preferences (e.g. early sleeper, quiet mornings, two queen beds)"
+                      className="w-full rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 text-xs text-sage focus:border-olive focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                <div className="space-y-3 pt-2 border-t border-sand-border/60">
+                  <h3 className="text-[11px] uppercase tracking-[0.18em] text-olive font-semibold">
+                    4. Retreat Wellness &amp; Liability E-Waiver
+                  </h3>
+                  <label className="flex items-start gap-2.5 text-xs text-sage/80 leading-relaxed cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ssWaiverAgreed}
+                      onChange={(e) => setSsWaiverAgreed(e.target.checked)}
+                      className="mt-0.5 rounded border-sand-border text-sage focus:ring-olive"
+                    />
+                    <span>
+                      I acknowledge that KAI Wellness Retreats provides restorative yoga, breathwork, and sound baths for wellness and stress recovery (not diagnostic medical care), and I voluntarily assume responsibility for my participation.
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    value={ssWaiverSignature}
+                    onChange={(e) => setSsWaiverSignature(e.target.value)}
+                    placeholder="Type your full legal name to e-sign waiver"
+                    className="w-full rounded-xl border border-sand-border bg-linen px-3.5 py-2.5 font-serif italic text-sm text-sage focus:border-olive focus:outline-none"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={ssSubmitting}
+                  className="w-full flex items-center justify-center gap-2 rounded-full bg-sage px-6 py-3 text-xs font-semibold uppercase tracking-widest text-linen hover:bg-sage-dark transition-all shadow-sm disabled:opacity-50"
+                >
+                  {ssSubmitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Syncing to KAI Concierge...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>Save Check-In &amp; Sync to KAI CRM</span>
+                    </>
+                  )}
+                </button>
+              </form>
             </motion.div>
           )}
 

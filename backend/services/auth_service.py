@@ -407,9 +407,13 @@ def verify_guest_otp(db: Session, email: str, booking_reference: str, code: str)
 
 
 def send_guest_otp_email(email: str, code: str) -> bool:
-    """Sends the code through SMTP or Resend. The code is only logged outside production."""
+    """Sends the code through Resend with automatic SMTP fallback (or direct SMTP). Only logs outside production."""
     subject = "Your KAI Wellness Retreats access code"
     minutes = settings.GUEST_MAGIC_LINK_EXPIRE_MINUTES
+    text_body = (
+        f"Your access code for the KAI guest companion is: {code}\n"
+        f"It expires in {minutes} minutes. If you did not request it, you can ignore this email."
+    )
     html_body = (
         '<div style="font-family: Georgia, serif; color: #2D3E35; padding: 24px;">'
         "<p>Your access code for the KAI guest companion is:</p>"
@@ -417,24 +421,21 @@ def send_guest_otp_email(email: str, code: str) -> bool:
         f"<p>It expires in {minutes} minutes. If you did not request it, you can ignore this email.</p>"
         "</div>"
     )
-    from backend.services.email_service import _send_smtp_email
+    from backend.services.email_service import has_live_email_transport, send_email_with_smtp_fallback
 
-    if settings.SMTP_HOST and _send_smtp_email([email], subject, html_body, display_name="KAI Concierge Desk"):
-        return True
-    if settings.RESEND_API_KEY:
-        import httpx
-        try:
-            response = httpx.post(
-                "https://api.resend.com/emails",
-                json={"from": settings.RESEND_CONCIERGE_FROM_EMAIL, "to": [email], "subject": subject, "html": html_body},
-                headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
-                timeout=10.0,
-            )
-            if response.status_code in (200, 201):
-                return True
-            logger.error(f"Guest access code delivery failed (HTTP {response.status_code})")
-        except httpx.HTTPError as exc:
-            logger.error(f"Guest access code delivery failed: {exc}")
+    if has_live_email_transport():
+        res = send_email_with_smtp_fallback(
+            to_emails=[email],
+            subject=subject,
+            text_body=text_body,
+            html_body=html_body,
+            from_email=settings.RESEND_CONCIERGE_FROM_EMAIL,
+            display_name="KAI Concierge Desk",
+            force_live=True,
+        )
+        if res.get("delivered") and not res.get("simulated"):
+            return True
+        logger.error(f"Guest access code delivery failed: {res.get('error')}")
         return False
     if settings.ENVIRONMENT != "production":
         logger.info(f"[Development] Guest access code for {email}: {code}")

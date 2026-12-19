@@ -112,12 +112,40 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json().catch(() => ({}));
-    const rawText = String(body.text || body.raw_text || body.raw_body || body.body || "").trim();
-    const sender = String(body.from || body.sender || "forwarded@grandtravelcruise.com").trim();
-    const subject = String(body.subject || "Forwarded Client Booking Confirmation").trim();
-    const recipient = String(body.to || body.recipient || "import@kaiwellnessretreats.com").trim();
-    const fallbackSanctuary = String(body.sanctuary_slug || "puerto-vallarta-2027").trim();
+    const rawBody = await request.json().catch(() => ({}));
+    // Normalize Resend Inbound (rawBody.data), Postmark Inbound (FromFull / TextBody), SendGrid, or generic payloads
+    const data =
+      rawBody && typeof rawBody.data === "object" && rawBody.data !== null
+        ? rawBody.data
+        : rawBody;
+    const rawText = String(
+      data.text ||
+        data.TextBody ||
+        data.StrippedTextReply ||
+        data.raw_text ||
+        data.raw_body ||
+        data.body ||
+        data.html ||
+        data.HtmlBody ||
+        ""
+    ).trim();
+    const rawFrom =
+      typeof data.from === "string"
+        ? data.from
+        : typeof data.from === "object" && data.from?.email
+        ? data.from.email
+        : data.FromFull?.Email || data.From || data.sender || "forwarded@grandtravelcruise.com";
+    const sender = String(rawFrom).trim();
+    const subject = String(
+      data.subject || data.Subject || "Forwarded Client Booking Confirmation"
+    ).trim();
+    const rawTo = Array.isArray(data.to)
+      ? typeof data.to[0] === "object"
+        ? data.to[0]?.email
+        : data.to[0]
+      : data.to || data.To || data.OriginalRecipient || data.recipient || "import@kaiwellnessretreats.com";
+    const recipient = String(rawTo || "import@kaiwellnessretreats.com").trim();
+    const fallbackSanctuary = String(data.sanctuary_slug || "puerto-vallarta-2027").trim();
 
     if (!rawText) {
       return Response.json(
@@ -127,9 +155,17 @@ export async function POST(request: NextRequest) {
     }
 
     const backendUrl = backendOrigin();
-    const res = await fetch(`${backendUrl}/api/v1/sidecar/email-in/ingest`, {
+    const inboundSecret = request.headers.get("x-inbound-secret");
+    const targetPath = inboundSecret
+      ? "/api/v1/sidecar/email-in/webhook"
+      : "/api/v1/sidecar/email-in/ingest";
+    const headers = forwardAuthHeaders(request);
+    if (inboundSecret) {
+      headers["X-Inbound-Secret"] = inboundSecret;
+    }
+    const res = await fetch(`${backendUrl}${targetPath}`, {
       method: "POST",
-      headers: forwardAuthHeaders(request),
+      headers,
       body: JSON.stringify({
         sender,
         recipient,

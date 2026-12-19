@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, File, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime, timezone
@@ -34,6 +35,16 @@ from backend.services.auth_service import AdminPrincipal, record_audit
 router = APIRouter(prefix="/intakes", tags=["KAI Sanctuary CRM: Guest Inquiries & Guides"])
 
 
+def _clean_intake_text(val: Optional[str]) -> str:
+    if not val:
+        return ""
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", str(val))
+    s = re.sub(r"<[a-zA-Z/!][^>]*>", "", s)
+    s = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", s).replace("\xa0", " ")
+    s = re.sub(r"[^\S\n]+", " ", s.replace("\r\n", "\n").replace("\r", "\n"))
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r" *\n *", "\n", s)).strip()
+
+
 @router.post("", response_model=StagingIntakeResponse)
 def create_staged_intake(
     payload: StagingIntakeBase,
@@ -43,9 +54,14 @@ def create_staged_intake(
     Creates a new staged guest intake awaiting founder review and KAI CRM confirmation.
     MANDATORY GOVERNANCE: ZERO DIRECT AUTONOMOUS WRITES TO PRODUCTION CRM.
     """
-    target_slug = payload.sanctuary_slug or "nosara"
+    target_slug = _clean_intake_text(payload.sanctuary_slug).lower() or "nosara"
+    clean_email = str(payload.email).strip().lower()
+    clean_name = _clean_intake_text(payload.client_name) or "Valued Guest"
+    clean_phone = _clean_intake_text(payload.phone) or None
+    clean_room = _clean_intake_text(payload.room_tier) or "Private Ocean Canopy Villa"
+
     existing = db.query(StagingIntake).filter(
-        StagingIntake.email == str(payload.email),
+        func.lower(StagingIntake.email) == clean_email,
         StagingIntake.sanctuary_slug == target_slug,
         StagingIntake.status == "PENDING_APPROVAL"
     ).first()
@@ -65,20 +81,20 @@ def create_staged_intake(
     )
 
     thesis = generate_pre_call_thesis(
-        client_name=payload.client_name,
-        sanctuary_slug=payload.sanctuary_slug or "nosara",
-        room_tier=payload.room_tier or "Private Ocean Canopy Villa",
+        client_name=clean_name,
+        sanctuary_slug=target_slug,
+        room_tier=clean_room,
         clinical_profile=clin_prof,
         flight_request=payload.flight_request
     )
-    thesis, clinical_report = attach_clinical_evaluation(thesis, payload.client_name, target_slug, clin_prof, wellness_prof)
+    thesis, clinical_report = attach_clinical_evaluation(thesis, clean_name, target_slug, clin_prof, wellness_prof)
 
     intake = StagingIntake(
-        client_name=payload.client_name,
-        email=str(payload.email),
-        phone=payload.phone,
-        sanctuary_slug=payload.sanctuary_slug or "nosara",
-        room_tier=payload.room_tier or "Private Ocean Canopy Villa",
+        client_name=clean_name,
+        email=clean_email,
+        phone=clean_phone,
+        sanctuary_slug=target_slug,
+        room_tier=clean_room,
         wellness_profile=wellness_prof,
         clinical_screening_enabled=screening_enabled,
         clinical_profile=clin_prof,
@@ -107,8 +123,8 @@ def create_staged_intake(
     draft_prefix = "[CLINICAL HOLD] " if clinical_report.hard_hold else ""
     draft = ActionDraft(
         type="guest_intake",
-        guest_name=payload.client_name,
-        content=f"{draft_prefix}Restorative guest intake staged for {payload.client_name} ({payload.sanctuary_slug or 'nosara'}). Status: PENDING_APPROVAL. Awaiting founder review and Sanctuary CRM commitment.",
+        guest_name=clean_name,
+        content=f"{draft_prefix}Restorative guest intake staged for {clean_name} ({target_slug}). Status: PENDING_APPROVAL. Awaiting founder review and Sanctuary CRM commitment.",
         target_entity_type="staging_intakes",
         target_entity_id=str(intake.id),
         target_entity_version_hash=intake_occ_hash,
@@ -129,11 +145,20 @@ async def transcribe_voice_memo(file: UploadFile = File(...)):
     Transcribes a recorded founder voice memo with Groq Whisper.
     Returns the transcript for review; staging happens only when it is submitted to /voice-memo.
     """
-    audio = await file.read()
+    chunks = []
+    total_read = 0
+    chunk_size = 1024 * 1024
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > MAX_VOICE_MEMO_BYTES:
+            raise HTTPException(status_code=413, detail="Recording is over 20 MB. Record a shorter note.")
+        chunks.append(chunk)
+    audio = b"".join(chunks)
     if not audio:
         raise HTTPException(status_code=400, detail="The recording is empty.")
-    if len(audio) > MAX_VOICE_MEMO_BYTES:
-        raise HTTPException(status_code=413, detail="Recording is over 20 MB. Record a shorter note.")
     try:
         transcript = transcribe_audio(
             audio,
@@ -269,7 +294,8 @@ def get_cohort_capacities(db: Session = Depends(get_db)):
     Returns visual cohort telemetry enforcing the 12–14 guest maximum capacity.
     """
     sanctuaries = [
-        {"slug": "puerto-vallarta-2027", "title": "Puerto Vallarta • Marival Harmony (First Retreat of 2027)", "dates": "Jan 28–31, 2027", "limit": 16},
+        {"slug": "cozumel-2027", "title": "Cozumel • Dreams Cape Cozumel (Next Retreat)", "dates": "Apr 1–5, 2027", "limit": 16},
+        {"slug": "puerto-vallarta-2027", "title": "Puerto Vallarta • Marival Harmony (Coming Soon)", "dates": "Jan 28–31, 2027", "limit": 16},
         {"slug": "nosara", "title": "Nosara Costa Rica Blue Zone Sanctuary", "dates": "Coming Soon • 2027", "limit": 14},
         {"slug": "amalfi", "title": "Amalfi Coast Cliffside Stillness Retreat", "dates": "Coming Soon • 2027", "limit": 12},
         {"slug": "bali", "title": "Bali Sacred Water & Jungle Sanctuary", "dates": "Coming Soon • 2027", "limit": 14},

@@ -1,3 +1,4 @@
+import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import List, Optional
@@ -12,6 +13,16 @@ from backend.models import CustomGroupInquiry
 from backend.services.retreats_service import get_all_retreats, get_retreat_by_slug_or_id
 
 router = APIRouter(prefix="/retreats", tags=["Retreats & Sanctuaries"])
+
+
+def _clean_group_text(val: Optional[str]) -> str:
+    if not val:
+        return ""
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", str(val))
+    s = re.sub(r"<[a-zA-Z/!][^>]*>", "", s)
+    s = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", s).replace("\xa0", " ")
+    s = re.sub(r"[^\S\n]+", " ", s.replace("\r\n", "\n").replace("\r", "\n"))
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r" *\n *", "\n", s)).strip()
 
 
 @router.get("", response_model=List[RetreatDetailSchema])
@@ -55,14 +66,24 @@ def get_retreat_availability(slug_or_id: str, db: Session = Depends(get_db)):
 @router.post("/custom-group", response_model=CustomGroupResponse, status_code=201)
 def submit_custom_group_inquiry(data: CustomGroupCreate, db: Session = Depends(get_db)):
     """Submit a bespoke inquiry for private groups or corporate executive cohorts (6–20 guests)."""
+    if data.groupSize <= 0 or data.groupSize > 200:
+        raise HTTPException(status_code=422, detail="groupSize must be between 1 and 200.")
+
+    clean_org = _clean_group_text(data.organizerName) or "Group Organizer"
+    clean_email = str(data.email).strip().lower()
+    clean_phone = _clean_group_text(data.phone) or None
+    clean_dest = _clean_group_text(data.targetDestination) or "puerto-vallarta-2027"
+    clean_dates = _clean_group_text(data.targetDates) or None
+    clean_goals = _clean_group_text(data.somaticGoals) or None
+
     inquiry = CustomGroupInquiry(
-        organizer_name=data.organizerName,
-        email=str(data.email),
-        phone=data.phone,
+        organizer_name=clean_org,
+        email=clean_email,
+        phone=clean_phone,
         group_size=data.groupSize,
-        target_destination=data.targetDestination,
-        target_dates=data.targetDates,
-        somatic_goals=data.somaticGoals,
+        target_destination=clean_dest,
+        target_dates=clean_dates,
+        somatic_goals=clean_goals,
         status="inquiry_received"
     )
     db.add(inquiry)
@@ -79,24 +100,24 @@ def submit_custom_group_inquiry(data: CustomGroupCreate, db: Session = Depends(g
 
         clinical_dict = {
             "group_size": data.groupSize,
-            "target_dates": data.targetDates,
-            "somatic_goals": data.somaticGoals,
-            "intentions": f"Bespoke private group ({data.groupSize} guests). Goals: {data.somaticGoals or 'Custom retreat'}",
+            "target_dates": clean_dates,
+            "somatic_goals": clean_goals,
+            "intentions": f"Bespoke private group ({data.groupSize} guests). Goals: {clean_goals or 'Custom retreat'}",
             "movement_experience": "Custom Group",
         }
         thesis = generate_pre_call_thesis(
-            client_name=data.organizerName,
-            sanctuary_slug=data.targetDestination,
+            client_name=clean_org,
+            sanctuary_slug=clean_dest,
             room_tier="Bespoke Private Sanctuary Buyout",
             clinical_profile=clinical_dict
         )
 
         staging_rec = StagingIntake(
             source_ref=f"GRP-{str(inquiry.id).zfill(4)}",
-            client_name=data.organizerName,
-            email=str(data.email),
-            phone=data.phone,
-            sanctuary_slug=data.targetDestination,
+            client_name=clean_org,
+            email=clean_email,
+            phone=clean_phone,
+            sanctuary_slug=clean_dest,
             room_tier="Bespoke Private Sanctuary Buyout",
             clinical_profile=clinical_dict,
             consultation_thesis=thesis,
@@ -110,7 +131,7 @@ def submit_custom_group_inquiry(data: CustomGroupCreate, db: Session = Depends(g
             db=db,
             recipient_phone=settings.OPERATOR_NOTIFICATION_PHONE,
             recipient_name="Kareena Islam",
-            message_body=f"Custom Group Alert: {data.organizerName} requested {data.groupSize} guests for {data.targetDestination}. Thesis staged for operator review.",
+            message_body=f"Custom Group Alert: {clean_org} requested {data.groupSize} guests for {clean_dest}. Thesis staged for operator review.",
             dispatch_type="OPERATIONAL_ALERT"
         )
     except Exception as e:

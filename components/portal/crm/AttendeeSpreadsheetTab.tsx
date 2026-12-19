@@ -29,10 +29,15 @@ import {
 import {
   CRMClientItem,
   CRMTripItem,
+  CRMCohortItem,
   executeCopilotCrmAction,
   automateCrmTripOutreach,
+  stageCohortChaserBatch,
+  executeBulkTripAction,
+  recordCrmTripSplitPayment,
 } from "@/lib/sidecar-api";
-import { printCohortManifest, printGuestClinicalDossier } from "@/lib/print-export";
+import { printCohortManifest, printGuestClinicalDossier, printResortRoomingList } from "@/lib/print-export";
+import { RETREATS } from "@/lib/retreats";
 
 export interface AttendeeRow {
   id: string;
@@ -52,13 +57,13 @@ export interface AttendeeRow {
   assignedHost: string;
   groupCategory: "confirmed" | "in_review" | "waitlist";
   bookingStatus:
-    | "Confirmed"
-    | "Deposit Paid"
-    | "In Review"
-    | "Waitlist"
-    | "Completed"
-    | "Cancelled"
-    | "Medical Freeze";
+  | "Confirmed"
+  | "Deposit Paid"
+  | "In Review"
+  | "Waitlist"
+  | "Completed"
+  | "Cancelled"
+  | "Medical Freeze";
   totalPrice: number;
   amountPaid: number;
   balanceDue: number;
@@ -70,24 +75,36 @@ export interface AttendeeRow {
   medicalClearance?: "Cleared" | "Pending Review" | "Action Required";
   companionName?: string;
   notes?: string;
+  readinessScore?: number;
+  missingItems?: string[];
 }
 
 interface AttendeeSpreadsheetTabProps {
   clients: CRMClientItem[];
   trips: CRMTripItem[];
+  cohorts?: CRMCohortItem[];
   onRefreshData?: () => void;
   initialLens?: "ALL" | "ALERTS" | "BALANCE_DUE" | "MISSING_FLIGHT" | "PENDING_CLEARANCE";
+  externalSanctuaryFilter?: string;
+  initialSearch?: string;
   onInspectGuest?: (clientId: string) => void;
   onInspectTrip?: (tripId: string) => void;
 }
 
-const SANCTUARY_OPTIONS = [
-  { slug: "nosara", name: "Nosara Sanctuary, Costa Rica", flag: "CR" },
-  { slug: "puerto-vallarta-2027", name: "Puerto Vallarta Sanctuary, Mexico", flag: "MX" },
-  { slug: "amalfi", name: "Amalfi Coast Sanctuary, Italy", flag: "IT" },
-  { slug: "bali", name: "Uluwatu Sanctuary, Bali", flag: "ID" },
-  { slug: "riviera-maya", name: "Riviera Maya Sanctuary, Mexico", flag: "MX" },
+const DEFAULT_SANCTUARY_OPTIONS = [
+  ...RETREATS.map((r) => ({
+    slug: r.id === "riviera-2026" ? "riviera-maya" : r.id,
+    name: `${r.destination} (${r.dates})`,
+    flag: r.country === "Mexico" ? "MX" : r.country.slice(0, 2).toUpperCase(),
+  })),
 ];
+
+const SANCTUARY_OPTIONS = DEFAULT_SANCTUARY_OPTIONS.length
+  ? DEFAULT_SANCTUARY_OPTIONS
+  : [
+    { slug: "puerto-vallarta-2027", name: "Puerto Vallarta, Mexico (Jan 28–31, 2027)", flag: "MX" },
+    { slug: "riviera-maya", name: "Riviera Maya, Mexico (Completed)", flag: "MX" },
+  ];
 
 const ROOM_TIER_OPTIONS = [
   "Private Villa Sanctuary",
@@ -191,22 +208,50 @@ function normalizeWhatsAppPhone(rawPhone?: string): string {
   return digits;
 }
 function normalizeSanctuarySlug(raw?: string): string {
-  const s = (raw || "").toLowerCase();
+  const s = (raw || "").trim().toLowerCase();
+  if (!s) return "puerto-vallarta-2027";
   if (s.includes("vallarta") || s.includes("pvr")) return "puerto-vallarta-2027";
-  if (s.includes("amalfi")) return "amalfi";
-  if (s.includes("bali")) return "bali";
   if (s.includes("riviera") || s.includes("tulum")) return "riviera-maya";
-  return "nosara";
+  return s;
 }
 
 export default function AttendeeSpreadsheetTab({
   clients,
   trips,
+  cohorts = [],
   onRefreshData,
   initialLens,
+  externalSanctuaryFilter,
+  initialSearch,
   onInspectGuest,
   onInspectTrip,
 }: AttendeeSpreadsheetTabProps) {
+  const sanctuaryOptions = useMemo(() => {
+    const map = new Map<string, { slug: string; name: string; flag: string }>();
+    for (const s of SANCTUARY_OPTIONS) {
+      map.set(s.slug, s);
+    }
+    for (const c of cohorts) {
+      const slug = normalizeSanctuarySlug(c.slug);
+      map.set(slug, {
+        slug,
+        name: `${c.destination || c.title} (${c.dates})`,
+        flag: (c.country || "MX").slice(0, 2).toUpperCase(),
+      });
+    }
+    for (const t of trips) {
+      const slug = normalizeSanctuarySlug(t.sanctuary_slug);
+      if (!map.has(slug)) {
+        map.set(slug, {
+          slug,
+          name: slug.replace(/-/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase()),
+          flag: "KAI",
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [cohorts, trips]);
+
   const [rows, setRows] = useState<AttendeeRow[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const deferredSearchQuery = useDeferredValue(searchQuery);
@@ -225,25 +270,90 @@ export default function AttendeeSpreadsheetTab({
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [quickName, setQuickName] = useState("");
   const [quickEmail, setQuickEmail] = useState("");
-  const [quickSanctuary, setQuickSanctuary] = useState("nosara");
-  const [quickRoom, setQuickRoom] = useState("Private Villa Sanctuary");
+  const [quickSanctuary, setQuickSanctuary] = useState("puerto-vallarta-2027");
+  const [quickRoom, setQuickRoom] = useState("Oceanfront King Suite");
   const [quickStatus, setQuickStatus] = useState<AttendeeRow["bookingStatus"]>("Confirmed");
-  const [quickPaid, setQuickPaid] = useState("4350");
+  const [quickPaid, setQuickPaid] = useState("2450");
   const [addingGuest, setAddingGuest] = useState(false);
+
+  // Milestone Chaser & Bulk Broadcast State
+  const [chaserMilestone, setChaserMilestone] = useState<"T-60" | "T-30" | "T-14" | "T-7">("T-30");
+  const [stagingChaserBatch, setStagingChaserBatch] = useState(false);
+  const [bulkHost, setBulkHost] = useState("Kareena Islam");
+  const [showBulkBroadcast, setShowBulkBroadcast] = useState(false);
+  const [bulkBroadcastMsg, setBulkBroadcastMsg] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   // 1-Click GUI Hospitality Quick Tools State
   const [copiedEmails, setCopiedEmails] = useState(false);
   const [showAutoChasePanel, setShowAutoChasePanel] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
   // Concierge Lens Triage Filter State
   const [activeLens, setActiveLens] = useState<"ALL" | "ALERTS" | "BALANCE_DUE" | "MISSING_FLIGHT" | "PENDING_CLEARANCE">(
     initialLens || "ALL"
   );
+
+  // 0-Hop Inline Quick Payment Popover State
+  const [quickPayRow, setQuickPayRow] = useState<AttendeeRow | null>(null);
+  const [quickPayAmount, setQuickPayAmount] = useState<string>("");
+  const [quickPayMethod, setQuickPayMethod] = useState<string>("Card / VAX Payment");
+  const [quickPayRef, setQuickPayRef] = useState<string>("");
+  const [quickPayBusy, setQuickPayBusy] = useState<boolean>(false);
+
+  const openQuickPay = (row: AttendeeRow) => {
+    setQuickPayRow(row);
+    setQuickPayAmount(String(Math.max(0, row.balanceDue)));
+    setQuickPayMethod("Card / VAX Payment");
+    setQuickPayRef("");
+  };
+
+  const handleSubmitQuickPay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickPayRow?.tripId) return;
+    const amt = parseFloat(quickPayAmount);
+    if (!Number.isFinite(amt) || amt <= 0) return;
+    setQuickPayBusy(true);
+    setSaveState("saving");
+    try {
+      await recordCrmTripSplitPayment(
+        quickPayRow.tripId,
+        amt,
+        quickPayMethod,
+        quickPayRef.trim() || `PAY-${Date.now().toString().slice(-5)}`,
+        "Logged inline from Guest Roster",
+        "USD",
+        1.0,
+        amt
+      );
+      setSaveState("saved");
+      setSaveMessage(`Logged $${amt.toLocaleString()} payment for ${quickPayRow.name}`);
+      setQuickPayRow(null);
+      onRefreshData?.();
+    } catch (err) {
+      setSaveState("error");
+      setSaveMessage(err instanceof Error ? err.message : "Could not record payment.");
+    } finally {
+      setQuickPayBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (initialLens) {
       setActiveLens(initialLens);
     }
   }, [initialLens]);
+
+  useEffect(() => {
+    if (externalSanctuaryFilter !== undefined) {
+      setDestinationFilter(externalSanctuaryFilter);
+    }
+  }, [externalSanctuaryFilter]);
+
+  useEffect(() => {
+    if (initialSearch) {
+      setSearchQuery(initialSearch);
+    }
+  }, [initialSearch]);
 
   const handleSort = (
     field: "name" | "sanctuaryName" | "roomTier" | "bookingStatus" | "totalPrice" | "amountPaid" | "balanceDue"
@@ -537,8 +647,8 @@ export default function AttendeeSpreadsheetTab({
 
       const hasFlightData = Boolean(
         trip.smart_flight?.flight_number ||
-          trip.smart_flight?.airline ||
-          (trip.flight_details && !trip.flight_details.toLowerCase().includes("awaiting"))
+        trip.smart_flight?.airline ||
+        (trip.flight_details && !trip.flight_details.toLowerCase().includes("awaiting"))
       );
       const formattedFlight =
         trip.smart_flight?.airline || trip.smart_flight?.flight_number
@@ -547,7 +657,40 @@ export default function AttendeeSpreadsheetTab({
 
       const normSlug = normalizeSanctuarySlug(trip.sanctuary_slug);
       const sanctuary =
-        SANCTUARY_OPTIONS.find((s) => s.slug === normSlug) || SANCTUARY_OPTIONS[0];
+        sanctuaryOptions.find((s) => s.slug === normSlug) ||
+        sanctuaryOptions[0] || { slug: normSlug, name: normSlug, flag: "MX" };
+
+      const computedWaiver =
+        matchedClient?.waiver_status === "SIGNED"
+          ? "Signed"
+          : matchedClient?.waiver_status === "EXEMPT"
+            ? "Exempt"
+            : "Pending";
+      const computedMed =
+        matchedClient?.medical_clearance_status === "CLEARED"
+          ? "Cleared"
+          : matchedClient?.medical_clearance_status === "ACTION_REQUIRED"
+            ? "Action Required"
+            : "Pending Review";
+      const dietStr =
+        matchedClient?.dietary_requirements ||
+        trip.dietary_notes ||
+        matchedClient?.health_notes ||
+        "No restrictions";
+
+      const fallbackMissing: string[] = [];
+      if (paid <= 0) fallbackMissing.push("Deposit Payment");
+      if (balance > 0) fallbackMissing.push(`Balance ($${balance.toLocaleString()})`);
+      if (!hasFlightData) fallbackMissing.push("Flight Itinerary");
+      if (computedWaiver === "Pending") fallbackMissing.push("Liability Waiver");
+      if (computedMed !== "Cleared") fallbackMissing.push("Medical Clearance");
+      const fallbackScore =
+        (paid > 0 ? 17 : 0) +
+        (balance <= 0 ? 17 : 0) +
+        (hasFlightData ? 17 : 0) +
+        (computedWaiver !== "Pending" ? 17 : 0) +
+        (computedMed === "Cleared" ? 16 : 0) +
+        (dietStr && dietStr !== "No restrictions" ? 16 : 10);
 
       return {
         id: trip.id || `att_${idx + 1}`,
@@ -561,10 +704,10 @@ export default function AttendeeSpreadsheetTab({
         sanctuaryName: sanctuary.name,
         checkInDate: trip.dates || "TBD",
         checkOutDate: trip.dates || "TBD",
-        nights: 6,
-        roomTier: trip.room_tier || "Private Villa Sanctuary",
-        roomNumber: trip.assigned_room_number || `Villa ${idx + 1}`,
-        assignedHost: "Kareena Islam",
+        nights: 3,
+        roomTier: trip.room_tier || "Oceanfront King Suite",
+        roomNumber: trip.assigned_room_number || `Suite ${idx + 1}`,
+        assignedHost: trip.created_by || "Kareena Islam",
         groupCategory: group,
         bookingStatus,
         totalPrice: total,
@@ -574,30 +717,18 @@ export default function AttendeeSpreadsheetTab({
           ? "Flight Booked & Chauffeur Set"
           : "Awaiting Flight Details",
         flightDetails: formattedFlight,
-        dietaryNotes:
-          matchedClient?.dietary_requirements ||
-          trip.dietary_notes ||
-          matchedClient?.health_notes ||
-          "No restrictions",
+        dietaryNotes: dietStr,
         wellnessClearance: "Confirmed",
-        waiverStatus:
-          matchedClient?.waiver_status === "SIGNED"
-            ? "Signed"
-            : matchedClient?.waiver_status === "EXEMPT"
-            ? "Exempt"
-            : "Pending",
-        medicalClearance:
-          matchedClient?.medical_clearance_status === "CLEARED"
-            ? "Cleared"
-            : matchedClient?.medical_clearance_status === "ACTION_REQUIRED"
-            ? "Action Required"
-            : "Pending Review",
+        waiverStatus: computedWaiver,
+        medicalClearance: computedMed,
         companionName: matchedClient?.companion_name || undefined,
+        readinessScore: typeof trip.readiness_score === "number" ? trip.readiness_score : fallbackScore,
+        missingItems: Array.isArray(trip.missing_items) ? trip.missing_items : fallbackMissing,
       };
     });
 
     setRows(mappedRows);
-  }, [clients, trips]);
+  }, [clients, trips, sanctuaryOptions]);
 
   // Listen for Copilot lens filter commands
   useEffect(() => {
@@ -730,13 +861,12 @@ export default function AttendeeSpreadsheetTab({
     }
   };
 
-  // Delete row from UI and Backend CRM
+  // Delete row from UI and Backend CRM (respects Financial Audit Guard for paid bookings)
   const handleDeleteRow = async (row: AttendeeRow) => {
     if (!confirm(`Remove ${row.name}'s booking from the CRM?`)) return;
-    setRows((prev) => prev.filter((r) => r.id !== row.id));
     setSaveState("saving");
     try {
-      await executeCopilotCrmAction({
+      const res = await executeCopilotCrmAction({
         form_type: "crm_mutation",
         action_type: "delete_crm_record",
         target_id: row.crmTripId || row.tripId,
@@ -745,12 +875,19 @@ export default function AttendeeSpreadsheetTab({
           target_id: row.crmTripId || row.tripId,
         },
       });
+      if (res && res.success === false) {
+        setSaveState("error");
+        setSaveMessage(res.summary || `Cannot delete ${row.name}'s paid booking. Use Cancel instead.`);
+        return;
+      }
+      setRows((prev) => prev.filter((r) => r.id !== row.id));
       setSaveState("saved");
       setSaveMessage(`Removed ${row.name}`);
       onRefreshData?.();
     } catch (err) {
       console.error("Failed to delete CRM trip:", err);
       setSaveState("error");
+      setSaveMessage(err instanceof Error ? err.message : "Could not remove booking.");
     }
   };
 
@@ -873,9 +1010,9 @@ export default function AttendeeSpreadsheetTab({
           !isInactiveRow(r) &&
           Boolean(
             diet &&
-              !diet.includes("standard") &&
-              !diet.includes("none") &&
-              !diet.includes("no restrictions")
+            !diet.includes("standard") &&
+            !diet.includes("none") &&
+            !diet.includes("no restrictions")
           );
       } else if (activeLens === "BALANCE_DUE") {
         matchesLens = !isInactiveRow(r) && r.balanceDue > 0;
@@ -915,39 +1052,9 @@ export default function AttendeeSpreadsheetTab({
   const totalOutstanding = activeFilteredRows.reduce((sum, r) => sum + r.balanceDue, 0);
 
   return (
-    <div className="space-y-4">
-      {/* ================================================================== */}
-      {/* 1. QUICK ADD GUEST BAR (CLEAN & COLLAPSIBLE)                       */}
-      {/* ================================================================== */}
-      {!showQuickAdd ? (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white rounded-xl border border-[#E5DDD0] p-3 shadow-xs">
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setShowQuickAdd(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#2D3E35] hover:bg-[#1f2c25] text-white text-xs font-bold rounded-lg shadow-xs transition-colors cursor-pointer"
-            >
-              <Plus className="w-4 h-4 text-emerald-400" />
-              <span>+ Quick Add Guest Row</span>
-            </button>
-            <span className="text-xs text-[#5C6B5E] hidden sm:inline">
-              Click directly on any cell to edit rooms, status, or dietary notes
-            </span>
-          </div>
-          <div className="flex items-center gap-2 text-xs">
-            {saveState === "saving" && (
-              <span className="text-amber-700 flex items-center gap-1 font-medium bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
-                <RefreshCw className="w-3 h-3 animate-spin" /> Auto-saving to CRM…
-              </span>
-            )}
-            {saveState === "saved" && (
-              <span className="text-emerald-700 flex items-center gap-1 font-medium bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                <CheckCircle2 className="w-3.5 h-3.5" /> {saveMessage || "Saved to CRM"}
-              </span>
-            )}
-          </div>
-        </div>
-      ) : (
+    <div className="space-y-3">
+      {/* Collapsible Quick Add Row Form (opens only when "+ Row" is clicked) */}
+      {showQuickAdd && (
         <form
           onSubmit={handleQuickAddSubmit}
           className="bg-white rounded-xl border border-[#E5DDD0] p-4 shadow-xs space-y-3 animate-in fade-in"
@@ -1005,7 +1112,7 @@ export default function AttendeeSpreadsheetTab({
                 onChange={(e) => setQuickSanctuary(e.target.value)}
                 className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[#2D3E35] focus:bg-white focus:outline-none cursor-pointer"
               >
-                {SANCTUARY_OPTIONS.map((s) => (
+                {sanctuaryOptions.map((s) => (
                   <option key={s.slug} value={s.slug}>
                     {s.flag} {s.name.split(",")[0]}
                   </option>
@@ -1073,11 +1180,9 @@ export default function AttendeeSpreadsheetTab({
         </form>
       )}
 
-      {/* ================================================================== */}
-      {/* 2. FILTER BAR & SUMMARY TOTALS                                     */}
-      {/* ================================================================== */}
-      <div className="bg-white rounded-xl border border-[#E5DDD0] p-4 shadow-xs space-y-3">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-3">
+      {/* Single Compact Filter & Actions Toolbar */}
+      <div className="bg-white rounded-xl border border-[#E5DDD0] p-3 space-y-2.5">
+        <div className="flex flex-col md:flex-row items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto flex-1">
             <div className="relative flex-1 min-w-[200px] max-w-xs">
               <Search className="w-3.5 h-3.5 text-[#5C6B5E] absolute left-3 top-2.5" />
@@ -1086,7 +1191,7 @@ export default function AttendeeSpreadsheetTab({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search guests, flights (e.g. AA-1184), rooms, diet... (Press /)"
+                placeholder="Search guests, flights, rooms, diet… (/)"
                 className="w-full pl-9 pr-8 py-1.5 text-xs bg-[#FAF7F2] border border-[#E5DDD0] rounded-lg focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2D3E35]"
               />
               {searchQuery && (
@@ -1106,10 +1211,10 @@ export default function AttendeeSpreadsheetTab({
               onChange={(e) => setDestinationFilter(e.target.value)}
               className="text-xs bg-[#FAF7F2] border border-[#E5DDD0] rounded-lg px-2.5 py-1.5 text-[#2D3E35] focus:outline-none cursor-pointer"
             >
-              <option value="ALL">All Sanctuaries</option>
-              {SANCTUARY_OPTIONS.map((s) => (
+              <option value="ALL">All Cohorts</option>
+              {sanctuaryOptions.map((s) => (
                 <option key={s.slug} value={s.slug}>
-                  {s.flag} {s.name.split(",")[0]}
+                  {s.name.split("(")[0].trim()}
                 </option>
               ))}
             </select>
@@ -1128,175 +1233,209 @@ export default function AttendeeSpreadsheetTab({
               <option value="Cancelled">Cancelled</option>
               <option value="Medical Freeze">Medical Freeze</option>
             </select>
+
+            {saveState === "saving" && (
+              <span className="text-[11px] text-amber-700 flex items-center gap-1">
+                <RefreshCw className="w-3 h-3 animate-spin" /> Saving…
+              </span>
+            )}
+            {saveState === "saved" && (
+              <span className="text-[11px] text-emerald-700 flex items-center gap-1">
+                <CheckCircle2 className="w-3 h-3" /> {saveMessage || "Saved"}
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 relative">
             <button
               type="button"
-              onClick={handleExportCSV}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              onClick={() => setShowQuickAdd((prev) => !prev)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#2D3E35] hover:bg-[#1f2c25] text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-emerald-300" />
+              <span>Row</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowExportMenu((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] text-xs font-semibold rounded-lg transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-[#5C6B5E]" />
-              <span>Export CSV</span>
+              <span>Export</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                printCohortManifest({
-                  title: "KAI Sanctuary Retreat Roster & Rooming Manifest",
-                  dates: "2026 – 2027 Season",
-                  location:
-                    destinationFilter !== "ALL"
-                      ? destinationFilter
-                      : "All Active Sanctuaries",
-                  capacity: 14,
-                  guests: filteredRows.map((r) => ({
-                    guest_name: r.name,
-                    room_tier: r.roomTier,
-                    dietary_notes: r.dietaryNotes,
-                    flight: r.flightDetails,
-                    arrival: r.checkInDate,
-                  })),
-                  kitchen_protocols: [
-                    "Chef-prepared group meals with labeled allergen alternatives.",
-                  ],
-                });
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5 text-[#5C6B5E]" />
-              <span>Print Roster</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                printCohortManifest({
-                  title: "Kitchen Dietary & Allergy Sheet",
-                  dates: "Active Retreat Service",
-                  location:
-                    destinationFilter !== "ALL"
-                      ? destinationFilter
-                      : "Retreat Kitchen & Dining Area",
-                  capacity: filteredRows.length,
-                  guests: filteredRows.map((r) => ({
-                    guest_name: r.name,
-                    room_tier: r.roomTier,
-                    dietary_notes: r.dietaryNotes || "No restrictions",
-                    clinical_flags: r.dietaryNotes && !r.dietaryNotes.toLowerCase().includes("no restrictions") ? ["SPECIAL_DIET"] : [],
-                    flight: r.flightDetails,
-                    arrival: r.checkInDate,
-                  })),
-                  kitchen_protocols: [
-                    "Separate prep surfaces for gluten-free and severe nut allergies.",
-                    "Confirm all guest dietary notes prior to welcome dinner.",
-                  ],
-                });
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-              title="Print Kitchen Sheet for Chef"
-            >
-              <Utensils className="w-3.5 h-3.5 text-amber-800" />
-              <span>Print Kitchen Sheet</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                printCohortManifest({
-                  title: "Airport Transfer & Flight Arrival Sheet",
-                  dates: "Inbound & Outbound Transfers",
-                  location:
-                    destinationFilter !== "ALL"
-                      ? destinationFilter
-                      : "Gateway Airport (PVR / LIR / NAP / DPS)",
-                  capacity: filteredRows.length,
-                  guests: filteredRows.map((r) => ({
-                    guest_name: r.name,
-                    room_tier: r.roomTier,
-                    dietary_notes: r.dietaryNotes,
-                    flight: r.flightDetails || "Awaiting Flight Details",
-                    arrival: r.checkInDate,
-                  })),
-                  kitchen_protocols: [
-                    "Private airport pickup with chilled water and direct resort transfer.",
-                  ],
-                });
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-              title="Print Transfer Schedule for Drivers"
-            >
-              <Plane className="w-3.5 h-3.5 text-blue-800" />
-              <span>Print Driver Sheet</span>
-            </button>
+            {showExportMenu && (
+              <div className="absolute right-0 top-9 w-52 rounded-xl bg-white border border-[#E5DDD0] shadow-lg p-1.5 z-30 text-xs space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    handleExportCSV();
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#2D3E35] flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#5C6B5E]" />
+                  <span>Export CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    const target = selectedRowIds.size > 0
+                      ? filteredRows.filter((r) => selectedRowIds.has(r.id))
+                      : filteredRows;
+                    const matchedCohort = cohorts.find((c) => c.slug === destinationFilter);
+                    printResortRoomingList({
+                      resortName: matchedCohort?.resort_name || "Marival Armony Luxury Resort & Suites",
+                      sanctuaryName:
+                        matchedCohort?.title ||
+                        (destinationFilter !== "ALL" ? destinationFilter : "KAI Wellness Retreats"),
+                      dates: matchedCohort?.dates || "2026 – 2027 Season",
+                      groupCode: "KAI-GTC-BLOCK",
+                      rows: target.map((r) => ({
+                        legalName: r.name,
+                        email: r.email,
+                        roomTier: r.roomTier,
+                        roomNumber: r.roomNumber,
+                        companionName: r.companionName,
+                        checkIn: r.checkInDate,
+                        flightDetails: r.flightDetails,
+                        dietaryNotes: r.dietaryNotes,
+                        waiverStatus: r.waiverStatus,
+                        readinessScore: r.readinessScore,
+                      })),
+                    });
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#2D3E35] flex items-center gap-2 cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>Resort Rooming List</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    printCohortManifest({
+                      title: "Kitchen Dietary & Allergy Sheet",
+                      dates: "Active Retreat Service",
+                      location: destinationFilter !== "ALL" ? destinationFilter : "Retreat Kitchen",
+                      capacity: filteredRows.length,
+                      guests: filteredRows.map((r) => ({
+                        guest_name: r.name,
+                        room_tier: r.roomTier,
+                        dietary_notes: r.dietaryNotes || "No restrictions",
+                        clinical_flags: r.dietaryNotes && !r.dietaryNotes.toLowerCase().includes("no restrictions") ? ["SPECIAL_DIET"] : [],
+                        flight: r.flightDetails,
+                        arrival: r.checkInDate,
+                      })),
+                      kitchen_protocols: [
+                        "Separate prep surfaces for gluten-free and severe nut allergies.",
+                        "Confirm all guest dietary notes prior to welcome dinner.",
+                      ],
+                    });
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#2D3E35] flex items-center gap-2 cursor-pointer"
+                >
+                  <Utensils className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Kitchen Dietary Sheet</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    printCohortManifest({
+                      title: "Airport Transfer & Flight Arrival Sheet",
+                      dates: "Inbound & Outbound Transfers",
+                      location: destinationFilter !== "ALL" ? destinationFilter : "Gateway Airport",
+                      capacity: filteredRows.length,
+                      guests: filteredRows.map((r) => ({
+                        guest_name: r.name,
+                        room_tier: r.roomTier,
+                        dietary_notes: r.dietaryNotes,
+                        flight: r.flightDetails || "Awaiting Flight Details",
+                        arrival: r.checkInDate,
+                      })),
+                      kitchen_protocols: ["Private airport pickup with direct resort transfer."],
+                    });
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#2D3E35] flex items-center gap-2 cursor-pointer"
+                >
+                  <Plane className="w-3.5 h-3.5 text-blue-700" />
+                  <span>Airport Driver Sheet</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    handleCopyEmails();
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#2D3E35] flex items-center gap-2 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5 text-[#5C6B5E]" />
+                  <span>{copiedEmails ? "Copied!" : "Copy Guest Emails"}</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Quick Filter Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0]">
+        {/* Slim Filter Lenses + Chaser Trigger */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#E5DDD0]/70">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-[10px] font-mono uppercase font-bold text-[#5C6B5E] mr-1">
-              Quick Filter:
-            </span>
             <button
               type="button"
               onClick={() => setActiveLens("ALL")}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
-                activeLens === "ALL"
-                  ? "bg-[#2D3E35] text-[#FAF7F2] shadow-xs"
-                  : "bg-white text-[#2D3E35] border border-[#E5DDD0] hover:bg-[#F2ECE4]"
-              }`}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${activeLens === "ALL"
+                ? "bg-[#2D3E35] text-[#FAF7F2]"
+                : "bg-[#FAF7F2] text-[#2D3E35] hover:bg-[#F2ECE4]"
+                }`}
             >
-              All Guests ({rows.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveLens("ALERTS")}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
-                activeLens === "ALERTS"
-                  ? "bg-amber-800 text-white shadow-xs"
-                  : "bg-white text-amber-900 border border-amber-200 hover:bg-amber-50"
-              }`}
-            >
-              Dietary &amp; Allergy Notes ({dietAlertCount})
+              All ({rows.length})
             </button>
             <button
               type="button"
               onClick={() => setActiveLens("BALANCE_DUE")}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
-                activeLens === "BALANCE_DUE"
-                  ? "bg-[#C07D63] text-white shadow-xs"
-                  : "bg-white text-[#C07D63] border border-[#C07D63]/30 hover:bg-[#FAF7F2]"
-              }`}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${activeLens === "BALANCE_DUE"
+                ? "bg-[#C07D63] text-white"
+                : "bg-[#FAF7F2] text-[#5C6B5E] hover:text-[#2D3E35]"
+                }`}
             >
-              Outstanding Balances ({balanceDueCount})
+              Balances ({balanceDueCount})
             </button>
             <button
               type="button"
               onClick={() => setActiveLens("MISSING_FLIGHT")}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
-                activeLens === "MISSING_FLIGHT"
-                  ? "bg-blue-800 text-white shadow-xs"
-                  : "bg-white text-blue-900 border border-blue-200 hover:bg-blue-50"
-              }`}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${activeLens === "MISSING_FLIGHT"
+                ? "bg-blue-800 text-white"
+                : "bg-[#FAF7F2] text-[#5C6B5E] hover:text-[#2D3E35]"
+                }`}
             >
-              Awaiting Flight Details ({missingFlightCount})
+              Flights ({missingFlightCount})
             </button>
             <button
               type="button"
               onClick={() => setActiveLens("PENDING_CLEARANCE")}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
-                activeLens === "PENDING_CLEARANCE"
-                  ? "bg-rose-700 text-white shadow-xs"
-                  : "bg-white text-rose-800 border border-rose-200 hover:bg-rose-50"
-              }`}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${activeLens === "PENDING_CLEARANCE"
+                ? "bg-rose-700 text-white"
+                : "bg-[#FAF7F2] text-[#5C6B5E] hover:text-[#2D3E35]"
+                }`}
             >
-              Pending Clearance ({pendingClearanceCount})
+              Clearance ({pendingClearanceCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveLens("ALERTS")}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${activeLens === "ALERTS"
+                ? "bg-amber-800 text-white"
+                : "bg-[#FAF7F2] text-[#5C6B5E] hover:text-[#2D3E35]"
+                }`}
+            >
+              Dietary ({dietAlertCount})
             </button>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={async () => {
@@ -1307,51 +1446,91 @@ export default function AttendeeSpreadsheetTab({
                   sanctuary_slug: destinationFilter === "ALL" ? "puerto-vallarta-2027" : destinationFilter,
                 });
                 setSaveState("saved");
-                setSaveMessage("Audited missing flights, waivers & balances");
+                setSaveMessage("Audited missing items");
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer border ${
-                showAutoChasePanel
-                  ? "bg-[#2D3E35] text-[#FAF7F2] border-[#2D3E35]"
-                  : "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300"
-              }`}
-              title="Scan all guests for missing flights, unsigned waivers, or unpaid 70% balances and generate 1-click WhatsApp/Email reminders"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer border ${showAutoChasePanel
+                ? "bg-[#2D3E35] text-[#FAF7F2] border-[#2D3E35]"
+                : "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200"
+                }`}
             >
               <Sparkles className="w-3 h-3 text-amber-600" />
-              <span>
-                Auto-Chase Missing ({needsChaseRows.length})
-              </span>
+              <span>Chase Missing ({needsChaseRows.length})</span>
             </button>
-            <button
-              type="button"
-              onClick={handleOneClickConfirmAllPending}
-              disabled={pendingCount === 0}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-[11px] font-bold transition cursor-pointer"
-            >
-              <Check className="w-3 h-3" />
-              <span>Confirm Pending ({pendingCount})</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCopyEmails}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] text-[11px] font-semibold transition cursor-pointer"
-            >
-              <Copy className="w-3 h-3 text-[#5C6B5E]" />
-              <span>{copiedEmails ? "Emails Copied" : "Copy Emails"}</span>
-            </button>
+            {pendingCount > 0 && (
+              <button
+                type="button"
+                onClick={handleOneClickConfirmAllPending}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold transition cursor-pointer"
+              >
+                <Check className="w-3 h-3" />
+                <span>Confirm ({pendingCount})</span>
+              </button>
+            )}
           </div>
         </div>
 
         {/* Auto-Chase Missing Items 1-Click Outreach Panel */}
         {showAutoChasePanel && (
-          <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 space-y-2.5 animate-in fade-in text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 pb-2">
+          <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 space-y-3 animate-in fade-in text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 pb-2.5">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-amber-700" />
                 <span className="font-bold text-[#2D3E35]">
-                  1-Click Auto-Chase Queue (Balances, Flight Numbers &amp; Waivers)
+                  Pre-Departure Readiness &amp; 1-Click Chaser Batches
+                </span>
+                <span className="rounded-full bg-white border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                  Avg Readiness:{" "}
+                  {activeFilteredRows.length > 0
+                    ? Math.round(
+                      activeFilteredRows.reduce((s, r) => s + (r.readinessScore ?? 0), 0) /
+                      activeFilteredRows.length
+                    )
+                    : 100}
+                  %
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <select
+                  value={chaserMilestone}
+                  onChange={(e) => setChaserMilestone(e.target.value as "T-60" | "T-30" | "T-14" | "T-7")}
+                  className="px-2 py-1 rounded-md border border-amber-300 bg-white text-[#2D3E35] text-[11px] font-semibold cursor-pointer"
+                >
+                  <option value="T-60">T-60 Days (Deposit &amp; Passport)</option>
+                  <option value="T-30">T-30 Days (70% Balance &amp; Flights)</option>
+                  <option value="T-14">T-14 Days (Waivers &amp; Dietary)</option>
+                  <option value="T-7">T-7 Days (Final Arrival Pass)</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={stagingChaserBatch}
+                  onClick={async () => {
+                    setStagingChaserBatch(true);
+                    try {
+                      const slug = destinationFilter === "ALL" ? "puerto-vallarta-2027" : destinationFilter;
+                      const res = await stageCohortChaserBatch(slug, {
+                        milestone: chaserMilestone,
+                        trip_ids: selectedRowIds.size > 0
+                          ? rows.filter((r) => selectedRowIds.has(r.id) && r.tripId).map((r) => r.tripId!)
+                          : undefined,
+                      });
+                      setSaveState("saved");
+                      setSaveMessage(
+                        `Staged ${res.staged_count} ${chaserMilestone} chaser draft(s) in Action Review Queue (${res.skipped_ready_count} already 100% ready)`
+                      );
+                      if (typeof window !== "undefined") {
+                        window.dispatchEvent(new Event("drafts-updated"));
+                      }
+                    } catch (err) {
+                      setSaveState("error");
+                      setSaveMessage(err instanceof Error ? err.message : "Failed to stage chasers");
+                    } finally {
+                      setStagingChaserBatch(false);
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-[#2D3E35] hover:bg-[#1f2c25] disabled:opacity-50 text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  {stagingChaserBatch ? "Staging..." : `Stage ${chaserMilestone} Chaser Drafts`}
+                </button>
                 <button
                   type="button"
                   onClick={async () => {
@@ -1476,7 +1655,44 @@ export default function AttendeeSpreadsheetTab({
                 onClick={handleExportSelectedCSV}
                 className="px-2.5 py-1 bg-white/10 hover:bg-white/20 rounded-md font-semibold text-white transition-colors cursor-pointer"
               >
-                Export Selected CSV
+                Export CSV
+              </button>
+              <div className="inline-flex items-center gap-1 bg-white/10 rounded-md px-1.5 py-0.5">
+                <select
+                  value={bulkHost}
+                  onChange={(e) => setBulkHost(e.target.value)}
+                  className="bg-transparent text-white text-[11px] font-semibold focus:outline-none cursor-pointer"
+                >
+                  <option value="Kareena Islam" className="text-[#2D3E35]">Host: Kareena</option>
+                  <option value="Armaan Islam" className="text-[#2D3E35]">Host: Armaan</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={async () => {
+                    const tripIds = rows.filter((r) => selectedRowIds.has(r.id) && r.tripId).map((r) => r.tripId!);
+                    if (!tripIds.length) return;
+                    setBulkBusy(true);
+                    try {
+                      await executeBulkTripAction({ trip_ids: tripIds, action: "assign_host", value: bulkHost });
+                      setSaveState("saved");
+                      setSaveMessage(`Assigned ${bulkHost} to ${tripIds.length} guest(s)`);
+                      onRefreshData?.();
+                    } finally {
+                      setBulkBusy(false);
+                    }
+                  }}
+                  className="px-2 py-0.5 bg-amber-500/80 hover:bg-amber-500 text-[#2D3E35] rounded text-[10px] font-bold cursor-pointer"
+                >
+                  Assign
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBulkBroadcast((prev) => !prev)}
+                className="px-2.5 py-1 bg-white/10 hover:bg-white/20 rounded-md font-semibold text-white transition-colors cursor-pointer"
+              >
+                Stage Group Note
               </button>
               <button
                 type="button"
@@ -1486,6 +1702,43 @@ export default function AttendeeSpreadsheetTab({
                 Deselect All
               </button>
             </div>
+            {showBulkBroadcast && (
+              <div className="w-full pt-2 mt-1 border-t border-white/15 flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={bulkBroadcastMsg}
+                  onChange={(e) => setBulkBroadcastMsg(e.target.value)}
+                  placeholder="Write announcement to stage as drafts for selected guests..."
+                  className="flex-1 min-w-[220px] px-3 py-1.5 rounded-md bg-white text-[#2D3E35] text-xs focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={bulkBusy || !bulkBroadcastMsg.trim()}
+                  onClick={async () => {
+                    const tripIds = rows.filter((r) => selectedRowIds.has(r.id) && r.tripId).map((r) => r.tripId!);
+                    if (!tripIds.length || !bulkBroadcastMsg.trim()) return;
+                    setBulkBusy(true);
+                    try {
+                      const res = await executeBulkTripAction({
+                        trip_ids: tripIds,
+                        action: "stage_broadcast",
+                        message: bulkBroadcastMsg.trim(),
+                      });
+                      setSaveState("saved");
+                      setSaveMessage(`Staged ${res.staged_draft_ids.length} group update draft(s) for review`);
+                      setBulkBroadcastMsg("");
+                      setShowBulkBroadcast(false);
+                      if (typeof window !== "undefined") window.dispatchEvent(new Event("drafts-updated"));
+                    } finally {
+                      setBulkBusy(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-md font-bold text-xs cursor-pointer"
+                >
+                  Stage {selectedRowIds.size} Draft(s)
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -1604,50 +1857,58 @@ export default function AttendeeSpreadsheetTab({
                       </td>
 
                       {/* 1. Guest Name & Email */}
-                      <td className="py-2.5 px-3">
+                      <td className="py-2 px-3">
                         <div className="flex items-center gap-2.5">
                           <button
                             type="button"
                             onClick={() => row.clientId && onInspectGuest?.(row.clientId)}
-                            title="Inspect Guest Dossier & Clearance"
-                            className="w-7 h-7 rounded-full bg-[#2D3E35] text-amber-200 text-[10px] font-bold flex items-center justify-center shrink-0 cursor-pointer hover:ring-2 hover:ring-emerald-600 transition-all shadow-xs"
+                            title="Open Guest Profile & Clearance"
+                            className="w-7 h-7 rounded-full bg-[#2D3E35] text-amber-200 text-[10px] font-bold flex items-center justify-center shrink-0 cursor-pointer hover:ring-2 hover:ring-emerald-600 transition-all"
                           >
                             {initials || "G"}
                           </button>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => row.clientId && onInspectGuest?.(row.clientId)}
+                                className="font-semibold text-[#2D3E35] hover:text-[#C07D63] hover:underline text-left text-xs truncate cursor-pointer flex-1 min-w-0"
+                                title="Click to open full Guest Dossier"
+                              >
+                                {row.name}
+                              </button>
+                              <span
+                                title={
+                                  (row.missingItems || []).length > 0
+                                    ? `Missing: ${(row.missingItems || []).join(", ")}`
+                                    : "100% Pre-Departure Ready"
+                                }
+                                className={`text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded-full shrink-0 ${
+                                  (row.readinessScore ?? 0) >= 95
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : (row.readinessScore ?? 0) >= 60
+                                    ? "bg-amber-50 text-amber-800"
+                                    : "bg-rose-50 text-rose-700"
+                                }`}
+                              >
+                                {row.readinessScore ?? 0}%
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
                               <input
                                 type="text"
-                                value={row.name}
+                                value={row.email}
                                 onChange={(e) =>
-                                  handleUpdateRow(row.id, "name", e.target.value)
+                                  handleUpdateRow(row.id, "email", e.target.value)
                                 }
-                                className="font-semibold text-[#2D3E35] bg-transparent hover:bg-white focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2D3E35] px-1.5 py-0.5 rounded border border-transparent hover:border-[#E5DDD0] text-xs flex-1"
+                                className="w-full text-[11px] text-[#5C6B5E] bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1 rounded border border-transparent hover:border-[#E5DDD0]"
                               />
-                              {row.clientId && onInspectGuest && (
-                                <button
-                                  type="button"
-                                  onClick={() => onInspectGuest(row.clientId!)}
-                                  title="Open Guest Profile"
-                                  className="text-[10px] text-emerald-800 hover:text-emerald-950 px-1 py-0.5 rounded hover:bg-emerald-50 shrink-0 font-semibold transition-colors cursor-pointer"
-                                >
-                                  Profile
-                                </button>
+                              {row.companionName && (
+                                <span className="text-[10px] text-amber-900 bg-amber-50 px-1.5 rounded border border-amber-200 whitespace-nowrap shrink-0">
+                                  + {row.companionName}
+                                </span>
                               )}
                             </div>
-                            <input
-                              type="text"
-                              value={row.email}
-                              onChange={(e) =>
-                                handleUpdateRow(row.id, "email", e.target.value)
-                              }
-                              className="w-full text-[11px] text-[#5C6B5E] bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1.5 py-0.2 rounded border border-transparent hover:border-[#E5DDD0]"
-                            />
-                            {row.companionName && (
-                              <div className="text-[10px] text-amber-900 bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200 font-medium inline-block mt-0.5">
-                                Companion: {row.companionName}
-                              </div>
-                            )}
                           </div>
                         </div>
                       </td>
@@ -1661,7 +1922,7 @@ export default function AttendeeSpreadsheetTab({
                           }
                           className="w-full text-xs bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1.5 py-1 rounded border border-transparent hover:border-[#E5DDD0] text-[#2D3E35] font-medium cursor-pointer"
                         >
-                          {SANCTUARY_OPTIONS.map((s) => (
+                          {sanctuaryOptions.map((s) => (
                             <option key={s.slug} value={s.slug}>
                               {s.flag} {s.name.split(",")[0]}
                             </option>
@@ -1690,7 +1951,7 @@ export default function AttendeeSpreadsheetTab({
                       </td>
 
                       {/* 4. Status */}
-                      <td className="py-2.5 px-3">
+                      <td className="py-2 px-3">
                         <select
                           value={row.bookingStatus}
                           onChange={(e) =>
@@ -1700,7 +1961,7 @@ export default function AttendeeSpreadsheetTab({
                               e.target.value
                             )
                           }
-                          className={`w-full py-1 px-2 rounded-md font-bold text-center text-xs shadow-2xs cursor-pointer transition-colors border-0 ${statusConfig.bg} ${statusConfig.text}`}
+                          className={`w-full py-1 px-2 rounded-md font-semibold text-center text-xs cursor-pointer transition-colors border-0 ${statusConfig.bg} ${statusConfig.text}`}
                         >
                           <option value="Confirmed" className="bg-white text-emerald-800 font-bold">
                             Confirmed
@@ -1724,25 +1985,12 @@ export default function AttendeeSpreadsheetTab({
                             Medical Freeze
                           </option>
                         </select>
-                        {(row.bookingStatus === "In Review" ||
-                          row.bookingStatus === "Deposit Paid" ||
-                          row.bookingStatus === "Waitlist") && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateRow(row.id, "bookingStatus", "Confirmed")}
-                            className="mt-1 w-full py-0.5 px-1.5 rounded text-[10px] font-bold bg-emerald-100 hover:bg-emerald-200 text-emerald-800 border border-emerald-300 transition flex items-center justify-center gap-1 cursor-pointer"
-                            title="1-click confirm this guest"
-                          >
-                            <Check className="w-3 h-3" />
-                            <span>1-Click Confirm</span>
-                          </button>
-                        )}
                       </td>
 
                       {/* 5. Paid / Total ($) */}
-                      <td className="py-2.5 px-3 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <span className="text-[11px] text-[#5C6B5E]">Paid $</span>
+                      <td className="py-2 px-3 text-right">
+                        <div className="flex items-center justify-end gap-0.5">
+                          <span className="text-[11px] text-[#5C6B5E]">$</span>
                           <input
                             type="number"
                             value={row.amountPaid}
@@ -1753,141 +2001,58 @@ export default function AttendeeSpreadsheetTab({
                                 Number(e.target.value)
                               )
                             }
-                            className="w-20 text-right font-bold text-emerald-800 bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1.5 py-0.5 rounded border border-transparent hover:border-[#E5DDD0]"
+                            className="w-18 text-right font-semibold text-emerald-800 bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1 py-0.5 rounded border border-transparent hover:border-[#E5DDD0]"
                           />
                         </div>
-                        <div className="mt-0.5 flex items-center justify-end gap-1.5 text-[10px]">
+                        <div className="flex items-center justify-end gap-1.5 text-[10px]">
                           <span className="text-[#5C6B5E]">
-                            of ${row.totalPrice.toLocaleString()}
+                            / ${row.totalPrice.toLocaleString()}
                           </span>
                           {row.balanceDue <= 0 ? (
-                            <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 font-semibold">
-                              Paid
-                            </span>
+                            <span className="text-emerald-700 font-semibold">Paid</span>
                           ) : (
-                            <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 font-semibold">
+                            <button
+                              type="button"
+                              onClick={() => openQuickPay(row)}
+                              className="text-amber-800 hover:text-emerald-800 underline decoration-dotted font-semibold cursor-pointer"
+                              title="Click to log a payment (persists to ledger)"
+                            >
                               ${row.balanceDue.toLocaleString()} due
-                            </span>
+                            </button>
                           )}
                         </div>
-                        {row.balanceDue > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateRow(row.id, "amountPaid", row.totalPrice)}
-                            className="mt-1 ml-auto text-[10px] font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 rounded transition flex items-center justify-center gap-0.5 cursor-pointer"
-                            title="Mark full balance paid"
-                          >
-                            Mark Paid
-                          </button>
-                        )}
                       </td>
 
                       {/* 6. Dietary & Flight Notes */}
-                      <td className="py-2.5 px-3">
+                      <td className="py-2 px-3">
                         <input
                           type="text"
                           value={row.dietaryNotes}
                           onChange={(e) =>
                             handleUpdateRow(row.id, "dietaryNotes", e.target.value)
                           }
-                          placeholder="Dietary or food notes..."
-                          className="w-full text-xs text-[#2D3E35] bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1.5 py-0.5 rounded border border-transparent hover:border-[#E5DDD0]"
+                          placeholder="Dietary notes…"
+                          className="w-full text-xs text-[#2D3E35] bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1 py-0.5 rounded border border-transparent hover:border-[#E5DDD0]"
                         />
-                        {/* 1-Click Dietary Preset Chips */}
-                        <div className="flex flex-wrap gap-1 mt-1">
-                          {["Gluten-Free", "Dairy-Free", "Vegan", "Nut-Free"].map((dietTag) => (
-                            <button
-                              key={dietTag}
-                              type="button"
-                              onClick={() => handleAddDietaryTag(row.id, row.dietaryNotes, dietTag)}
-                              className={`text-[9px] px-1.5 py-0.2 rounded border transition cursor-pointer ${
-                                (row.dietaryNotes || "").toLowerCase().includes(dietTag.toLowerCase())
-                                  ? "bg-emerald-100 text-emerald-800 border-emerald-300 font-bold"
-                                  : "bg-white/[0.8] text-stone-600 border-stone-200 hover:border-emerald-400 hover:text-emerald-700"
-                              }`}
-                              title={`Click to add or remove ${dietTag}`}
-                            >
-                              + {dietTag}
-                            </button>
-                          ))}
-                        </div>
-                        <div className="text-[10px] text-[#5C6B5E] px-1.5 mt-1 truncate flex items-center gap-1">
+                        <div className="text-[10px] text-[#5C6B5E] px-1 truncate flex items-center gap-1">
                           <Plane className="w-3 h-3 text-[#5C6B5E] shrink-0" />
                           <span>{row.flightDetails}</span>
-                        </div>
-                        {/* Arrival Readiness 4-Segment Micro-Badge */}
-                        <div className="flex flex-wrap items-center gap-1 px-1.5 mt-1 text-[9px] font-mono">
-                          <span
-                            className={`px-1.5 py-0.2 rounded border font-semibold ${
-                              row.waiverStatus === "Signed"
-                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                : "bg-amber-50 text-amber-800 border-amber-200"
-                            }`}
-                          >
-                            Waiver: {row.waiverStatus || "Pending"}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.2 rounded border font-semibold ${
-                              row.medicalClearance === "Cleared"
-                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                : "bg-amber-50 text-amber-800 border-amber-200"
-                            }`}
-                          >
-                            Medical: {row.medicalClearance === "Cleared" ? "Cleared" : "Review"}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.2 rounded border font-semibold ${
-                              row.flightStatus !== "Awaiting Flight Details"
-                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                : "bg-amber-50 text-amber-800 border-amber-200"
-                            }`}
-                          >
-                            Flight: {row.flightStatus !== "Awaiting Flight Details" ? "Set" : "Missing"}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.2 rounded border font-semibold ${
-                              row.balanceDue <= 0
-                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                : "bg-amber-50 text-amber-800 border-amber-200"
-                            }`}
-                          >
-                            Ledger: {row.balanceDue <= 0 ? "Paid" : "Due"}
-                          </span>
                         </div>
                       </td>
 
                       {/* 7. Actions */}
-                      <td className="py-2.5 px-2 text-center">
-                        <div className="flex items-center justify-center gap-1">
+                      <td className="py-2 px-2 text-center">
+                        <div className="flex items-center justify-center gap-1 opacity-75 group-hover:opacity-100 transition-opacity">
                           {row.clientId && onInspectGuest && (
                             <button
                               type="button"
                               onClick={() => onInspectGuest(row.clientId!)}
-                              title="Inspect Guest Dossier & Clearance"
-                              className="p-1.5 text-emerald-800 hover:text-emerald-950 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
+                              title="Open Guest Profile"
+                              className="p-1.5 text-emerald-800 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
                             >
                               <FileText className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {(row.crmTripId || row.tripId) && onInspectTrip && (
-                            <button
-                              type="button"
-                              onClick={() => onInspectTrip(row.crmTripId || row.tripId!)}
-                              title="Inspect Reservation & Itinerary"
-                              className="p-1.5 text-[#2D3E35] hover:text-[#C07D63] hover:bg-[#FAF7F2] rounded transition-colors cursor-pointer"
-                            >
-                              <Compass className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <a
-                            href={`/my-retreat?ref=${encodeURIComponent(row.crmTripId || row.tripId || row.id)}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            title="Open Guest Proposal & Arrival Check-In Pass"
-                            className="p-1.5 text-emerald-800 hover:text-emerald-950 hover:bg-emerald-50 rounded transition-colors cursor-pointer"
-                          >
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                          </a>
                           <button
                             type="button"
                             onClick={() => handlePrintDossier(row)}
@@ -1895,14 +2060,6 @@ export default function AttendeeSpreadsheetTab({
                             className="p-1.5 text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#EBE3D8] rounded transition-colors cursor-pointer"
                           >
                             <Printer className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDuplicateRow(row)}
-                            title="Duplicate Booking"
-                            className="p-1.5 text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#EBE3D8] rounded transition-colors cursor-pointer"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
@@ -1945,6 +2102,99 @@ export default function AttendeeSpreadsheetTab({
           </table>
         </div>
       </div>
+
+      {/* 0-Hop Inline Log Payment Popover */}
+      {quickPayRow && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F2C25]/45 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setQuickPayRow(null);
+          }}
+        >
+          <form
+            onSubmit={handleSubmitQuickPay}
+            className="w-full max-w-sm bg-[#FAF7F2] border border-[#E5DDD0] rounded-2xl shadow-2xl p-5 space-y-3.5 text-xs text-[#2D3E35]"
+          >
+            <div className="flex items-center justify-between border-b border-[#E5DDD0] pb-2.5">
+              <div>
+                <h3 className="font-serif text-base font-bold text-[#2D3E35]">
+                  Log Payment — {quickPayRow.name}
+                </h3>
+                <p className="text-[11px] text-[#5C6B5E]">
+                  Balance due: <strong className="text-[#C07D63]">${quickPayRow.balanceDue.toLocaleString()}</strong> of ${quickPayRow.totalPrice.toLocaleString()}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickPayRow(null)}
+                className="p-1 text-[#5C6B5E] hover:text-[#2D3E35] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">
+                Payment Amount (USD)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                value={quickPayAmount}
+                onChange={(e) => setQuickPayAmount(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-white border border-[#E5DDD0] text-sm font-mono font-semibold text-[#2D3E35] focus:outline-none focus:border-[#2D3E35]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">
+                Payment Method
+              </label>
+              <select
+                value={quickPayMethod}
+                onChange={(e) => setQuickPayMethod(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg bg-white border border-[#E5DDD0] text-[#2D3E35]"
+              >
+                <option value="Card / VAX Payment">Card / VAX Payment</option>
+                <option value="Bank Wire Transfer">Bank Wire Transfer</option>
+                <option value="Zelle / Check">Zelle / Check</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">
+                Confirmation / Reference (optional)
+              </label>
+              <input
+                type="text"
+                value={quickPayRef}
+                onChange={(e) => setQuickPayRef(e.target.value)}
+                placeholder="e.g. VAX-12345 or Wire Ref"
+                className="w-full px-3 py-2 rounded-lg bg-white border border-[#E5DDD0] text-[#2D3E35]"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E5DDD0]">
+              <button
+                type="button"
+                onClick={() => setQuickPayRow(null)}
+                className="px-3 py-1.5 rounded-lg bg-[#F2ECE4] hover:bg-[#EBE3D8] text-[#2D3E35] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={quickPayBusy}
+                className="px-4 py-1.5 rounded-lg bg-[#2D3E35] hover:bg-[#1F2C25] text-[#FAF7F2] font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {quickPayBusy ? "Saving…" : "Post Payment"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

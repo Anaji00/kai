@@ -21,6 +21,26 @@ from backend.models import Booking, FlightConciergeRequest, ActionDraft, Sanctua
 
 logger = logging.getLogger("kai_crm_router")
 
+
+def _payment_entry_amount(p: Any) -> float:
+    """Amount of one payment_history entry; accepts legacy `amount_usd`, ignores bad values."""
+    if not isinstance(p, dict):
+        return 0.0
+    raw = p.get("amount")
+    if raw is None:
+        raw = p.get("amount_usd")
+    try:
+        val = float(raw or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return val if val == val else 0.0  # guard NaN
+
+
+def _sum_payment_history(hist: Any) -> float:
+    if not isinstance(hist, list):
+        return 0.0
+    return round(sum(_payment_entry_amount(p) for p in hist), 2)
+
 router = APIRouter(prefix="/crm", tags=["KAI Sanctuary Travel CRM"])
 
 
@@ -66,9 +86,13 @@ def list_crm_clients(
 
     clients = query.order_by(CRMClient.updated_at.desc()).offset(offset).limit(limit).all()
 
-    # In-memory tag filter if requested
+    # In-memory tag filter if requested (resilient to legacy None/non-string tag items)
     if tag:
-        clients = [c for c in clients if tag.upper() in [t.upper() for t in (c.tags or [])]]
+        target_tag = tag.strip().upper()
+        clients = [
+            c for c in clients
+            if target_tag in [str(t).upper() for t in (c.tags if isinstance(c.tags, list) else []) if t is not None]
+        ]
 
     return [
         {
@@ -77,9 +101,13 @@ def list_crm_clients(
                         "full_name": c.full_name,
             "email": c.email,
             "phone": c.phone,
+            "date_of_birth": c.date_of_birth,
+            "passport_number": c.passport_number,
+            "passport_issuing_country": c.passport_issuing_country,
             "tags": c.tags or [],
             "dietary_requirements": c.dietary_requirements,
             "health_notes": c.health_notes,
+            "notes": c.notes,
             "movement_experience": c.movement_experience,
             "intentions": c.intentions,
             "passport_valid_6mo": c.passport_valid_6mo,
@@ -91,6 +119,13 @@ def list_crm_clients(
             "medical_clearance_status": getattr(c, "medical_clearance_status", "PENDING_REVIEW") or "PENDING_REVIEW",
             "companion_id": getattr(c, "companion_id", None),
             "companion_name": getattr(c, "companion_name", None),
+            "seeking_roommate": bool(getattr(c, "seeking_roommate", False)),
+            "roommate_preferences": getattr(c, "roommate_preferences", None),
+            "referred_by": getattr(c, "referred_by", None),
+            "alumni_cohorts": getattr(c, "alumni_cohorts", None) or [],
+            "uploaded_documents": getattr(c, "uploaded_documents", None) or [],
+            "passport_expiry": c.passport_expiry,
+            "emergency_contact": c.emergency_contact or {},
             "updated_at": c.updated_at.isoformat() if c.updated_at else None,
             "created_at": c.created_at.isoformat() if c.created_at else None,
         }
@@ -115,25 +150,29 @@ def get_crm_client_detail(client_id: str, db: Session = Depends(get_db)):
     bookings = db.query(Booking).filter(Booking.email == client.email).all()
     flights = db.query(FlightConciergeRequest).filter(FlightConciergeRequest.email == client.email).all()
 
-    unified_activities = list(getattr(client, "activity_log", []) or [])
+    raw_log = getattr(client, "activity_log", [])
+    unified_activities = [ev for ev in (raw_log if isinstance(raw_log, list) else []) if isinstance(ev, dict)]
     for t in trips:
-        for ev in (t.activity_timeline or []):
+        tl = t.activity_timeline if isinstance(t.activity_timeline, list) else []
+        for ev in tl:
+            if not isinstance(ev, dict):
+                continue
             unified_activities.append({
                 "id": f"trip_ev_{ev.get('timestamp', '')}_{secrets.token_hex(2)}",
                 "category": ev.get("event", "SYSTEM_EVENT"),
                 "summary": ev.get("title", "Trip Milestone"),
                 "details": ev.get("notes", ""),
                 "operator_name": ev.get("operator", "System Concierge"),
-                "timestamp": ev.get("timestamp", datetime.now(timezone.utc).isoformat()),
+                "timestamp": str(ev.get("timestamp") or datetime.now(timezone.utc).isoformat()),
                 "trip_title": t.title,
                 "trip_id": t.id,
             })
-    unified_activities.sort(key=lambda a: a.get("timestamp") or "", reverse=True)
+    unified_activities.sort(key=lambda a: str(a.get("timestamp") or ""), reverse=True)
 
     def _client_trip_paid(t: CRMTrip) -> float:
-        hist = t.payment_history or []
+        hist = t.payment_history if isinstance(t.payment_history, list) else []
         if hist:
-            return round(sum(float(p.get("amount", 0.0)) for p in hist), 2)
+            return _sum_payment_history(hist)
         fin_st = (t.final_balance_status or "").upper()
         dep_st = (t.deposit_status or "").upper()
         if fin_st in ("PAID", "PAID_IN_FULL", "SETTLED_IN_FULL"):
@@ -189,6 +228,13 @@ def get_crm_client_detail(client_id: str, db: Session = Depends(get_db)):
             "medical_clearance_status": getattr(client, "medical_clearance_status", "PENDING_REVIEW") or "PENDING_REVIEW",
             "companion_id": getattr(client, "companion_id", None),
             "companion_name": getattr(client, "companion_name", None),
+            "seeking_roommate": bool(getattr(client, "seeking_roommate", False)),
+            "roommate_preferences": getattr(client, "roommate_preferences", None),
+            "referred_by": getattr(client, "referred_by", None),
+            "alumni_cohorts": getattr(client, "alumni_cohorts", None) or [],
+            "uploaded_documents": getattr(client, "uploaded_documents", None) or [],
+            "passport_expiry": client.passport_expiry,
+            "emergency_contact": client.emergency_contact or {},
             "loyalty_programs": client.loyalty_programs or {},
             "total_lifetime_spend": max(float(client.total_lifetime_spend or 0.0), total_paid_all),
             "total_paid_all_trips": total_paid_all,
@@ -283,6 +329,11 @@ class CRMClientCreateUpdateRequest(BaseModel):
     tags: Optional[List[str]] = None
     notes: Optional[str] = None
     source: Optional[str] = "ADVISOR_DIRECT_ENTRY"
+    referred_by: Optional[str] = None
+    seeking_roommate: Optional[bool] = None
+    roommate_preferences: Optional[str] = None
+    alumni_cohorts: Optional[List[str]] = None
+    emergency_contact: Optional[Dict[str, Any]] = None
 
     @field_validator("full_name")
     @classmethod
@@ -333,6 +384,11 @@ def create_or_upsert_crm_client(
             tags=payload.tags if payload.tags is not None else ["KAI_GUEST"],
             notes=payload.notes,
             source=payload.source or "ADVISOR_DIRECT_ENTRY",
+            referred_by=payload.referred_by,
+            seeking_roommate=bool(payload.seeking_roommate) if payload.seeking_roommate is not None else False,
+            roommate_preferences=payload.roommate_preferences,
+            alumni_cohorts=payload.alumni_cohorts or [],
+            emergency_contact=payload.emergency_contact or {},
             total_lifetime_spend=0.0,
             total_trips_count=0,
         )
@@ -363,6 +419,16 @@ def create_or_upsert_crm_client(
             client.tags = payload.tags
         if payload.notes is not None:
             client.notes = payload.notes
+        if payload.referred_by is not None:
+            client.referred_by = payload.referred_by
+        if payload.seeking_roommate is not None:
+            client.seeking_roommate = payload.seeking_roommate
+        if payload.roommate_preferences is not None:
+            client.roommate_preferences = payload.roommate_preferences
+        if payload.alumni_cohorts is not None:
+            client.alumni_cohorts = payload.alumni_cohorts
+        if payload.emergency_contact is not None:
+            client.emergency_contact = payload.emergency_contact
 
     db.commit()
     db.refresh(client)
@@ -408,8 +474,9 @@ def update_crm_client_profile(
         "full_name", "phone", "date_of_birth", "passport_number",
         "passport_issuing_country", "passport_expiry", "passport_valid_6mo",
         "dietary_requirements", "health_notes", "movement_experience",
-        "intentions", "tags", "notes", "loyalty_programs",
+        "intentions", "tags", "notes", "loyalty_programs", "emergency_contact",
         "waiver_status", "medical_clearance_status", "companion_id", "companion_name",
+        "seeking_roommate", "roommate_preferences", "referred_by", "alumni_cohorts",
     ]
     for field in editable_fields:
         if field in payload:
@@ -665,18 +732,37 @@ def update_crm_trip_itinerary_blocks(
             "WAITLIST",
             "WAITLIST_PRIORITY",
             "IN_PROGRESS",
+            "IN_RETREAT",
             "COMPLETED",
             "CANCELLED",
             "MEDICAL_FREEZE",
+            "FORCE_MAJEURE_POSTPONED",
         ]
         val = str(payload["status"]).strip().upper()
         if val not in allowed_statuses:
             raise HTTPException(status_code=422, detail=f"Invalid trip status: '{val}'. Allowed: {allowed_statuses}")
-        trip.status = val
+        trip.status = "IN_PROGRESS" if val == "IN_RETREAT" else val
     if "dates" in payload and payload["dates"]:
         trip.dates = str(payload["dates"])
+    if "title" in payload and payload["title"]:
+        trip.title = str(payload["title"])
+    if "sanctuary_slug" in payload and payload["sanctuary_slug"]:
+        trip.sanctuary_slug = str(payload["sanctuary_slug"])
     if "room_tier" in payload and payload["room_tier"]:
         trip.room_tier = str(payload["room_tier"])
+    if "total_investment" in payload and payload["total_investment"] is not None:
+        new_total = float(payload["total_investment"])
+        if new_total > 0:
+            trip.total_investment = round(new_total, 2)
+            hist = trip.payment_history if isinstance(trip.payment_history, list) else []
+            paid_so_far = _sum_payment_history(hist) if hist else (
+                float(trip.deposit_amount or 0.0) if (trip.deposit_status or "").upper() == "PAID" else 0.0
+            )
+            trip.final_balance = max(0.0, round(trip.total_investment - paid_so_far, 2))
+            if trip.final_balance == 0 and paid_so_far > 0:
+                trip.final_balance_status = "PAID"
+            elif trip.final_balance > 0 and (trip.final_balance_status or "").upper() in ("PAID", "PAID_IN_FULL", "SETTLED_IN_FULL"):
+                trip.final_balance_status = "PARTIALLY_PAID" if paid_so_far > 0 else "SCHEDULED"
     if "smart_flight" in payload and isinstance(payload["smart_flight"], dict):
         trip.smart_flight = payload["smart_flight"]
 
@@ -734,7 +820,7 @@ def list_crm_trips(
     def _compute_trip_paid_amount(t: CRMTrip) -> float:
         hist = t.payment_history or []
         if hist:
-            return round(sum(float(p.get("amount", 0.0)) for p in hist), 2)
+            return round(sum(float(p.get("amount", p.get("amount_usd", 0.0))) for p in hist), 2)
         dep_st = (t.deposit_status or "").upper()
         fin_st = (t.final_balance_status or "").upper()
         if fin_st in ("PAID", "PAID_IN_FULL", "SETTLED_IN_FULL"):
@@ -743,8 +829,19 @@ def list_crm_trips(
             return round(max(0.0, float(t.total_investment or 0.0) - float(t.final_balance or 0.0)), 2)
         return 0.0
 
-    return [
-        {
+    from backend.sidecar.routers.crm_enhancements import compute_trip_readiness
+    client_ids = {t.client_id for t in trips if t.client_id}
+    clients_map = (
+        {c.id: c for c in db.query(CRMClient).filter(CRMClient.id.in_(client_ids)).all()}
+        if client_ids
+        else {}
+    )
+
+    result_rows = []
+    for t in trips:
+        paid_amt = _compute_trip_paid_amount(t)
+        readiness = compute_trip_readiness(t, clients_map.get(t.client_id))
+        result_rows.append({
             "id": t.id,
             "crm_trip_id": t.crm_trip_id,
             "client_id": t.client_id,
@@ -759,8 +856,8 @@ def list_crm_trips(
             "total_investment": t.total_investment,
             "deposit_amount": t.deposit_amount,
             "deposit_status": t.deposit_status,
-            "paid_amount": _compute_trip_paid_amount(t),
-            "final_balance": round(max(0.0, float(t.total_investment or 0.0) - _compute_trip_paid_amount(t)), 2),
+            "paid_amount": paid_amt,
+            "final_balance": round(max(0.0, float(t.total_investment or 0.0) - paid_amt), 2),
             "final_balance_status": t.final_balance_status,
             "currency": t.currency or "USD",
             "activities_count": len(t.itinerary_blocks or []),
@@ -769,10 +866,12 @@ def list_crm_trips(
             "ground_transfer": t.ground_transfer,
             "proposal_url": t.proposal_url or f"/my-retreat?ref={t.crm_trip_id}",
             "deep_link": t.deep_link,
+            "created_by": t.created_by,
+            "readiness_score": readiness["readiness_score"],
+            "missing_items": readiness["missing_items"],
             "created_at": t.created_at.isoformat(),
-        }
-        for t in trips
-    ]
+        })
+    return result_rows
 
 
 @router.get("/trips/{trip_id}")
@@ -1962,7 +2061,7 @@ def atomic_reserve_cohort(
             return {
                 "allocated": False,
                 "status": "WAITLIST",
-                "message": f"Sanctuary cohort is currently full (14/14). {full_name} has been placed on the VIP Waitlist at Position #{waitlist_position}.",
+                "message": f"Sanctuary cohort is currently full ({cohort_capacity}/{cohort_capacity}). {full_name} has been placed on the VIP Waitlist at Position #{waitlist_position}.",
                 "cohort_count": active_count,
                 "waitlist_position": waitlist_position,
                 "intake_id": intake.id,
@@ -2041,6 +2140,13 @@ def atomic_reserve_cohort(
             status="pending_review",
         )
         db.add(draft)
+
+        new_spots_remaining = max(0, cohort_capacity - (active_count + 1))
+        if cohort is not None:
+            cohort.spots_remaining = new_spots_remaining
+            if new_spots_remaining == 0:
+                cohort.status = "WAITLIST"
+
         db.commit()
         db.refresh(booking)
         db.refresh(draft)
@@ -2050,7 +2156,7 @@ def atomic_reserve_cohort(
             "status": "CONFIRMED",
             "booking_reference": ref_code,
             "cohort_count": active_count + 1,
-            "spots_remaining": cohort_capacity - (active_count + 1),
+            "spots_remaining": new_spots_remaining,
             "booking_id": booking.id,
             "draft_id": draft.id,
         }

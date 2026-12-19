@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   Users,
   CheckCircle2,
@@ -42,9 +43,6 @@ import {
   generateGuestPortalToken,
 } from "@/lib/sidecar-api";
 import { onFormFill, getAndClearPendingFormFill, FormFillProposal } from "@/lib/portal-form-bus";
-import WhatsAppSimulatorModal from "@/components/portal/WhatsAppSimulatorModal";
-import CrmEntityInspectorModal from "@/components/portal/CrmEntityInspectorModal";
-import VoiceConsultationModal from "@/components/portal/VoiceConsultationModal";
 import ContinuityJourneyModal from "@/components/portal/ContinuityJourneyModal";
 
 export default function PortalDashboard() {
@@ -68,19 +66,19 @@ export default function PortalDashboard() {
     client_name: "",
     email: "",
     phone: "",
-    sanctuary_slug: "nosara",
-    room_tier: "Private Villa Sanctuary",
+    sanctuary_slug: "puerto-vallarta-2027",
+    room_tier: "Oceanfront King Suite",
     nights: 3,
-    total_amount: 5700,
-    deposit_30: 1710,
-    balance_70: 3990,
+    total_amount: 2450,
+    deposit_30: 735,
+    balance_70: 1715,
     clinical_notes: "",
   });
 
   const initProposalForm = (prop: FormFillProposal) => {
     const f = prop.fields || prop.payload || {};
     const nights = Number(f.nights) || 3;
-    const total = Number(f.total_amount) || (nights * 1900);
+    const total = Number(f.total_amount) || 2450;
     const dep = Number(f.deposit_30) || Math.round(total * 0.3);
     const bal = Number(f.balance_70) || (total - dep);
 
@@ -88,8 +86,8 @@ export default function PortalDashboard() {
       client_name: (f.client_name as string) || "Prospective Traveler",
       email: (f.email as string) || `${String(f.client_name || "traveler").toLowerCase().replace(/\s+/g, ".")}@example.com`,
       phone: (f.phone as string) || "+1 (555) 019-2834",
-      sanctuary_slug: (f.sanctuary_slug as string) || "nosara",
-      room_tier: (f.room_tier as string) || "Private Villa Sanctuary",
+      sanctuary_slug: (f.sanctuary_slug as string) || "puerto-vallarta-2027",
+      room_tier: (f.room_tier as string) || "Oceanfront King Suite",
       nights: nights,
       total_amount: total,
       deposit_30: dep,
@@ -98,10 +96,7 @@ export default function PortalDashboard() {
     });
   };
 
-  // Modals state for WhatsApp dispatch & CRM Entity Inspector
-  const [whatsappIntake, setWhatsappIntake] = useState<StagingIntake | null>(null);
-  const [inspectorIntake, setInspectorIntake] = useState<StagingIntake | null>(null);
-  const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
+  // Continuity modal state
   const [continuityIntake, setContinuityIntake] = useState<StagingIntake | null>(null);
 
   // Expanded cards state for Personalized Conversation Guide drawer
@@ -374,7 +369,7 @@ export default function PortalDashboard() {
           </button>
 
           <button
-            onClick={() => setIsVoiceModalOpen(true)}
+            onClick={() => window.dispatchEvent(new CustomEvent("kai:voice:open"))}
             title="Voice Memo to Guest Dossier"
             className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-neutral-950 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-md transition-all cursor-pointer"
           >
@@ -619,21 +614,27 @@ export default function PortalDashboard() {
                         </button>
                       )}
 
-                      <button
-                        onClick={() => setInspectorIntake(intake)}
+                      <Link
+                        href={`/portal/crm?search=${encodeURIComponent(intake.client_name)}`}
                         className="inline-flex items-center space-x-1 px-2.5 py-1.5 text-xs font-medium text-[#2D3E35] bg-[#F2ECE4] hover:bg-[#EBE3D8] border border-[#E5DDD0] rounded-md transition-colors cursor-pointer"
                       >
                         <Layers className="w-3.5 h-3.5 text-[#C07D63]" />
-                        <span>CRM Details</span>
-                      </button>
+                        <span>Open in CRM</span>
+                      </Link>
 
-                      <button
-                        onClick={() => setWhatsappIntake(intake)}
-                        className="inline-flex items-center space-x-1 px-2.5 py-1.5 text-xs font-medium text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors cursor-pointer"
-                      >
-                        <Smartphone className="w-3.5 h-3.5 text-emerald-700" />
-                        <span>WhatsApp</span>
-                      </button>
+                      {intake.phone && (
+                        <a
+                          href={`https://wa.me/${intake.phone.replace(/[^\d]/g, "")}?text=${encodeURIComponent(
+                            `Hi ${intake.client_name.split(" ")[0]}, this is Kareena from KAI Wellness Retreats following up on your retreat inquiry.`
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center space-x-1 px-2.5 py-1.5 text-xs font-medium text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors cursor-pointer"
+                        >
+                          <Smartphone className="w-3.5 h-3.5 text-emerald-700" />
+                          <span>WhatsApp</span>
+                        </a>
+                      )}
 
                       <button
                         onClick={() => setExpandedIntakeId(isExpanded ? null : intake.id)}
@@ -979,37 +980,11 @@ export default function PortalDashboard() {
         )}
       </div>
 
-      {/* WhatsApp Mobile Operator Dispatch Simulator Modal */}
-      <WhatsAppSimulatorModal
-        isOpen={!!whatsappIntake}
-        intake={whatsappIntake}
-        onClose={() => setWhatsappIntake(null)}
-        onIntakeUpdated={(updated) => {
-          setIntakes((prev) =>
-            prev.map((i) => (i.id === whatsappIntake?.id ? { ...i, ...updated } : i))
-          );
-        }}
-      />
-
-      {/* KAI CRM Entity & Payments Inspector Modal */}
-      <CrmEntityInspectorModal
-        isOpen={!!inspectorIntake}
-        intake={inspectorIntake}
-        onClose={() => setInspectorIntake(null)}
-      />
-
       {/* 30-Day Post-Sanctuary Continuity Care Journey Modal */}
       <ContinuityJourneyModal
         isOpen={!!continuityIntake}
         intake={continuityIntake}
         onClose={() => setContinuityIntake(null)}
-        onSuccess={loadData}
-      />
-
-      {/* Founder Voice Consultation Transcriber Modal */}
-      <VoiceConsultationModal
-        isOpen={isVoiceModalOpen}
-        onClose={() => setIsVoiceModalOpen(false)}
         onSuccess={loadData}
       />
 

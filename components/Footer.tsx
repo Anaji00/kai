@@ -72,6 +72,22 @@ export default function Footer() {
                 <span>@kareenatravelrn</span>
               </a>
             </div>
+
+            {/* Kareena's Business Card */}
+            <a
+              href="mailto:kareena@grandtravelcruise.com"
+              className="block max-w-sm pt-2"
+              title="Email Kareena Islam"
+            >
+              <img
+                src="/images/kareena-islam-business-card.jpg"
+                alt="Kareena Islam, Vacation Dream Maker. Phone 832-597-9111, Kareena@grandtravelcruise.com, Instagram @kareenatravelrn, 101 Southwestern Blvd Suite 107, Sugar Land, Texas 77478"
+                width={1050}
+                height={600}
+                loading="lazy"
+                className="w-full h-auto rounded-2xl border border-sand-border shadow-2xs"
+              />
+            </a>
           </div>
 
           {/* Navigation Links */}
@@ -86,12 +102,17 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/retreats/puerto-vallarta-mexico-2027" className="hover:text-terracotta transition-colors">
-                  Marival Armony • Puerto Vallarta (Jan 28–31, 2027)
+                <Link href="/retreats/cozumel-mexico-2027" className="hover:text-terracotta transition-colors">
+                  Dreams Cape Cozumel (Apr 1–5, 2027)
                 </Link>
               </li>
               <li>
-                <Link href="/testimonials" className="hover:text-terracotta transition-colors">
+                <Link href="/retreats/puerto-vallarta-mexico-2027" className="hover:text-terracotta transition-colors">
+                  Marival Armony • Puerto Vallarta (Coming Soon)
+                </Link>
+              </li>
+              <li>
+                <Link href="/retreats/riviera-maya-mexico-2026" className="hover:text-terracotta transition-colors">
                   El Dorado Seaside Palms • Riviera Maya (Completed)
                 </Link>
               </li>
@@ -161,10 +182,6 @@ export default function Footer() {
                 Read &amp; Press &rarr;
               </Link>
             </div>
-            <p className="text-xs text-sage/75 leading-relaxed">
-              Because our retreats maintain an intimate capacity of 12 to 14 guests, openings are released privately to our circle first.
-            </p>
-
             {state.success ? (
               <div className="flex items-center gap-2 rounded-2xl bg-olive-soft border border-olive/30 p-3 text-xs text-sage">
                 <CheckCircle2 className="h-4 w-4 text-olive shrink-0" />
@@ -202,21 +219,26 @@ export default function Footer() {
             )}
 
             {/* Travel Partner Badge */}
-            <div className="rounded-2xl border border-sand-border bg-linen/70 p-4 text-xs text-sage/80 space-y-3">
-              <div className="flex items-start gap-3">
-                <Compass className="h-5 w-5 text-terracotta shrink-0 mt-0.5" />
+            <div className="rounded-2xl border border-sand-border bg-linen/70 p-4 text-xs text-sage/80 space-y-3 text-center">
+              <div className="flex flex-col items-center gap-2">
+                <Compass className="h-5 w-5 text-terracotta shrink-0" />
                 <div>
-                  <span className="font-medium text-sage block">
+                  <a
+                    href="https://grandtravelcruise.com/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-sage block hover:text-terracotta transition-colors"
+                  >
                     Powered by Grand Travel & Cruise
-                  </span>
+                  </a>
                   <span className="text-[11px] text-sage/70">
-                    25+ years of luxury travel mastery. <em>Future Leaders in Travel</em> Honoree.
+                    35+ years of travel expertise. <em>Future Leaders in Travel</em> Honoree.
                   </span>
                 </div>
               </div>
 
               {/* Grand Travel Logo */}
-              <div className="pt-3 border-t border-sand-border/60">
+              <div className="pt-3 border-t border-sand-border/60 flex justify-center">
                 <a
                   href="https://grandtravelcruise.com/"
                   target="_blank"

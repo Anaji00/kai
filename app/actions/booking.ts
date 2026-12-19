@@ -96,7 +96,7 @@ export async function submitBookingInquiry(
     fullName: (formData.get("fullName") as string) || "",
     email: (formData.get("email") as string) || "",
     phone: (formData.get("phone") as string) || "",
-    retreatId: (formData.get("retreatId") as string) || "puerto-vallarta-2027",
+    retreatId: (formData.get("retreatId") as string) || "cozumel-2027",
     roomPreference: (formData.get("roomPreference") as string) || "private-suite",
     movementExperience: (formData.get("movementExperience") as string) || "all-levels",
     healthNotes: (formData.get("healthNotes") as string) || "",

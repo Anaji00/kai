@@ -4,6 +4,55 @@ from backend.models import Booking
 
 RETREATS_CATALOG: List[Dict[str, Any]] = [
     {
+        "id": "cozumel-2027",
+        "slug": "cozumel-mexico-2027",
+        "title": "Dreams Cape Cozumel: Island Renewal Retreat",
+        "destination": "Cozumel, Quintana Roo",
+        "country": "Mexico",
+        "locationDetails": "Dreams Cape Cozumel • Ocean view suites",
+        "dates": "April 1 – 5, 2027",
+        "year": 2027,
+        "season": "Spring",
+        "duration": "5 Days / 4 Nights",
+        "spotsTotal": 16,
+        "investmentStarting": "$2,450",
+        "tagline": "Five days on Cozumel: reef-clear water, slow mornings, and a group that feels like old friends by the second dinner.",
+        "description": "Cozumel sits twelve miles off the Yucatán coast, ringed by the Mesoamerican Reef, the largest reef system in the Western Hemisphere. The Maya called it Cuzamil, the island of swallows, and women once crossed the channel by canoe to honor Ixchel, goddess of the moon and fertility. From April 1 – 5, 2027, it’s our home base. Mornings start with yoga facing the Caribbean. Days belong to the water: the starfish shallows of El Cielo, a long swim, or an afternoon nap in your ocean view suite. Evenings close with a sound bath at sunset and dinner with the group. Kareena and Armaan host the whole way through, so coming solo is easy. Full day-by-day itinerary coming soon.",
+        "clinicalFocus": [
+            "Mornings with nowhere to be: yoga, coffee, and the Caribbean outside your suite",
+            "Movement and breathwork led by Kareena Islam, BSN, RN, a certified yoga instructor, adjusted for every body and every level",
+            "Recovery know-how from Ironman athlete Armaan Islam, whether you want to swim, stretch, or just walk the beach",
+            "Sixteen guests max. Small enough that you’ll know everyone’s name by the first dinner"
+        ],
+        "somaticPractices": [
+            "Sunrise yoga facing the water, for first-timers and regulars alike",
+            "Crystal singing bowl sound bath at sunset. Join in or sit it out; it’s always your call",
+            "Simple breathwork you can use on the flight home and every busy Monday after",
+            "Coconut painting, a guest favorite from our last retreat in Mexico"
+        ],
+        "culturalIntegrations": [
+            "El Cielo by boat: a sandbar inside Cozumel Reefs National Park where the water is waist-deep, glass-clear, and dotted with red cushion sea stars. Bring a mask, and leave the starfish where they are: they’re protected",
+            "Yucatán flavors at the table: cochinita pibil slow-roasted in achiote and sour orange, sopa de lima, and ceviche made with the morning’s catch",
+            "San Gervasio, the island’s largest Maya site, where pilgrims came to honor Ixchel. A short drive inland and worth a free afternoon",
+            "The wild east coast: crashing surf, almost no development, and beach shacks serving cold coconuts",
+            "San Miguel’s waterfront at dusk, then the town plaza, where locals gather and there’s often live music on Sunday nights"
+        ],
+        "inclusions": [
+            "4 nights at Dreams Cape Cozumel",
+            "Room categories: Ocean View Double Suite or Ocean View Single Suite",
+            "Excursion to El Cielo"
+        ],
+        "accommodations": "Ocean View Double Suite or Ocean View Single Suite at Dreams Cape Cozumel.",
+        "heroImage": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1600&q=85",
+        "gallery": [
+            "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1000&q=80"
+        ],
+        "schedule": [],
+        "featured": True,
+        "status": "open",
+        "baseSpotsRemaining": 16
+    },
+    {
         "id": "puerto-vallarta-2027",
         "slug": "puerto-vallarta-mexico-2027",
         "title": "Marival Harmony: Banderas Bay Somatic & Cultural Awakening",

@@ -19,9 +19,6 @@ export default function RetreatsPage() {
     <div className="py-12 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
       {/* Page Header */}
       <div className="text-center max-w-3xl mx-auto mb-16 space-y-4">
-        <span className="inline-block rounded-full bg-sand px-4 py-1 text-xs uppercase tracking-[0.25em] text-olive font-semibold border border-sand-border">
-          Intimate Global Sanctuaries
-        </span>
         <h1 className="font-serif text-4xl sm:text-6xl text-sage font-light tracking-tight">
           KAI Sanctuary Calendar
         </h1>
@@ -76,11 +73,11 @@ export default function RetreatsPage() {
               Private Group & Executive Restorative Journeys
             </h2>
             <p className="text-sm leading-relaxed text-sage/80">
-              Seeking a private sanctuary for your family, wellness community, or executive leadership team? In partnership with Grand Travel & Cruise, Kareena and Armaan design fully customized restorative itineraries worldwide, complete with private villa buyouts, dedicated chefs, crystal singing bowl sound healing, and mindful movement sessions.
+              Seeking a private sanctuary for your family, wellness community, or executive leadership team? In partnership with Grand Travel & Cruise, Kareena and Armaan design fully customized restorative itineraries worldwide, complete with crystal singing bowl sound baths, mindful movement sessions, and cultural experiences.
             </p>
             <div className="flex flex-wrap gap-4 pt-2 text-xs text-sage/75">
               <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-4 w-4 text-olive" /> Private Estate Buyouts
+                <CheckCircle2 className="h-4 w-4 text-olive" /> Fully Customized Itineraries
               </span>
               <span className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-4 w-4 text-olive" /> Custom Clinical & Somatic Focus

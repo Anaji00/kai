@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
+import hmac
 import logging
 
 from backend.database import get_db
@@ -36,9 +37,16 @@ def verify_meta_webhook(
     """
     Meta WhatsApp Cloud API Webhook verification challenge.
     """
-    if hub_mode == "subscribe" and hub_verify_token == settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN:
+    expected_token = (settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN or "").strip()
+    provided_token = (hub_verify_token or "").strip()
+    if (
+        hub_mode == "subscribe"
+        and expected_token
+        and provided_token
+        and hmac.compare_digest(provided_token, expected_token)
+    ):
         logger.info("Meta WhatsApp Cloud Webhook successfully verified.")
-        return Response(content=hub_challenge, media_type="text/plain")
+        return Response(content=hub_challenge or "", media_type="text/plain")
     raise HTTPException(status_code=403, detail="Invalid verification challenge token")
 
 
@@ -50,15 +58,24 @@ async def receive_whatsapp_event(request: Request, db: Session = Depends(get_db)
     """
     try:
         body = await request.json()
-        logger.info(f"Incoming WhatsApp webhook event: {body}")
-        
-        # Meta format parsing
-        entry = body.get("entry", [{}])[0]
-        changes = entry.get("changes", [{}])[0]
-        value = changes.get("value", {})
-        messages = value.get("messages", [])
+    except Exception:
+        raise HTTPException(status_code=400, detail="Malformed JSON webhook payload.")
 
-        if not messages:
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Webhook payload must be a JSON object.")
+
+    try:
+        logger.info(f"Incoming WhatsApp webhook event: {body}")
+
+        # Resilient Meta Cloud API envelope parsing (handles empty/status/null callbacks cleanly)
+        entries = body.get("entry")
+        entry = entries[0] if isinstance(entries, list) and entries and isinstance(entries[0], dict) else {}
+        changes_list = entry.get("changes")
+        changes = changes_list[0] if isinstance(changes_list, list) and changes_list and isinstance(changes_list[0], dict) else {}
+        value = changes.get("value") if isinstance(changes.get("value"), dict) else {}
+        messages = value.get("messages") if isinstance(value.get("messages"), list) else []
+
+        if not messages or not isinstance(messages[0], dict):
             return {"status": "EVENT_RECEIVED", "message": "No actionable message"}
 
         message = messages[0]
@@ -66,8 +83,8 @@ async def receive_whatsapp_event(request: Request, db: Session = Depends(get_db)
 
         # 1. Handle Interactive Button Reply
         if msg_type == "interactive":
-            interactive = message.get("interactive", {})
-            btn_reply = interactive.get("button_reply", {})
+            interactive = message.get("interactive") if isinstance(message.get("interactive"), dict) else {}
+            btn_reply = interactive.get("button_reply") if isinstance(interactive.get("button_reply"), dict) else {}
             action_id = btn_reply.get("id")
             if action_id:
                 result = handle_whatsapp_action(action_id=action_id, db=db, operator_name="Kareena Islam")
@@ -76,15 +93,18 @@ async def receive_whatsapp_event(request: Request, db: Session = Depends(get_db)
         # 2. Handle Text / Natural Language Reply
         elif msg_type == "text":
             from backend.sidecar.services.clinical_governance_engine import UntrustedInputSanitizer
-            raw_text = message.get("text", {}).get("body", "")
-            text_body = UntrustedInputSanitizer.sanitize_text(raw_text)
+            text_obj = message.get("text") if isinstance(message.get("text"), dict) else {}
+            raw_text = text_obj.get("body") or ""
+            text_body = UntrustedInputSanitizer.sanitize_text(str(raw_text))
             parsed = parse_inline_operator_reply(text_body)
             return {"status": "PARSED_REPLY", "parsed": parsed}
 
         return {"status": "IGNORED", "msg_type": msg_type}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error handling WhatsApp webhook: {e}")
-        return {"status": "ERROR", "detail": str(e)}
+        return {"status": "ERROR", "detail": "Unable to process WhatsApp webhook event."}
 
 
 @router.post("/simulate", dependencies=[Depends(get_current_admin)])
@@ -152,9 +172,13 @@ def simulate_whatsapp_interaction(
             applied_changes.append("VIP Priority flag applied")
             
         if "additional_note" in updates:
-            profile = dict(intake.clinical_profile or {})
-            existing = profile.get("health_notes", "")
-            profile["health_notes"] = f"{existing} | Operator note: {updates['additional_note']}"
+            profile = dict(intake.clinical_profile) if isinstance(intake.clinical_profile, dict) else {}
+            existing = (profile.get("health_notes") or "").strip()
+            profile["health_notes"] = (
+                f"{existing} | Operator note: {updates['additional_note']}"
+                if existing
+                else f"Operator note: {updates['additional_note']}"
+            )
             intake.clinical_profile = profile
             applied_changes.append(f"Appended note: '{updates['additional_note']}'")
 

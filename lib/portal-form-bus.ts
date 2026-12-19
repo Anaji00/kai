@@ -32,7 +32,10 @@ export type FormFillType =
   | "batch_crm_update"
   | "reconcile_commissions"
   | "calendar_event"
-  | "cohort_update";
+  | "cohort_update"
+  | "universal_action_chain"
+  | "disambiguation"
+  | "staged_draft_review";
 
 export interface FormFillProposal {
   correlation_id?: string;
@@ -54,6 +57,24 @@ export interface FormFillProposal {
   entity_type?: string;
   record_id?: string;
   changes?: Record<string, unknown>;
+  safety_tier?: "tier_a" | "tier_b" | "tier_c" | string;
+  steps?: Array<{
+    tool_name: string;
+    title: string;
+    tier?: string;
+    low_risk?: boolean;
+    fields: Record<string, unknown>;
+  }>;
+  disambiguation?: {
+    reason?: string;
+    prompt: string;
+    options: Array<{
+      client_id?: string;
+      label: string;
+      subtitle?: string;
+      reply_text: string;
+    }>;
+  };
 }
 
 export const FORM_FILL_EVENT = "kai:portal:form-fill";

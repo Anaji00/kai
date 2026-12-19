@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   User,
   Edit3,
@@ -32,8 +32,16 @@ import {
   CRMClientDetailResponse,
   CRMClientItem,
   CRMActivityItem,
+  CRMAdvisorTaskItem,
   logCrmClientActivity,
   updateCrmClientCompliance,
+  fetchCrmTasks,
+  createCrmTask,
+  updateCrmTask,
+  updateCrmClient,
+  verifyGuestDocument,
+  guestDocumentDownloadUrl,
+  UploadedGuestDocument,
 } from "@/lib/sidecar-api";
 
 interface GuestDetailDrawerProps {
@@ -76,6 +84,8 @@ export function GuestDetailDrawer({
   const [logSummary, setLogSummary] = useState<string>("");
   const [isLogging, setIsLogging] = useState<boolean>(false);
   const [activities, setActivities] = useState<CRMActivityItem[]>(initialActivities);
+  const [uploadedDocs, setUploadedDocs] = useState<UploadedGuestDocument[]>(client.uploaded_documents || []);
+  const [verifyingDocId, setVerifyingDocId] = useState<string | null>(null);
 
   // Sync local drawer state whenever the inspected guest changes (e.g., clicking "Inspect Companion")
   React.useEffect(() => {
@@ -85,11 +95,60 @@ export function GuestDetailDrawer({
     setCompanionInput(client.companion_name || "");
     setEditingCompanion(false);
     setActivities(detail.activities || []);
-  }, [client.id, client.waiver_status, client.medical_clearance_status, client.companion_name, detail.activities]);
+    setUploadedDocs(client.uploaded_documents || []);
+  }, [client.id, client.waiver_status, client.medical_clearance_status, client.companion_name, client.uploaded_documents, detail.activities]);
+
+  const handleVerifyDocument = async (docId: string) => {
+    setVerifyingDocId(docId);
+    try {
+      const res = await verifyGuestDocument(client.id, docId, "VERIFIED");
+      setUploadedDocs(res.uploaded_documents || []);
+      onRefreshData?.();
+    } catch (err) {
+      console.error("Failed to verify document:", err);
+    } finally {
+      setVerifyingDocId(null);
+    }
+  };
 
   // 1-Click Clipboard Feedback State
   const [briefingCopied, setBriefingCopied] = useState<boolean>(false);
   const [complianceSaving, setComplianceSaving] = useState<boolean>(false);
+
+  // Advisor Follow-Up Tasks for this Guest
+  const [guestTasks, setGuestTasks] = useState<CRMAdvisorTaskItem[]>([]);
+  const [showAddTaskForm, setShowAddTaskForm] = useState(false);
+  const [newTaskTitle, setNewTaskTitle] = useState("");
+  const [newTaskDue, setNewTaskDue] = useState(new Date().toISOString().slice(0, 10));
+  const [newTaskAssignee, setNewTaskAssignee] = useState("Kareena Islam");
+  const [savingTask, setSavingTask] = useState(false);
+
+  React.useEffect(() => {
+    fetchCrmTasks({ client_id: client.id })
+      .then((rows) => setGuestTasks(rows))
+      .catch(() => setGuestTasks([]));
+  }, [client.id]);
+
+  const handleAddGuestTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTaskTitle.trim()) return;
+    setSavingTask(true);
+    try {
+      const res = await createCrmTask({
+        client_id: client.id,
+        client_name: client.full_name,
+        trip_id: trips[0]?.id,
+        title: newTaskTitle.trim(),
+        due_date: newTaskDue || undefined,
+        assigned_to: newTaskAssignee,
+      });
+      setGuestTasks((prev) => [res.task, ...prev]);
+      setNewTaskTitle("");
+      onRefreshData?.();
+    } finally {
+      setSavingTask(false);
+    }
+  };
 
   // Toggle Liability Waiver Status
   const handleToggleWaiver = async () => {
@@ -206,10 +265,37 @@ export function GuestDetailDrawer({
     setTimeout(() => setBriefingCopied(false), 2200);
   };
 
-  // WhatsApp Web URL helper (normalize 10-digit US numbers with leading '1')
+  // WhatsApp Web URL helper with warm pre-filled greeting (normalize 10-digit US numbers with leading '1')
   const rawPhoneDigits = (client.phone || "").replace(/[^0-9]/g, "");
   const cleanPhoneDigits = rawPhoneDigits.length === 10 ? `1${rawPhoneDigits}` : rawPhoneDigits;
-  const whatsAppUrl = cleanPhoneDigits ? `https://wa.me/${cleanPhoneDigits}` : null;
+  const firstName = (client.full_name || "there").split(" ")[0];
+  const primaryRetreatName = trips[0]?.title || "your upcoming KAI Wellness Retreat";
+  const whatsAppUrl = cleanPhoneDigits
+    ? `https://wa.me/${cleanPhoneDigits}?text=${encodeURIComponent(
+        `Hi ${firstName}, this is Kareena from KAI Wellness Retreats checking in regarding ${primaryRetreatName}.`
+      )}`
+    : null;
+
+  // 0-hop inline private advisor notes
+  const [inlineNotes, setInlineNotes] = useState<string>((client as any).notes || "");
+  const [notesSaving, setNotesSaving] = useState(false);
+  const [notesSavedToast, setNotesSavedToast] = useState(false);
+
+  useEffect(() => {
+    setInlineNotes((client as any).notes || "");
+  }, [client.id, (client as any).notes]);
+
+  const handleSaveInlineNotes = async () => {
+    setNotesSaving(true);
+    try {
+      await updateCrmClient(client.id, { notes: inlineNotes });
+      setNotesSavedToast(true);
+      setTimeout(() => setNotesSavedToast(false), 2000);
+      onRefreshData?.();
+    } finally {
+      setNotesSaving(false);
+    }
+  };
 
   return (
     <div
@@ -231,8 +317,8 @@ export function GuestDetailDrawer({
                   {client.full_name}
                 </h3>
                 <div className="flex items-center gap-2 mt-0.5">
-                  <span className="text-xs text-[#5C6B5E] font-mono truncate">
-                    {client.crm_contact_id}
+                  <span className="text-xs text-[#5C6B5E] truncate">
+                    {client.email}{client.phone ? ` · ${client.phone}` : ""}
                   </span>
                   {complianceSaving && (
                     <span className="inline-flex items-center gap-1 text-[10px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
@@ -244,94 +330,48 @@ export function GuestDetailDrawer({
             </div>
 
             <div className="flex items-center space-x-1.5 shrink-0">
-              {/* 1-Click Ask KAI about this Guest */}
-              <button
-                type="button"
-                onClick={() => triggerCopilotForGuest(client.full_name)}
-                className="inline-flex items-center space-x-1 text-xs px-2.5 py-1.5 rounded-lg bg-[#2D3E35] text-white hover:bg-[#1E2B24] font-semibold transition-colors cursor-pointer"
-                title={`Open KAI Assistant focused on ${client.full_name}`}
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-200" />
-                <span>Ask KAI</span>
-              </button>
-
-              {/* WhatsApp 1-Click Direct Chat */}
-              {whatsAppUrl ? (
+              {whatsAppUrl && (
                 <a
                   href={whatsAppUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center space-x-1 text-xs px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-300 hover:bg-emerald-100 font-semibold transition-colors cursor-pointer"
-                  title="Open WhatsApp Direct Chat"
-                >
-                  <MessageSquare className="w-3.5 h-3.5 text-emerald-700" />
-                  <span className="hidden sm:inline">WhatsApp</span>
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  disabled
-                  className="inline-flex items-center space-x-1 text-xs px-2.5 py-1.5 rounded-lg bg-stone-100 text-stone-400 border border-stone-200 font-semibold opacity-60 cursor-not-allowed"
-                  title="No Phone on File"
+                  className="p-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-colors cursor-pointer"
+                  title="Open WhatsApp Chat"
                 >
                   <MessageSquare className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">WhatsApp</span>
-                </button>
+                </a>
               )}
 
-              {/* 1-Click Copy Briefing for Kitchen or Chauffeur */}
               <button
                 type="button"
                 onClick={handleCopyBriefing}
-                className="inline-flex items-center space-x-1 text-xs px-2.5 py-1.5 rounded-lg bg-[#FAF7F2] text-[#2D3E35] border border-[#E5DDD0] hover:bg-[#F2ECE4] font-semibold transition-colors cursor-pointer"
-                title="Copy formatted briefing to clipboard for driver or chef"
+                className="p-1.5 rounded-lg bg-[#FAF7F2] text-[#2D3E35] border border-[#E5DDD0] hover:bg-[#F2ECE4] transition-colors cursor-pointer"
+                title={briefingCopied ? "Briefing copied" : "Copy briefing for chef or driver"}
               >
                 {briefingCopied ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-700" />
-                    <span className="text-emerald-800 font-bold">Copied</span>
-                  </>
+                  <Check className="w-3.5 h-3.5 text-emerald-700" />
                 ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-[#5C6B5E]" />
-                    <span className="hidden sm:inline">Briefing</span>
-                  </>
+                  <Copy className="w-3.5 h-3.5 text-[#5C6B5E]" />
                 )}
               </button>
 
-              {/* Edit Profile */}
               <button
                 type="button"
                 onClick={() => {
                   onEditClient(client);
                   onClose();
                 }}
-                className="inline-flex items-center space-x-1 text-xs px-2.5 py-1.5 rounded-lg bg-[#2D3E35] text-[#FAF7F2] hover:bg-[#1f2c25] font-semibold transition-colors cursor-pointer shadow-xs"
+                className="inline-flex items-center space-x-1 text-xs px-2.5 py-1.5 rounded-lg bg-[#2D3E35] text-[#FAF7F2] hover:bg-[#1f2c25] font-semibold transition-colors cursor-pointer"
                 title="Edit Guest Profile"
               >
-                <Edit3 className="w-3.5 h-3.5 text-emerald-400" />
+                <Edit3 className="w-3.5 h-3.5 text-emerald-300" />
                 <span>Edit</span>
               </button>
 
-              {/* Proposal / New Reservation */}
-              <button
-                type="button"
-                onClick={() => {
-                  onNewProposal(client.id);
-                  onClose();
-                }}
-                className="inline-flex items-center space-x-1 text-xs px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100 font-semibold transition-colors cursor-pointer"
-                title="Create Proposal / New Reservation"
-              >
-                <CalendarPlus className="w-3.5 h-3.5 text-amber-800" />
-                <span>Proposal</span>
-              </button>
-
-              {/* Close Drawer Button */}
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-lg text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#EBE3D8] transition-colors cursor-pointer ml-1"
+                className="p-1.5 rounded-lg text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#EBE3D8] transition-colors cursor-pointer"
                 aria-label="Close Drawer"
               >
                 <X className="w-4 h-4" />
@@ -340,20 +380,19 @@ export function GuestDetailDrawer({
           </div>
 
           {/* Segmented Navigation Tabs */}
-          <div className="flex items-center space-x-2 pt-1 border-t border-[#E5DDD0]/60">
+          <div className="flex items-center space-x-1.5 pt-1 border-t border-[#E5DDD0]/60">
             <button
               type="button"
               onClick={() => setActiveDrawerTab("overview")}
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center space-x-1.5 cursor-pointer ${
                 activeDrawerTab === "overview"
-                  ? "bg-[#2D3E35] text-white shadow-xs"
-                  : "bg-stone-100 text-[#5C6B5E] hover:text-[#2D3E35]"
+                  ? "bg-[#2D3E35] text-white"
+                  : "text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-stone-100"
               }`}
             >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Overview &amp; Clearance</span>
+              <span>Overview</span>
               {(waiverStatus !== "SIGNED" || medicalStatus !== "CLEARED") && (
-                <span className="w-2 h-2 rounded-full bg-amber-500" />
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
               )}
             </button>
 
@@ -362,15 +401,11 @@ export function GuestDetailDrawer({
               onClick={() => setActiveDrawerTab("activity")}
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center space-x-1.5 cursor-pointer ${
                 activeDrawerTab === "activity"
-                  ? "bg-[#2D3E35] text-white shadow-xs"
-                  : "bg-stone-100 text-[#5C6B5E] hover:text-[#2D3E35]"
+                  ? "bg-[#2D3E35] text-white"
+                  : "text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-stone-100"
               }`}
             >
-              <Clock className="w-3.5 h-3.5" />
-              <span>Activity &amp; Notes</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-stone-200 text-[#2D3E35]">
-                {activities.length}
-              </span>
+              <span>Activity ({activities.length})</span>
             </button>
 
             <button
@@ -378,165 +413,258 @@ export function GuestDetailDrawer({
               onClick={() => setActiveDrawerTab("reservations")}
               className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center space-x-1.5 cursor-pointer ${
                 activeDrawerTab === "reservations"
-                  ? "bg-[#2D3E35] text-white shadow-xs"
-                  : "bg-stone-100 text-[#5C6B5E] hover:text-[#2D3E35]"
+                  ? "bg-[#2D3E35] text-white"
+                  : "text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-stone-100"
               }`}
             >
-              <Compass className="w-3.5 h-3.5" />
-              <span>Reservations</span>
-              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-stone-200 text-[#2D3E35]">
-                {trips.length}
-              </span>
+              <span>Trips ({trips.length})</span>
             </button>
           </div>
         </div>
 
         {/* Scrollable Drawer Body */}
-        <div className="flex-1 p-6 overflow-y-auto space-y-5 text-xs">
-          {/* ================================================================= */}
-          {/* TAB 1: OVERVIEW & COMPLIANCE CLEARANCE                             */}
-          {/* ================================================================= */}
+        <div className="flex-1 p-5 overflow-y-auto space-y-4 text-xs">
+          {/* TAB 1: OVERVIEW */}
           {activeDrawerTab === "overview" && (
-            <div className="space-y-4">
-              {/* Profile Details Matrix */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3 rounded-xl bg-white border border-[#E5DDD0]">
-                  <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold tracking-wider">Email</span>
+            <div className="space-y-3.5">
+              {/* Compact 1-Click Compliance Toggles */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleToggleWaiver}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                    waiverStatus === "SIGNED"
+                      ? "bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100"
+                      : "bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100"
+                  }`}
+                >
+                  {waiverStatus === "SIGNED" ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                  ) : (
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-700" />
+                  )}
+                  <span>Waiver: {waiverStatus === "SIGNED" ? "Signed" : "Pending"}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleMedical}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                    medicalStatus === "CLEARED"
+                      ? "bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100"
+                      : "bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100"
+                  }`}
+                >
+                  {medicalStatus === "CLEARED" ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                  ) : (
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-700" />
+                  )}
+                  <span>Medical: {medicalStatus === "CLEARED" ? "Cleared" : "Needs Review"}</span>
+                </button>
+              </div>
+
+              {/* Unified Contact & Passport Card */}
+              <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] grid grid-cols-2 gap-3">
+                <div>
+                  <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold">Email</span>
                   <div className="font-semibold text-[#2D3E35] truncate mt-0.5">{client.email}</div>
                 </div>
-                <div className="p-3 rounded-xl bg-white border border-[#E5DDD0]">
-                  <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold tracking-wider">Phone</span>
-                  <div className="font-semibold text-[#2D3E35] truncate mt-0.5">
-                    {client.phone || "Not on file"}
-                  </div>
+                <div>
+                  <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold">Phone</span>
+                  <div className="font-semibold text-[#2D3E35] truncate mt-0.5">{client.phone || "—"}</div>
                 </div>
-                <div className="p-3 rounded-xl bg-white border border-[#E5DDD0]">
-                  <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold tracking-wider">Lifetime Spend</span>
-                  <div className="font-bold text-sm text-[#2D3E35] mt-0.5">
-                    ${client.total_lifetime_spend.toLocaleString()}
-                  </div>
+                <div>
+                  <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold">Lifetime Spend</span>
+                  <div className="font-bold text-[#2D3E35] mt-0.5">${client.total_lifetime_spend.toLocaleString()}</div>
                 </div>
-                <div className="p-3 rounded-xl bg-white border border-[#E5DDD0]">
-                  <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold tracking-wider">Passport Status</span>
-                  <div className="font-semibold text-[#2D3E35] mt-0.5 flex items-center space-x-1">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>{client.passport_valid_6mo ? "Valid (6+ Months)" : "Needs Renewal"}</span>
+                <div>
+                  <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold">Passport</span>
+                  <div className="font-semibold text-[#2D3E35] mt-0.5">
+                    {client.passport_valid_6mo ? "Valid 6mo+" : "Needs Renewal"}
+                    {client.passport_expiry ? ` · ${client.passport_expiry}` : ""}
                   </div>
                 </div>
               </div>
 
-              {/* 1-Click Compliance Checklist Card (Staff-First Controls) */}
-              <div className="p-4 rounded-xl bg-white border border-[#E5DDD0] shadow-xs space-y-3">
-                <div className="flex items-center justify-between border-b border-[#E5DDD0] pb-2">
-                  <div className="flex items-center space-x-2">
-                    <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                    <span className="font-bold text-xs uppercase tracking-wider text-[#2D3E35]">
-                      Pre-Arrival Clearance &amp; Legal Waivers
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-[#5C6B5E]">1-Click Staff Toggles</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {/* Liability Waiver Toggle */}
-                  <div className="p-3 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] flex flex-col justify-between space-y-2">
-                    <div>
-                      <span className="text-[10px] text-[#5C6B5E] uppercase font-semibold block">Legal Liability Waiver</span>
-                      <div className="mt-1 flex items-center space-x-1.5">
-                        {waiverStatus === "SIGNED" ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-700" />
-                            <span>Signed on File</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                            <AlertCircle className="w-3 h-3 text-amber-700" />
-                            <span>Pending Signature</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleToggleWaiver}
-                      className={`w-full py-1.5 px-2.5 text-xs font-semibold rounded-md transition-colors flex items-center justify-center space-x-1 cursor-pointer ${
-                        waiverStatus === "SIGNED"
-                          ? "bg-stone-200 text-stone-700 hover:bg-stone-300"
-                          : "bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs"
-                      }`}
-                    >
-                      <Check className="w-3 h-3" />
-                      <span>{waiverStatus === "SIGNED" ? "Mark Pending" : "Mark Waiver Signed"}</span>
-                    </button>
-                  </div>
-
-                  {/* Health & Activity Check Toggle */}
-                  <div className="p-3 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] flex flex-col justify-between space-y-2">
-                    <div>
-                      <span className="text-[10px] text-[#5C6B5E] uppercase font-semibold block">Health &amp; Activity Check</span>
-                      <div className="mt-1 flex items-center space-x-1.5">
-                        {medicalStatus === "CLEARED" ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-300">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-700" />
-                            <span>Cleared</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                            <AlertCircle className="w-3 h-3 text-amber-700" />
-                            <span>Needs Review</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleToggleMedical}
-                      className={`w-full py-1.5 px-2.5 text-xs font-semibold rounded-md transition-colors flex items-center justify-center space-x-1 cursor-pointer ${
-                        medicalStatus === "CLEARED"
-                          ? "bg-stone-200 text-stone-700 hover:bg-stone-300"
-                          : "bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs"
-                      }`}
-                    >
-                      <Check className="w-3 h-3" />
-                      <span>{medicalStatus === "CLEARED" ? "Mark Needs Review" : "Mark Cleared"}</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Traveling Party / Companion Linkage Card */}
-              <div className="p-4 rounded-xl bg-white border border-[#E5DDD0] shadow-xs space-y-2.5">
+              {/* 0-Hop Inline Advisor Private Notes */}
+              <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] space-y-2">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
-                    <Users className="w-4 h-4 text-[#C07D63]" />
-                    <span className="font-bold text-xs uppercase tracking-wider text-[#2D3E35]">
-                      Traveling Party &amp; Companion Link
-                    </span>
-                  </div>
-                  {!editingCompanion && (
+                  <span className="text-[11px] font-semibold text-[#2D3E35]">
+                    Private Advisor Notes
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {notesSavedToast && (
+                      <span className="text-[10px] font-semibold text-emerald-700">Saved</span>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setEditingCompanion(true)}
-                      className="text-[11px] text-emerald-800 hover:text-emerald-950 font-semibold underline decoration-emerald-300 cursor-pointer"
+                      disabled={notesSaving}
+                      onClick={handleSaveInlineNotes}
+                      className="px-2.5 py-1 rounded-md bg-[#2D3E35] hover:bg-[#1F2C25] text-[#FAF7F2] text-[10px] font-semibold cursor-pointer disabled:opacity-50"
                     >
-                      {companionName ? "Change" : "+ Link Companion"}
+                      {notesSaving ? "Saving…" : "Save Note"}
                     </button>
+                  </div>
+                </div>
+                <textarea
+                  rows={2}
+                  value={inlineNotes}
+                  onChange={(e) => setInlineNotes(e.target.value)}
+                  placeholder="Add room requests, VIP preferences, or follow-up notes right here…"
+                  className="w-full px-2.5 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-xs text-[#2D3E35] focus:bg-white focus:outline-none focus:border-[#2D3E35] resize-none"
+                />
+              </div>
+
+              {/* Alumni / Referral / Roommate Chips (only when set) */}
+              {(client.referred_by ||
+                client.seeking_roommate ||
+                (client.alumni_cohorts && client.alumni_cohorts.length > 0)) && (
+                <div className="flex flex-wrap gap-1.5">
+                  {client.alumni_cohorts && client.alumni_cohorts.length > 0 && (
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-semibold">
+                      Alumni: {client.alumni_cohorts.join(", ")}
+                    </span>
+                  )}
+                  {client.referred_by && (
+                    <span className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold">
+                      Referred by {client.referred_by}
+                    </span>
+                  )}
+                  {client.seeking_roommate && (
+                    <span className="px-2.5 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-900 text-[11px] font-semibold">
+                      Seeking Roommate
+                    </span>
                   )}
                 </div>
+              )}
 
-                {editingCompanion ? (
-                  <div className="flex items-center gap-2 pt-1">
+              {/* Guest Uploaded Travel Documents (shown only when guest has uploaded files) */}
+              {uploadedDocs.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] space-y-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B5E] block">
+                    Uploaded Documents ({uploadedDocs.length})
+                  </span>
+                  <div className="space-y-1.5">
+                    {uploadedDocs.map((doc) => {
+                      const isVerified = doc.verification_status === "VERIFIED";
+                      return (
+                        <div
+                          key={doc.id}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] px-2.5 py-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] font-semibold text-[#2D3E35] capitalize">
+                                {doc.doc_type.replace("_", " ")}
+                              </span>
+                              <span
+                                className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${
+                                  isVerified
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-amber-100 text-amber-800"
+                                }`}
+                              >
+                                {isVerified ? "Verified" : "Review"}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-[#5C6B5E] truncate">{doc.original_filename}</p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <a
+                              href={guestDocumentDownloadUrl(client.id, doc.id)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2 py-1 rounded text-[10px] font-semibold text-[#2D3E35] bg-white border border-[#E5DDD0] hover:bg-stone-50"
+                            >
+                              Open
+                            </a>
+                            {!isVerified && (
+                              <button
+                                type="button"
+                                disabled={verifyingDocId === doc.id}
+                                onClick={() => handleVerifyDocument(doc.id)}
+                                className="px-2 py-1 rounded text-[10px] font-semibold bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                              >
+                                {verifyingDocId === doc.id ? "…" : "Verify"}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Dietary & Health Notes */}
+              <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] space-y-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B5E] block">
+                  Dietary &amp; Health Notes
+                </span>
+                <div className="text-xs text-[#2D3E35] leading-relaxed">
+                  {client.dietary_requirements || client.health_notes || "No restrictions noted."}
+                </div>
+                {client.tags && client.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {client.tags.map((t) => (
+                      <span
+                        key={t}
+                        className="px-2 py-0.5 rounded text-[10px] font-mono bg-[#FAF7F2] text-[#2D3E35] border border-[#E5DDD0]"
+                      >
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Compact Inline Companion Row */}
+              <div className="px-3.5 py-2.5 rounded-xl bg-white border border-[#E5DDD0] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Users className="w-3.5 h-3.5 text-[#C07D63] shrink-0" />
+                    <span className="text-xs text-[#5C6B5E]">Companion:</span>
+                    {companionName ? (
+                      <span className="font-semibold text-[#2D3E35] truncate">{companionName}</span>
+                    ) : (
+                      <span className="text-[#5C6B5E]">None</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {companionName && onInspectCompanion && !editingCompanion && (
+                      <button
+                        type="button"
+                        onClick={() => onInspectCompanion(companionName, client.companion_id)}
+                        className="text-[11px] font-semibold text-emerald-800 hover:underline cursor-pointer"
+                      >
+                        Open →
+                      </button>
+                    )}
+                    {!editingCompanion && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingCompanion(true)}
+                        className="text-[11px] text-[#5C6B5E] hover:text-[#2D3E35] font-medium cursor-pointer"
+                      >
+                        {companionName ? "Change" : "+ Link"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {editingCompanion && (
+                  <div className="flex items-center gap-1.5">
                     <input
                       type="text"
                       value={companionInput}
                       onChange={(e) => setCompanionInput(e.target.value)}
-                      placeholder="e.g. Dr. Marcus Vance"
-                      className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-[#E5DDD0] focus:outline-none focus:ring-1 focus:ring-[#2D3E35] bg-[#FAF7F2]"
+                      placeholder="Companion full name…"
+                      className="flex-1 px-2.5 py-1 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={handleSaveCompanion}
-                      className="px-3 py-1.5 bg-[#2D3E35] text-white rounded-lg font-semibold hover:bg-[#1f2c25] transition-colors cursor-pointer"
+                      className="px-2.5 py-1 bg-[#2D3E35] text-white rounded-lg font-semibold cursor-pointer"
                     >
                       Save
                     </button>
@@ -546,64 +674,104 @@ export function GuestDetailDrawer({
                         setEditingCompanion(false);
                         setCompanionInput(companionName);
                       }}
-                      className="px-2.5 py-1.5 text-[#5C6B5E] hover:text-[#2D3E35] cursor-pointer"
+                      className="px-2 py-1 text-[#5C6B5E] cursor-pointer"
                     >
                       Cancel
                     </button>
                   </div>
-                ) : companionName ? (
-                  <div className="p-3 rounded-lg bg-stone-50 border border-[#E5DDD0] flex items-center justify-between">
-                    <div className="flex items-center space-x-2">
-                      <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold flex items-center justify-center">
-                        {companionName.charAt(0)}
-                      </span>
-                      <div>
-                        <div className="font-bold text-[#2D3E35]">{companionName}</div>
-                        <div className="text-[10px] text-[#5C6B5E]">Linked Traveling Party &middot; Shared Accommodations</div>
-                      </div>
-                    </div>
-                    {onInspectCompanion && (
-                      <button
-                        type="button"
-                        onClick={() => onInspectCompanion(companionName, client.companion_id)}
-                        className="inline-flex items-center space-x-1 text-xs px-2.5 py-1 rounded-md bg-white border border-[#E5DDD0] text-[#2D3E35] hover:bg-[#F2ECE4] font-semibold transition-colors cursor-pointer"
-                      >
-                        <span>View Profile</span>
-                        <ArrowRight className="w-3 h-3 text-[#5C6B5E]" />
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-[#5C6B5E] italic bg-[#FAF7F2] p-2.5 rounded-lg border border-[#E5DDD0]">
-                    No companion currently linked to this reservation.
-                  </div>
                 )}
               </div>
 
-              {/* Dietary & Health Notes */}
-              <div className="p-4 rounded-xl bg-white border border-[#E5DDD0] space-y-2.5">
-                <div className="flex items-center space-x-2">
-                  <HeartPulse className="w-4 h-4 text-rose-600" />
-                  <span className="font-bold text-xs uppercase tracking-wider text-[#2D3E35]">
-                    Dietary &amp; Health Notes
+              {/* Compact Advisor Tasks Section */}
+              <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B5E]">
+                    Tasks ({guestTasks.filter((t) => t.status !== "DONE").length} open)
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddTaskForm((prev) => !prev)}
+                    className="text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 cursor-pointer"
+                  >
+                    {showAddTaskForm ? "Close" : "+ Task"}
+                  </button>
                 </div>
-                <div className="p-3 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-xs text-[#2D3E35] leading-relaxed">
-                  {client.dietary_requirements ||
-                    client.health_notes ||
-                    "No dietary restrictions or allergies noted."}
-                </div>
-                {client.tags && client.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-1">
-                    {client.tags.map((t) => (
-                      <span
-                        key={t}
-                        className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-50 text-emerald-900 border border-emerald-200"
-                      >
-                        {t}
-                      </span>
-                    ))}
-                  </div>
+
+                {showAddTaskForm && (
+                  <form
+                    onSubmit={async (e) => {
+                      await handleAddGuestTask(e);
+                      setShowAddTaskForm(false);
+                    }}
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={newTaskTitle}
+                      onChange={(e) => setNewTaskTitle(e.target.value)}
+                      placeholder="Follow-up note…"
+                      className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-xs focus:outline-none"
+                    />
+                    <input
+                      type="date"
+                      value={newTaskDue}
+                      onChange={(e) => setNewTaskDue(e.target.value)}
+                      className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[11px]"
+                    />
+                    <select
+                      value={newTaskAssignee}
+                      onChange={(e) => setNewTaskAssignee(e.target.value)}
+                      className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[11px]"
+                    >
+                      <option value="Kareena Islam">Kareena</option>
+                      <option value="Armaan Islam">Armaan</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={savingTask || !newTaskTitle.trim()}
+                      className="px-3 py-1.5 rounded-lg bg-[#2D3E35] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-40"
+                    >
+                      Add
+                    </button>
+                  </form>
+                )}
+
+                {guestTasks.length === 0 && !showAddTaskForm ? (
+                  <p className="text-[11px] text-[#5C6B5E]">No open tasks.</p>
+                ) : (
+                  guestTasks.length > 0 && (
+                    <div className="space-y-1.5">
+                      {guestTasks.slice(0, 5).map((task) => (
+                        <div
+                          key={task.id}
+                          className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0]"
+                        >
+                          <div className={task.status === "DONE" ? "line-through opacity-60" : ""}>
+                            <div className="font-semibold text-[#2D3E35]">{task.title}</div>
+                            <div className="text-[10px] text-[#5C6B5E]">
+                              {task.assigned_to} · Due {task.due_date || "—"}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextStatus = task.status === "DONE" ? "OPEN" : "DONE";
+                              const res = await updateCrmTask(task.id, { status: nextStatus });
+                              setGuestTasks((prev) => prev.map((x) => (x.id === task.id ? res.task : x)));
+                              onRefreshData?.();
+                            }}
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
+                              task.status === "DONE"
+                                ? "bg-stone-200 text-[#5C6B5E]"
+                                : "bg-emerald-700 text-white hover:bg-emerald-800"
+                            }`}
+                          >
+                            {task.status === "DONE" ? "Reopen" : "Done"}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )
                 )}
               </div>
             </div>

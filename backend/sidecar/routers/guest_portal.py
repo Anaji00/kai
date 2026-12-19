@@ -7,14 +7,17 @@ Two-way interactions strictly stage ActionDrafts for Kareena's 1-click authoriza
 
 import logging
 import math
-from fastapi import APIRouter, HTTPException, Query, Depends, Request, Response
+import os
+import re
+from pathlib import Path
+from fastapi import APIRouter, HTTPException, Query, Depends, Request, Response, UploadFile, File, Form
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy.orm import Session
 from typing import Optional, List, Dict, Any
 
 from backend.config import settings
 from backend.database import get_db
-from backend.sidecar.models import StagingIntake, CRMTrip, CRMClient
+from backend.sidecar.models import StagingIntake, CRMTrip, CRMClient, GuestDocumentBlob
 from backend.models import ActionDraft, Booking
 from sqlalchemy import or_
 import uuid
@@ -497,6 +500,178 @@ def get_intake_pulses(
     return {"intake_id": intake_id, "pulses": pulses, "count": len(pulses)}
 
 
+class GuestSelfServiceCheckinRequest(BaseModel):
+    token: Optional[str] = Field(None, description="Magic-link guest token, when not using a guest session")
+    flight_number: Optional[str] = Field(None, max_length=64)
+    airline: Optional[str] = Field(None, max_length=64)
+    departure_airport: Optional[str] = Field(None, max_length=16)
+    arrival_time: Optional[str] = Field(None, max_length=64)
+    passport_expiry: Optional[str] = Field(None, max_length=32)
+    passport_issuing_country: Optional[str] = Field(None, max_length=64)
+    emergency_contact_name: Optional[str] = Field(None, max_length=128)
+    emergency_contact_phone: Optional[str] = Field(None, max_length=40)
+    emergency_contact_relation: Optional[str] = Field(None, max_length=64)
+    dietary_requirements: Optional[str] = Field(None, max_length=500)
+    allergies: Optional[str] = Field(None, max_length=500)
+    e_signature_waiver: Optional[str] = Field(None, max_length=128)
+    waiver_agreed: bool = False
+    seeking_roommate: Optional[bool] = None
+    roommate_preferences: Optional[str] = Field(None, max_length=256)
+
+
+@router.post("/self-service-checkin")
+def submit_guest_self_service_checkin(
+    payload: GuestSelfServiceCheckinRequest,
+    guest: Optional[GuestPrincipal] = Depends(get_optional_guest),
+    db: Session = Depends(get_db),
+):
+    """
+    Two-way Guest Self-Service Check-In from /my-retreat -> CRM.
+    Allows an authenticated guest to submit flight arrival, passport expiration,
+    emergency contact, dietary allergies, roommate preference, and liability e-waiver.
+    Syncs cleanly into CRMClient/CRMTrip AND stages an advisor review ActionDraft.
+    """
+    session = guest.session if guest else (validate_guest_token(payload.token, db=db) if payload.token else None)
+    if not session:
+        raise HTTPException(status_code=401, detail="Invalid or expired guest session.")
+
+    guest_email = normalize_email(session.get("email") or "")
+    guest_name = session.get("client_name") or "Honored Guest"
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+
+    client = db.query(CRMClient).filter(CRMClient.email == guest_email).first()
+    if not client and guest_email:
+        # Match case-insensitively before creating a new record (avoid duplicate profiles)
+        from sqlalchemy import func as sa_func
+        client = db.query(CRMClient).filter(sa_func.lower(CRMClient.email) == guest_email).first()
+    if not client and guest_email:
+        client = CRMClient(
+            id=str(uuid.uuid4()),
+            crm_contact_id=f"kai_cnt_{secrets.token_hex(6)}",
+            full_name=guest_name,
+            email=guest_email,
+            tags=["KAI_GUEST", "SELF_SERVICE_CHECKIN"],
+            source="GUEST_PORTAL_SELF_SERVICE",
+        )
+        db.add(client)
+        db.flush()
+
+    updated_fields: List[str] = []
+    if client:
+        if payload.passport_expiry:
+            client.passport_expiry = payload.passport_expiry.strip()
+            try:
+                exp_dt = datetime.strptime(client.passport_expiry[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                client.passport_valid_6mo = (exp_dt - now).days >= 180
+            except Exception:
+                pass
+            updated_fields.append("Passport Expiry")
+        if payload.passport_issuing_country:
+            client.passport_issuing_country = payload.passport_issuing_country.strip()
+        if payload.emergency_contact_name or payload.emergency_contact_phone:
+            ec = dict(client.emergency_contact or {})
+            if payload.emergency_contact_name:
+                ec["name"] = payload.emergency_contact_name.strip()
+            if payload.emergency_contact_phone:
+                ec["phone"] = payload.emergency_contact_phone.strip()
+            if payload.emergency_contact_relation:
+                ec["relation"] = payload.emergency_contact_relation.strip()
+            client.emergency_contact = ec
+            updated_fields.append("Emergency Contact")
+        if payload.dietary_requirements or payload.allergies:
+            combined = ", ".join(p.strip() for p in [payload.dietary_requirements or "", f"Allergies: {payload.allergies}" if payload.allergies else ""] if p.strip())
+            if combined:
+                client.dietary_requirements = combined
+                updated_fields.append("Dietary & Allergies")
+        if payload.waiver_agreed and payload.e_signature_waiver and payload.e_signature_waiver.strip():
+            client.waiver_status = "SIGNED"
+            client.waiver_signed_at = now
+            updated_fields.append("Liability Waiver E-Signed")
+        if payload.seeking_roommate is not None:
+            client.seeking_roommate = payload.seeking_roommate
+            updated_fields.append("Roommate Preference")
+        if payload.roommate_preferences is not None:
+            client.roommate_preferences = payload.roommate_preferences.strip()
+
+        act = list(client.activity_log or [])
+        act.insert(0, {
+            "id": f"act_{uuid.uuid4().hex[:8]}",
+            "category": "GUEST_SELF_SERVICE",
+            "summary": f"Guest submitted self-service check-in ({', '.join(updated_fields) or 'Details updated'})",
+            "details": f"Waiver signature: {payload.e_signature_waiver or '—'} | Flight: {payload.flight_number or '—'}",
+            "operator_name": guest_name,
+            "timestamp": now_iso,
+        })
+        client.activity_log = act
+
+    # Sync flight details onto the guest's latest active CRMTrip
+    trip = None
+    if client:
+        trip = (
+            db.query(CRMTrip)
+            .filter(CRMTrip.client_id == client.id, CRMTrip.status.notin_(["CANCELLED"]))
+            .order_by(CRMTrip.created_at.desc())
+            .first()
+        )
+    if trip and (payload.flight_number or payload.airline or payload.departure_airport or payload.arrival_time):
+        sf = dict(trip.smart_flight or {})
+        if payload.flight_number:
+            sf["flight_number"] = payload.flight_number.strip().upper()
+        if payload.airline:
+            sf["airline"] = payload.airline.strip()
+        if payload.departure_airport:
+            sf["departure_airport"] = payload.departure_airport.strip().upper()
+        if payload.arrival_time:
+            sf["arrival_time"] = payload.arrival_time.strip()
+        sf["submitted_via_guest_portal"] = True
+        sf["updated_at"] = now_iso
+        trip.smart_flight = sf
+        updated_fields.append("Flight Arrival")
+
+        tl = list(trip.activity_timeline or [])
+        tl.append({
+            "event": "GUEST_CHECKIN_SYNC",
+            "title": "Guest Self-Service Pre-Departure Check-In Synced",
+            "timestamp": now_iso,
+            "operator": guest_name,
+            "notes": f"Updated: {', '.join(updated_fields)}",
+        })
+        trip.activity_timeline = tl
+
+    draft = ActionDraft(
+        type="guest_self_service_sync",
+        guest_name=guest_name,
+        recipient_email=guest_email or None,
+        content=(
+            f"[GUEST PORTAL SELF-SERVICE CHECK-IN RECEIVED]\n"
+            f"Guest: {guest_name} ({guest_email})\n"
+            f"Updated Fields: {', '.join(updated_fields) or 'Profile Confirmed'}\n"
+            f"Flight: {payload.airline or ''} {payload.flight_number or '—'} from {payload.departure_airport or '—'} (Arriving: {payload.arrival_time or '—'})\n"
+            f"Passport Expiry: {payload.passport_expiry or '—'} ({payload.passport_issuing_country or '—'})\n"
+            f"Emergency Contact: {payload.emergency_contact_name or '—'} ({payload.emergency_contact_phone or '—'})\n"
+            f"Dietary/Allergies: {payload.dietary_requirements or '—'} / {payload.allergies or 'None'}\n"
+            f"Waiver E-Signed: {'YES (' + payload.e_signature_waiver.strip() + ')' if (payload.waiver_agreed and payload.e_signature_waiver) else 'No'}\n"
+            f"Seeking Roommate: {payload.seeking_roommate}"
+        ),
+        status="pending_review",
+        target_entity_type="crm_clients",
+        target_entity_id=client.id if client else None,
+    )
+    db.add(draft)
+    db.commit()
+    db.refresh(draft)
+
+    return {
+        "success": True,
+        "updated_fields": updated_fields,
+        "waiver_status": getattr(client, "waiver_status", "PENDING") if client else "PENDING",
+        "passport_valid_6mo": getattr(client, "passport_valid_6mo", True) if client else True,
+        "draft_id": draft.id,
+        "message": "Your pre-departure details have been synced with Kareena & Armaan's concierge desk.",
+    }
+
+
 @router.post("/revoke-token", dependencies=[Depends(get_current_admin)])
 def post_revoke_token(
     payload: RevokeTokenRequest,
@@ -652,6 +827,11 @@ def approve_guest_proposal(
             status_code=409,
             detail="This sanctuary proposal is no longer active. Please contact concierge@kaiwellnessretreats.com for assistance.",
         )
+    if trip_status_upper in ("WAITLIST", "WAITLIST_PRIORITY"):
+        raise HTTPException(
+            status_code=409,
+            detail="Your reservation is currently on the priority waitlist. We will invite you to confirm as soon as a sanctuary spot opens.",
+        )
 
     # Dynamic Room Option & Suite Tier selection on approval with server-side surcharge floor
     upgrade_surcharges = {
@@ -716,14 +896,14 @@ def approve_guest_proposal(
 
     # Persist optional arrival flight details directly onto smart_flight
     if payload.flight_number or payload.origin_airport:
-        sf = dict(trip.smart_flight or {})
+        sf = dict(trip.smart_flight) if isinstance(trip.smart_flight, dict) else {}
         if payload.flight_number:
             sf["flight_number"] = payload.flight_number.strip().upper()
         if payload.origin_airport:
             sf["departure_airport"] = payload.origin_airport.strip().upper()
         trip.smart_flight = sf
 
-    # Update linked client waiver signature & optional dietary notes
+    # Update linked client waiver signature & preserve existing allergy/dietary notes
     client_rec = db.query(CRMClient).filter(
         or_(CRMClient.id == trip.client_id, CRMClient.email == trip.client_email)
     ).first()
@@ -731,7 +911,12 @@ def approve_guest_proposal(
         client_rec.waiver_status = "SIGNED"
         client_rec.waiver_signed_at = datetime.now(timezone.utc)
         if payload.dietary_notes and payload.dietary_notes.strip():
-            client_rec.dietary_requirements = payload.dietary_notes.strip()
+            new_note = payload.dietary_notes.strip()
+            existing_diet = (client_rec.dietary_requirements or "").strip()
+            if existing_diet and new_note.lower() not in existing_diet.lower():
+                client_rec.dietary_requirements = f"{existing_diet}; {new_note}"
+            elif not existing_diet:
+                client_rec.dietary_requirements = new_note
 
     # Do NOT mark deposit PAID online — advisor confirms once VAX/wire settles
     if trip.deposit_status != "PAID":
@@ -742,7 +927,7 @@ def approve_guest_proposal(
         trip.final_balance_status = "SCHEDULED_60D"
 
     # Append milestone events to trip's living activity timeline (NOT payment_history)
-    timeline = list(trip.activity_timeline or [])
+    timeline = list(trip.activity_timeline) if isinstance(trip.activity_timeline, list) else []
     if tier_updated:
         timeline.append({
             "event": "SUITE_SELECTED",
@@ -825,4 +1010,204 @@ def approve_guest_proposal(
         },
         "token": token_result.get("token"),
         "portal_url": f"/my-retreat?token={token_result.get('token')}",
+    }
+
+
+ALLOWED_DOC_EXTENSIONS = {
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+ALLOWED_DOC_TYPES = {"passport", "travel_insurance", "medical_clearance"}
+MAX_DOC_UPLOAD_BYTES = 8 * 1024 * 1024  # 8 MB
+
+
+def _matches_magic_bytes(ext: str, raw_bytes: bytes) -> bool:
+    """Validates leading magic bytes against the claimed extension to block disguised HTML/executables."""
+    if ext == ".pdf":
+        return raw_bytes.startswith(b"%PDF-")
+    if ext in (".jpg", ".jpeg"):
+        return raw_bytes.startswith(b"\xff\xd8\xff")
+    if ext == ".png":
+        return raw_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext == ".webp":
+        return len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP"
+    return False
+
+
+def _resolve_guest_docs_dir() -> Path:
+    if os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+        base = Path("/tmp/kai_guest_docs")
+    else:
+        base = Path(os.getenv("KAI_GUEST_DOCS_DIR", "uploads/guest_docs"))
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+@router.post("/upload-document")
+async def upload_guest_travel_document(
+    file: UploadFile = File(...),
+    doc_type: str = Form("passport"),
+    token: Optional[str] = Form(None),
+    guest: Optional[GuestPrincipal] = Depends(get_optional_guest),
+    db: Session = Depends(get_db),
+):
+    """
+    Guest Self-Service Document Upload (Passport photo page, Travel Insurance PDF,
+    or Medical Clearance letter) from /my-retreat.
+    Authenticates via verified guest cookie session OR valid magic token,
+    persists file metadata to CRMClient.uploaded_documents, and stages an
+    ActionDraft for RN / advisor verification (zero unreviewed compliance overrides).
+    """
+    clean_doc_type = (doc_type or "passport").strip().lower()
+    if clean_doc_type not in ALLOWED_DOC_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported doc_type '{clean_doc_type}'. Allowed: {', '.join(sorted(ALLOWED_DOC_TYPES))}",
+        )
+
+    guest_email: Optional[str] = None
+    guest_name: Optional[str] = None
+    if guest is not None:
+        guest_email = normalize_email(guest.email)
+    elif token:
+        record = validate_guest_token(token, db)
+        if not record:
+            raise HTTPException(status_code=401, detail="Invalid or expired sanctuary access token.")
+        guest_email = normalize_email(record.get("email") or "")
+        guest_name = record.get("client_name")
+    else:
+        raise HTTPException(status_code=401, detail="Sign in to your guest companion or provide a valid magic link token.")
+
+    if not guest_email:
+        raise HTTPException(status_code=400, detail="Could not resolve guest email from session.")
+
+    original_name = (file.filename or "document.pdf").strip()
+    ext = Path(original_name).suffix.lower()
+    if ext not in ALLOWED_DOC_EXTENSIONS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported file type '{ext or 'unknown'}'. Upload a PDF, JPG, PNG, or WEBP file.",
+        )
+
+    chunk_size = 1024 * 1024
+    chunks = []
+    total_read = 0
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > MAX_DOC_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Document exceeds the 8 MB maximum upload size.")
+        chunks.append(chunk)
+    raw_bytes = b"".join(chunks)
+    if not raw_bytes:
+        raise HTTPException(status_code=422, detail="Uploaded file is empty.")
+    if not _matches_magic_bytes(ext, raw_bytes):
+        raise HTTPException(
+            status_code=422,
+            detail=f"File contents do not match a valid {ext.lstrip('.').upper()} document.",
+        )
+
+    safe_mime = ALLOWED_DOC_EXTENSIONS[ext]
+
+    client = db.query(CRMClient).filter(CRMClient.email == guest_email).first()
+    if not client:
+        # Match case-insensitively before creating a lightweight record
+        from sqlalchemy import func as sa_func
+        client = db.query(CRMClient).filter(sa_func.lower(CRMClient.email) == guest_email).first()
+    if not client:
+        raise HTTPException(status_code=404, detail="Guest CRM profile not found for this session.")
+
+    safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(original_name).stem)[:48] or clean_doc_type
+    doc_id = f"doc_{uuid.uuid4().hex[:12]}"
+    stored_filename = f"{client.id[:8]}_{clean_doc_type}_{doc_id}_{safe_stem}{ext}"
+
+    # Persist bytes durably in DB so files survive serverless cold starts & cross-instance requests
+    blob_rec = GuestDocumentBlob(
+        doc_id=doc_id,
+        client_id=client.id,
+        doc_type=clean_doc_type,
+        original_filename=original_name,
+        content_type=safe_mime,
+        size_bytes=len(raw_bytes),
+        file_bytes=raw_bytes,
+    )
+    db.add(blob_rec)
+
+    # Mirror locally outside serverless for convenience (non-blocking)
+    if not (os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME")):
+        try:
+            storage_dir = _resolve_guest_docs_dir()
+            (storage_dir / stored_filename).write_bytes(raw_bytes)
+        except Exception as disk_err:
+            logger.debug(f"Non-blocking local document mirror notice: {disk_err}")
+
+    uploaded_at = datetime.now(timezone.utc).isoformat()
+    doc_entry = {
+        "id": doc_id,
+        "doc_type": clean_doc_type,
+        "original_filename": original_name,
+        "stored_filename": stored_filename,
+        "content_type": safe_mime,
+        "size_bytes": len(raw_bytes),
+        "uploaded_at": uploaded_at,
+        "verification_status": "PENDING_REVIEW",
+    }
+
+    existing_docs = list(client.uploaded_documents or [])
+    existing_docs.insert(0, doc_entry)
+    evicted_docs = existing_docs[25:]
+    client.uploaded_documents = existing_docs[:25]
+    if evicted_docs:
+        evicted_ids = [d.get("id") for d in evicted_docs if d.get("id")]
+        if evicted_ids:
+            db.query(GuestDocumentBlob).filter(
+                GuestDocumentBlob.client_id == client.id,
+                GuestDocumentBlob.doc_id.in_(evicted_ids),
+            ).delete(synchronize_session=False)
+
+    # Strict governance: never flip passport_valid_6mo or medical_clearance_status until staff verifies!
+
+    activity = list(client.activity_log or [])
+    activity.insert(0, {
+        "id": f"doc_up_{doc_id}",
+        "type": "DOCUMENT_UPLOAD",
+        "direction": "INBOUND",
+        "summary": f"Guest uploaded {clean_doc_type.replace('_', ' ')} ({original_name}, {round(len(raw_bytes) / 1024, 1)} KB)",
+        "notes": f"Stored as {stored_filename}; queued for advisor verification.",
+        "operator_name": "Guest Self-Service",
+        "timestamp": uploaded_at,
+    })
+    client.activity_log = activity[:100]
+
+    display_name = client.full_name or guest_name or guest_email
+    draft = ActionDraft(
+        type="clinical_document_review",
+        guest_name=display_name,
+        recipient_email=client.email,
+        target_entity_type="crm_clients",
+        target_entity_id=str(client.id),
+        content=(
+            f"Guest Document Upload Ready for Verification\n"
+            f"Guest: {display_name} ({client.email})\n"
+            f"Document Type: {clean_doc_type.replace('_', ' ').title()}\n"
+            f"Filename: {original_name} ({round(len(raw_bytes) / 1024, 1)} KB)\n"
+            f"Reference ID: {doc_id}\n"
+            f"Uploaded At: {uploaded_at}"
+        ),
+        status="pending_review",
+    )
+    db.add(draft)
+    db.commit()
+    db.refresh(client)
+
+    return {
+        "success": True,
+        "document": doc_entry,
+        "total_documents": len(client.uploaded_documents or []),
+        "message": f"Uploaded {clean_doc_type.replace('_', ' ')} securely. Kareena & Armaan have been notified.",
     }

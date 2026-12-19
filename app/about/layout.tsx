@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "The Hearts Behind KAI Wellness Retreats | Kareena Islam & Armaan Islam",
     description:
-      "Nursing experience, yoga and sound baths, and 25+ years of travel planning.",
+      "Nursing experience, yoga and sound baths, and 35+ years of travel planning.",
     url: "https://kaiwellnessretreats.com/about",
     siteName: "KAI Wellness Retreats",
     images: [
@@ -75,7 +75,7 @@ export default function AboutLayout({
         knowsAbout: [
           "Evidence-Based Clinical Nursing",
           "Autonomic Nervous System Regulation",
-          "432Hz Crystal Sound Healing",
+          "Crystal Singing Bowl Sound Baths",
           "Anatomical Alignment Yoga",
         ],
         sameAs: [

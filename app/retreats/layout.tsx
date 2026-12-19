@@ -4,7 +4,7 @@ import { RETREATS } from "@/lib/retreats";
 export const metadata: Metadata = {
   title: "Sanctuaries & Retreat Calendar | KAI Wellness Retreats",
   description:
-    "Discover our intimate 12–14 guest sanctuaries in Puerto Vallarta and Riviera Maya. Restorative wellness retreats combining mindful movement, crystal sound healing, and genuine cultural connection.",
+    "Discover our intimate 12–14 guest sanctuaries in Puerto Vallarta and Riviera Maya. Restorative wellness retreats combining mindful movement, crystal sound baths, and genuine cultural connection.",
   alternates: {
     canonical: "https://kaiwellnessretreats.com/retreats",
   },

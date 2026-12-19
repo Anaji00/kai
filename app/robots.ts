@@ -13,7 +13,6 @@ export default function robots(): MetadataRoute.Robots {
           "/retreats/*",
           "/about",
           "/book",
-          "/testimonials",
           "/manifest.webmanifest",
           "/*.png",
           "/*.jpg",

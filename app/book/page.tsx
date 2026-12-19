@@ -4,7 +4,7 @@ import { Loader2 } from "lucide-react";
 import BookingForm from "./BookingForm";
 
 export const metadata: Metadata = {
-  title: "Reserve Your Sanctuary | Intimate 12–14 Guest Retreats | KAI",
+  title: "Reserve Your Sanctuary | KAI",
   description:
     "Reserve your place in a KAI Wellness Retreat in Puerto Vallarta or inquire about private group sanctuaries. Thoughtfully curated by Kareena and Armaan Islam.",
   alternates: {
@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "Reserve Your Sanctuary Place | KAI Wellness Retreats",
     description:
-      "Intimate 12–14 guest sanctuaries. Begin your personalized consultation and wellness intake with Kareena and Armaan Islam.",
+      "Begin your personalized consultation and wellness intake with Kareena and Armaan Islam.",
     url: "https://kaiwellnessretreats.com/book",
     siteName: "KAI Wellness Retreats",
     images: [
@@ -89,9 +89,6 @@ export default function BookPage() {
       <div className="py-12 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-12">
         {/* Page Header */}
         <div className="text-center max-w-3xl mx-auto space-y-3">
-          <span className="inline-block rounded-full bg-sand px-4 py-1 text-xs uppercase tracking-[0.25em] text-olive font-semibold border border-sand-border">
-            Intimate 12–14 Guest Retreat Groups
-          </span>
           <h1 className="font-serif text-4xl sm:text-6xl text-sage font-light tracking-tight">
             Sanctuary Reservation
           </h1>

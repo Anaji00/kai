@@ -20,7 +20,8 @@ import {
   CuratedDiningSpot,
   fetchCuratedDining,
   createCuratedDiningSpot,
-  CuratedDiningCreateRequest
+  CuratedDiningCreateRequest,
+  fetchSanctuaryDietaryManifest,
 } from "@/lib/sidecar-api";
 
 interface CuratedDiningTabProps {
@@ -91,11 +92,43 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
     }
   };
 
-  const handleExportDietaryMatrix = () => {
+  const handleExportDietaryMatrix = async () => {
     const printWindow = window.open("", "_blank");
     if (!printWindow) {
-      alert("Please allow popups to generate the Private Chef Dietary Matrix.");
       return;
+    }
+
+    const escapeHtml = (s: string) =>
+      String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    let rowsHtml = "";
+    let guestCount = 0;
+    try {
+      const manifest = await fetchSanctuaryDietaryManifest(sanctuarySlug);
+      const list = manifest?.kitchen_manifest || [];
+      guestCount = list.length;
+      rowsHtml = list
+        .map(
+          (g) => `
+      <tr>
+        <td><strong>${escapeHtml(g.guest_name)}</strong></td>
+        <td>${escapeHtml(g.room_tier || "Unassigned")}</td>
+        <td>${escapeHtml(g.dietary_notes || "No restrictions noted")}</td>
+        <td>${(g.chef_kitchen_protocol || []).map((p) => `<span class="alert">${escapeHtml(p)}</span>`).join("<br/>") || "Standard Kitchen Prep"}</td>
+        <td><span class="safe">✓ Zero-Seed-Oil Standard</span></td>
+      </tr>`
+        )
+        .join("");
+    } catch {
+      rowsHtml = "";
+    }
+
+    if (!rowsHtml) {
+      rowsHtml = `<tr><td colspan="5" style="text-align:center;color:#5C6B5E;padding:24px;">No booked guests recorded for this sanctuary yet.</td></tr>`;
     }
 
     const htmlContent = `
@@ -110,7 +143,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
     .policy-box { background: #F2ECE4; border: 1px solid #E5DDD0; border-radius: 8px; padding: 16px; margin: 20px 0; font-size: 13px; }
     table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 12px; }
     th { background: #2D3E35; color: #FAF7F2; text-align: left; padding: 10px; font-weight: 600; }
-    td { padding: 10px; border-bottom: 1px solid #E5DDD0; background: white; }
+    td { padding: 10px; border-bottom: 1px solid #E5DDD0; background: white; vertical-align: top; }
     .safe { color: #166534; font-weight: 600; }
     .alert { color: #991b1b; font-weight: 600; }
     .footer { margin-top: 32px; font-size: 11px; color: #5C6B5E; text-align: center; border-top: 1px solid #E5DDD0; padding-top: 16px; }
@@ -123,10 +156,10 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
 <body>
   <div style="display:flex; justify-content:space-between; align-items:center;">
     <div>
-      <span class="badge">Executive Culinary Operations</span>
-      <h1>Private Villa Chef Dietary Banquet Matrix</h1>
+      <span class="badge">Chef Kitchen Dietary Sheet</span>
+      <h1>Live Guest Dietary &amp; Allergen Matrix</h1>
       <p style="font-size: 13px; color: #5C6B5E; margin: 4px 0 0 0;">
-        Sanctuary: <strong>${sanctuarySlug.toUpperCase().replace("-", " ")}</strong> &middot; Cohort Date: <strong>November 14–21, 2026</strong>
+        Sanctuary: <strong>${escapeHtml(sanctuarySlug.replace(/-/g, " ").toUpperCase())}</strong> &middot; Guests: <strong>${guestCount}</strong> &middot; Printed: <strong>${new Date().toLocaleDateString()}</strong>
       </p>
     </div>
     <div class="no-print">
@@ -135,77 +168,24 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
   </div>
 
   <div class="policy-box">
-    <strong>Sovereign Kitchen Standard: 100% Zero-Seed-Oils</strong><br/>
-    Cooking exclusively with cold-pressed extra-virgin olive oil (Greek Kalamata) & cold-pressed virgin organic coconut oil. Zero canola, soybean, sunflower, corn, or vegetable oils allowed on premises. Separate dedicated cookware for severe anaphylaxis & celiac guests.
+    <strong>Kitchen Standard: 100% Seed-Oil-Free</strong><br/>
+    Cook exclusively with cold-pressed extra-virgin olive oil and organic coconut oil. Separate dedicated cookware for severe anaphylaxis and celiac guests.
   </div>
 
   <table>
     <thead>
       <tr>
         <th>Guest Name</th>
-        <th>Suite Allocation</th>
-        <th>Dietary Baseline</th>
-        <th>Severe Allergens / Intolerances</th>
-        <th>Safe Chef Substitutions</th>
-        <th>Seed-Oil Status</th>
+        <th>Suite</th>
+        <th>Dietary &amp; Allergen Notes</th>
+        <th>Kitchen Protocol</th>
+        <th>Oil Standard</th>
       </tr>
     </thead>
     <tbody>
-      <tr>
-        <td><strong>Lady Elena Vance</strong></td>
-        <td>Master Ocean Canopy Villa 1A</td>
-        <td>Strict Celiac Gluten-Free</td>
-        <td><span class="alert">Gluten, Wheat, Barley, Nightshades</span></td>
-        <td>Cassava/coconut flour flatbreads, wild coastal dorado, roasted fennel</td>
-        <td><span class="safe">✓ Verified 100% Zero-Seed-Oil</span></td>
-      </tr>
-      <tr>
-        <td><strong>Dr. Julian Sterling</strong></td>
-        <td>Garden Canopy Suite 4A</td>
-        <td>Low-Histamine / Whole Food</td>
-        <td><span class="alert">Nut Anaphylaxis (EpiPen), SSRI Safe</span></td>
-        <td>Zero peanuts/tree nuts in prep galley; no St. John's Wort; pumpkin seed crunch</td>
-        <td><span class="safe">✓ Verified 100% Zero-Seed-Oil</span></td>
-      </tr>
-      <tr>
-        <td><strong>Sofia Chen</strong></td>
-        <td>Oceanfront Villa Suite 3A</td>
-        <td>Plant-Forward Vegan</td>
-        <td><span class="alert">Allium-Free (No Garlic/Onion)</span></td>
-        <td>Hing (asafoetida) mineral broth, fresh ginger root, lemongrass coconut curry</td>
-        <td><span class="safe">✓ Verified 100% Zero-Seed-Oil</span></td>
-      </tr>
-      <tr>
-        <td><strong>Marcus Thorne</strong></td>
-        <td>Cliffside Sunset Pavilion 2B</td>
-        <td>Blue Zone High-Protein Paleo</td>
-        <td>Dairy Intolerance</td>
-        <td>Grass-fed pasture ribeye, bone broth reduction, poached avocado & sea salt</td>
-        <td><span class="safe">✓ Verified 100% Zero-Seed-Oil</span></td>
-      </tr>
-      <tr>
-        <td><strong>Claire Delacroix</strong></td>
-        <td>Cliffside Sunset Pavilion 1B</td>
-        <td>Pescatarian Mediterranean</td>
-        <td>Refined Sugars</td>
-        <td>Grilled wild seabass, cold-pressed olive tapenade, raw mountain wildflower honey</td>
-        <td><span class="safe">✓ Verified 100% Zero-Seed-Oil</span></td>
-      </tr>
-      <tr>
-        <td><strong>David & Rachel Kim</strong></td>
-        <td>Master Sanctuary Villa 5B</td>
-        <td>Anti-Inflammatory Low-FODMAP</td>
-        <td>Soy & Legume Sensitivity</td>
-        <td>Steamed wild snapper, bok choy in bone broth, toasted sesame & coconut aminos</td>
-        <td><span class="safe">✓ Verified 100% Zero-Seed-Oil</span></td>
-      </tr>
+      ${rowsHtml}
     </tbody>
   </table>
-
-  <div style="margin-top: 24px; padding: 14px; background: white; border: 1px solid #E5DDD0; border-radius: 8px; font-size: 12px;">
-    <strong>Evening Circadian Restorative Elixir Service (20:30 Daily):</strong><br/>
-    Warm organic reishi mushroom extraction, magnesium L-threonate, organic chamomile flowers & raw lavender infusion. Served in unglazed earthenware cups to prepare autonomic nervous system for deep delta sleep.
-  </div>
 
   <div class="footer">
     KAI Wellness Retreats &copy; 2026–2027 &middot; Clinical Somatic Hospitality &middot; Kareena Islam, BSN, RN Executive Approval

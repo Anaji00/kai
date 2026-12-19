@@ -54,6 +54,8 @@ export interface Retreat {
   heroImage: string;
   gallery: string[];
   schedule: RetreatItineraryDay[];
+  /** Booking-form labels for each room preference value, when a resort names its rooms differently. */
+  roomLabels?: Partial<Record<"private-suite" | "shared-luxury" | "flexible", string>>;
   featured?: boolean;
   status: "open" | "waitlist" | "few-spots" | "coming-soon" | "completed";
 }

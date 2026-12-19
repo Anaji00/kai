@@ -7,6 +7,12 @@
     { "source": "/api/v1/:path*", "destination": "/api/index" },
     { "source": "/api/auth/:path*", "destination": "/api/index" }
   ],
+  "crons": [
+    {
+      "path": "/api/cron/milestones",
+      "schedule": "0 14 * * *"
+    }
+  ],
   "functions": {
     "api/index.py": {
       "maxDuration": 60,

@@ -15,7 +15,7 @@ interface FlightConciergeModalProps {
 export default function FlightConciergeModal({
   isOpen,
   onClose,
-  defaultRetreatId = "puerto-vallarta-2027",
+  defaultRetreatId = "cozumel-2027",
 }: FlightConciergeModalProps) {
   const [guestName, setGuestName] = useState("");
   const [email, setEmail] = useState("");

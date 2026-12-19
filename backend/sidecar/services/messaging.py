@@ -51,20 +51,40 @@ def stage_campaign_broadcast(
     sanctuary_slug: Optional[str] = None
 ) -> List[SmsDispatch]:
     """
-    Generates staged SMS campaign broadcasts for review by the operator.
-    Does NOT dispatch immediately.
+    Generates staged SMS campaign broadcasts for real CRM guests matching the
+    selected retreat or segment. Does NOT dispatch immediately.
     """
-    # Sample cohort contacts for simulated staging
-    contacts = [
-        {"name": "Julian Vance", "phone": "+1 713-555-0199"},
-        {"name": "Camille Laurent", "phone": "+1 512-555-0182"},
-        {"name": "Dr. Marcus Reed", "phone": "+1 214-555-0177"},
-    ]
+    from backend.sidecar.models import CRMClient, CRMTrip
+
+    contacts: List[Dict[str, str]] = []
+    seen_phones: set[str] = set()
+
+    if sanctuary_slug and sanctuary_slug.upper() != "ALL":
+        from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
+        trips = (
+            db.query(CRMTrip)
+            .filter(CRMTrip.sanctuary_slug == sanctuary_slug, CRMTrip.status.notin_(list(INACTIVE_TRIP_STATUSES)))
+            .all()
+        )
+        client_ids = [t.client_id for t in trips if t.client_id]
+        clients = db.query(CRMClient).filter(CRMClient.id.in_(client_ids)).all() if client_ids else []
+    else:
+        clients = db.query(CRMClient).order_by(CRMClient.updated_at.desc()).all()
+
+    seg = (target_segment or "ALL").upper()
+    for client in clients:
+        phone = (client.phone or "").strip()
+        if not phone or phone in seen_phones:
+            continue
+        if seg == "VIP" and float(client.total_lifetime_spend or 0) < 5000 and "VIP" not in " ".join(client.tags or []).upper():
+            continue
+        seen_phones.add(phone)
+        contacts.append({"name": client.full_name, "phone": phone})
 
     staged_dispatches = []
     for c in contacts:
         personalized_body = message_template.replace("{name}", c["name"]).replace(
-            "{sanctuary}", (sanctuary_slug or "Nosara Costa Rica").replace("-", " ").title()
+            "{sanctuary}", (sanctuary_slug or "KAI Sanctuary").replace("-", " ").title()
         )
         sms = SmsDispatch(
             recipient_phone=c["phone"],

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, DateTime, JSON, Integer, Float, Boolean
+from sqlalchemy import Column, String, Text, DateTime, JSON, Integer, Float, Boolean, LargeBinary
 from sqlalchemy.orm import synonym
 from datetime import datetime, timezone
 import uuid
@@ -448,6 +448,11 @@ class CRMClient(Base):
     medical_clearance_status = Column(String(32), default="PENDING_REVIEW", nullable=False)  # PENDING_REVIEW, CLEARED, ACTION_REQUIRED
     companion_id = Column(String(36), nullable=True)
     companion_name = Column(String(128), nullable=True)
+    seeking_roommate = Column(Boolean, default=False, nullable=False)
+    roommate_preferences = Column(String(256), nullable=True)
+    referred_by = Column(String(128), nullable=True)
+    alumni_cohorts = Column(JSON, nullable=False, default=list)
+    uploaded_documents = Column(JSON, nullable=False, default=list)
     created_at = Column(DateTime, default=_utc_now, nullable=False)
     updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now, nullable=False)
 
@@ -564,5 +569,75 @@ class AICopilotConversationLog(Base):
     tool_calls_json = Column(JSON, nullable=False, default=list)
     latency_ms = Column(Integer, default=0, nullable=False)
     model_used = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+
+
+class CRMAdvisorTask(Base):
+    """
+    Lightweight advisor follow-up tasks linked to a guest or trip.
+    Surfaced in 'Today's Action Items' on /portal/crm and inside GuestDetailDrawer.
+    """
+    __tablename__ = "crm_advisor_tasks"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid_str, index=True)
+    client_id = Column(String(36), index=True, nullable=True)
+    client_name = Column(String(128), nullable=True)
+    trip_id = Column(String(36), index=True, nullable=True)
+    title = Column(String(200), nullable=False)
+    notes = Column(Text, nullable=True)
+    due_date = Column(String(32), nullable=True, index=True)  # YYYY-MM-DD
+    priority = Column(String(16), default="NORMAL", nullable=False)  # HIGH, NORMAL, LOW
+    assigned_to = Column(String(64), default="Kareena Islam", nullable=False)
+    status = Column(String(16), default="OPEN", index=True, nullable=False)  # OPEN, SNOOZED, DONE
+    completed_at = Column(DateTime, nullable=True)
+    created_by = Column(String(64), default="Kareena Islam", nullable=False)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now, nullable=False)
+
+
+class CRMCommissionEntry(Base):
+    """
+    Grand Travel & Cruise agency commission & supplier cutoff ledger per reservation/VAX booking.
+    Tracks Expected -> Invoiced -> Paid commissions, host splits, and supplier deadlines.
+    """
+    __tablename__ = "crm_commission_entries"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid_str, index=True)
+    trip_id = Column(String(36), index=True, nullable=True)
+    sanctuary_slug = Column(String(64), index=True, nullable=False)
+    client_name = Column(String(128), nullable=False)
+    vax_reservation_number = Column(String(64), index=True, nullable=True)
+    supplier_name = Column(String(128), default="ALGV / VAX VacationAccess", nullable=False)
+    gross_booking_amount = Column(Float, default=0.0, nullable=False)
+    commission_rate_pct = Column(Float, default=12.0, nullable=False)
+    expected_commission = Column(Float, default=0.0, nullable=False)
+    received_commission = Column(Float, default=0.0, nullable=False)
+    status = Column(String(24), default="EXPECTED", index=True, nullable=False)  # EXPECTED, INVOICED, PAID
+    host_advisor = Column(String(64), default="Kareena Islam", nullable=False)
+    advisor_split_pct = Column(Float, default=70.0, nullable=False)
+    supplier_deposit_due = Column(String(32), nullable=True)
+    rooming_list_due = Column(String(32), nullable=True)
+    final_supplier_payment_due = Column(String(32), nullable=True)
+    notes = Column(Text, nullable=True)
+    paid_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+    updated_at = Column(DateTime, default=_utc_now, onupdate=_utc_now, nullable=False)
+
+
+class GuestDocumentBlob(Base):
+    """
+    Durable serverless-safe storage for guest-uploaded travel documents
+    (Passport photo pages, Travel Insurance PDFs, Medical Clearances).
+    Ensures files remain downloadable across Vercel Lambda cold starts and instances.
+    """
+    __tablename__ = "guest_document_blobs"
+
+    doc_id = Column(String(64), primary_key=True, index=True)
+    client_id = Column(String(36), index=True, nullable=False)
+    doc_type = Column(String(32), nullable=False)
+    original_filename = Column(String(256), nullable=False)
+    content_type = Column(String(128), default="application/octet-stream", nullable=False)
+    size_bytes = Column(Integer, nullable=False)
+    file_bytes = Column(LargeBinary, nullable=False)
     created_at = Column(DateTime, default=_utc_now, nullable=False)
 

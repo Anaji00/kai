@@ -19,3 +19,7 @@ Dockerfile.*
 docker-compose.yml
 .env
 .env.*
+
+# Local desktop (PyInstaller) build outputs: gitignored, never part of the web deploy
+/build
+/dist

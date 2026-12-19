@@ -765,37 +765,6 @@ export default function VaxReservationImporterModal({
       const secondaryTraveler = reservation.travelers[1];
       const primaryAir = reservation.airTabs[0];
 
-      // Also sync via universal toolkit so localStorage + backend stay in instant lockstep
-      await executeCopilotCrmAction({
-        form_type: "vax_import",
-        action_type: "vax_import",
-        sanctuary_slug: reservation.accommodation.sanctuarySlug,
-        fields: {
-          reservation_number: reservation.vaxReservationNumber,
-          supplier: reservation.algvBrand,
-          sanctuary_slug: reservation.accommodation.sanctuarySlug,
-          hotel_name: reservation.accommodation.resortName,
-          room_tier: reservation.accommodation.roomCategory,
-          nights: reservation.accommodation.nights,
-          total_investment: reservation.totalPackageUsd,
-          deposit_amount: reservation.depositPaidUsd,
-          final_balance: reservation.balanceDueUsd,
-          transfer_provider: reservation.transfer.provider,
-          excursions: reservation.excursions.map((x) => x.title),
-          travelers: reservation.travelers.map((t, idx) => ({
-            full_name: t.fullName,
-            email: t.email,
-            phone: t.phone,
-            origin_airport: t.originAirport.split(" ")[0],
-            airline: reservation.airTabs[idx]?.airline || primaryAir.airline,
-            flight_number: reservation.airTabs[idx]?.outboundFlight || primaryAir.outboundFlight,
-            cabin: reservation.airTabs[idx]?.cabin || primaryAir.cabin,
-            dietary: t.dietaryNotes,
-            is_primary: idx === 0,
-          })),
-        },
-      });
-
       // Match existing client if present
       const matchedClient = clients.find(
         (c) =>
@@ -809,13 +778,21 @@ export default function VaxReservationImporterModal({
         "VIP_RETREAT",
       ];
 
-      // Upsert primary traveler profile so CRM tags, phone, dietary notes, passport, and companion are populated
+      // Only pass passport_number if it looks like a real passport number (never status prose)
+      const cleanPassport = (val?: string) => {
+        if (!val) return undefined;
+        const trimmed = val.trim();
+        if (/verified|pending|unknown|exp\./i.test(trimmed)) return undefined;
+        return trimmed;
+      };
+
+      // Upsert primary traveler profile so CRM tags, phone, dietary notes, and companion are populated
       const upsertedPrimary = await createCrmClient({
         full_name: primaryTraveler.fullName,
         email: primaryTraveler.email,
         phone: primaryTraveler.phone,
         dietary_requirements: primaryTraveler.dietaryNotes || "No restrictions",
-        passport_number: primaryTraveler.passportStatus,
+        passport_number: cleanPassport(primaryTraveler.passportStatus),
         tags: vaxTags,
         preferred_sanctuary: reservation.accommodation.sanctuarySlug,
         preferred_room_tier: reservation.accommodation.roomCategory,
@@ -826,21 +803,21 @@ export default function VaxReservationImporterModal({
 
       const primaryClientId = upsertedPrimary?.client?.id || matchedClient?.id;
 
-      // Also upsert co-traveler if multi-passenger package so they appear in the guest roster
-      if (secondaryTraveler) {
+      // Upsert ALL co-travelers (2nd, 3rd, etc.) so every passenger appears in the guest roster
+      for (const coTraveler of reservation.travelers.slice(1)) {
         await createCrmClient({
-          full_name: secondaryTraveler.fullName,
-          email: secondaryTraveler.email,
-          phone: secondaryTraveler.phone,
-          dietary_requirements: secondaryTraveler.dietaryNotes || "No restrictions",
-          passport_number: secondaryTraveler.passportStatus,
+          full_name: coTraveler.fullName,
+          email: coTraveler.email,
+          phone: coTraveler.phone,
+          dietary_requirements: coTraveler.dietaryNotes || "No restrictions",
+          passport_number: cleanPassport(coTraveler.passportStatus),
           tags: vaxTags,
           preferred_sanctuary: reservation.accommodation.sanctuarySlug,
           preferred_room_tier: reservation.accommodation.roomCategory,
           source: "VAX_VACATION_ACCESS",
           companion_id: primaryClientId,
           companion_name: primaryTraveler.fullName,
-          notes: `Co-traveler on VAX #${reservation.vaxReservationNumber} with ${primaryTraveler.fullName} · Origin: ${secondaryTraveler.originAirport}`,
+          notes: `Co-traveler on VAX #${reservation.vaxReservationNumber} with ${primaryTraveler.fullName} · Origin: ${coTraveler.originAirport}`,
         });
       }
 

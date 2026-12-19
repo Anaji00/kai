@@ -4,6 +4,7 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import PwaRegister from "@/components/PwaRegister";
 import "./globals.css";
+import { FAQS } from "@/lib/faqs";
 
 const cormorant = Cormorant_Garamond({
   subsets: ["latin"],
@@ -150,7 +151,7 @@ const organizationJsonLd = {
   knowsAbout: [
     "Somatic Movement",
     "Autonomic Nervous System Regulation",
-        "432Hz Crystal Sound Healing",
+        "Crystal Singing Bowl Sound Baths",
     "High-Altitude & Tropical Microclimate Acclimatization",
     "Luxury Wellness Travel",
   ],
@@ -171,48 +172,14 @@ const websiteJsonLd = {
 const faqJsonLd = {
   "@context": "https://schema.org",
   "@type": "FAQPage",
-  mainEntity: [
-    {
-      "@type": "Question",
-      name: "How does KAI differ from typical wellness or yoga retreats?",
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: "KAI was founded by Kareena Islam, BSN, RN to treat the root of modern burnout: chronic nervous system stress and exhaustion. Every schedule, breathwork cadence, Yin pose, and 432Hz crystal bowl frequency is clinical-grade and intentionally sequenced to shift your body from chronic fight-or-flight tension into deep, restful peace.",
-      },
+  mainEntity: FAQS.map((faq) => ({
+    "@type": "Question",
+    name: faq.question,
+    acceptedAnswer: {
+      "@type": "Answer",
+      text: faq.answer,
     },
-    {
-      "@type": "Question",
-      name: "Do I need previous experience in yoga, breathwork, or sound healing?",
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: "Not at all. With Kareena’s clinical nursing background and RYT certifications, movement practices prioritize orthopedic safety, anatomical modifications, and restorative myofascial release. Every session meets your body exactly where it is.",
-      },
-    },
-    {
-      "@type": "Question",
-      name: "Why are retreat groups strictly limited to 12–14 participants?",
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: "True nervous system relaxation and deep restoration require psychological safety and genuine intimacy. Small retreat groups allow Kareena to provide individualized somatic attention and preserve the sacred stillness needed for profound rest.",
-      },
-    },
-    {
-      "@type": "Question",
-      name: "How does Grand Travel & Cruise secure the best rates and private estate access?",
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: "With over 25 years as a premier host agency under Jay Islam, Grand Travel & Cruise commands high-volume global purchasing power, negotiating full private estate buyouts, preferred group air contracts, and exclusive industry rates.",
-      },
-    },
-    {
-      "@type": "Question",
-      name: "Can dietary preferences, allergies, or restrictions be accommodated?",
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: "Yes, completely. Prior to arrival, you complete a comprehensive clinical wellness and dietary intake form. Our chefs prepare organic, anti-inflammatory, farm-to-table meals tailored precisely to gluten-free, vegan, vegetarian, dairy-free, or specific allergy profiles.",
-      },
-    },
-  ],
+  })),
 };
 
 export default function RootLayout({

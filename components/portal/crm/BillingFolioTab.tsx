@@ -21,10 +21,15 @@ import { printBillingFolio, printChargebackDefenseBundle } from "@/lib/print-exp
 import {
   CRMTripItem,
   CRMClientItem,
+  CRMCommissionItem,
   recordCrmTripSplitPayment,
   settleMultiGuestSplitFolio,
   cancelCrmTripWithPolicy,
   executeCopilotCrmAction,
+  fetchCrmCommissions,
+  createCrmCommission,
+  updateCrmCommission,
+  fetchLiveFxRates,
 } from "@/lib/sidecar-api";
 
 export interface BillingFolioTabProps {
@@ -36,12 +41,13 @@ export interface BillingFolioTabProps {
   onInspectTrip?: (tripId: string) => void;
 }
 
-const FX_RATES: Record<string, number> = {
+const DEFAULT_FX_RATES: Record<string, number> = {
   USD: 1.0,
   EUR: 1.085,
   GBP: 1.272,
   CHF: 1.134,
   CAD: 0.735,
+  MXN: 0.052,
 };
 
 export function BillingFolioTab({
@@ -63,9 +69,9 @@ export function BillingFolioTab({
 
   // 1. Offline VAX / Wire Payment Ledger state
   const [currency, setCurrency] = useState<string>("USD");
-  const [fxAmount, setFxAmount] = useState<number>(4350);
+  const [fxAmount, setFxAmount] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<string>("VAX VacationAccess / ALGV Card Payment");
-  const [txRef, setTxRef] = useState<string>("VAX-84920174");
+  const [txRef, setTxRef] = useState<string>("");
   const [paymentNotes, setPaymentNotes] = useState<string>("Sanctuary deposit payment");
   const [lastPaymentResult, setLastPaymentResult] = useState<{
     amount_recorded: number;
@@ -79,10 +85,13 @@ export function BillingFolioTab({
     draft_id: number;
   } | null>(null);
 
-  // 2. Shared Villa Proportional Split Folio state
+  // 2. Shared Villa Proportional Split Folio state (real guest selection)
   const [splitSanctuary, setSplitSanctuary] = useState<string>("puerto-vallarta-2027");
   const [splitVillaTier, setSplitVillaTier] = useState<string>("Two-Bedroom Oceanfront Penthouse Villa");
-  const [splitTotalUsd, setSplitTotalUsd] = useState<number>(22000);
+  const [splitTotalUsd, setSplitTotalUsd] = useState<number>(14500);
+  const [splitGuestAId, setSplitGuestAId] = useState<string>("");
+  const [splitGuestBId, setSplitGuestBId] = useState<string>("");
+  const [splitPctA, setSplitPctA] = useState<number>(50);
   const [splitResult, setSplitResult] = useState<{
     villa_tier: string;
     total_stay_investment: number;
@@ -114,12 +123,12 @@ export function BillingFolioTab({
   } | null>(null);
 
   // 4. Sanctuary Direct Credit Card Authorization & Chargeback Shield
-  const [cardBrand, setCardBrand] = useState<string>("American Express Centurion");
-  const [cardLast4, setCardLast4] = useState<string>("8012");
-  const [cardExpiry, setCardExpiry] = useState<string>("08/29");
+  const [cardBrand, setCardBrand] = useState<string>("American Express");
+  const [cardLast4, setCardLast4] = useState<string>("");
+  const [cardExpiry, setCardExpiry] = useState<string>("");
   const [cardholderName, setCardholderName] = useState<string>("");
-  const [billingAddress, setBillingAddress] = useState<string>("100 Central Park South, New York, NY");
-  const [authConsentSigned, setAuthConsentSigned] = useState<boolean>(true);
+  const [billingAddress, setBillingAddress] = useState<string>("");
+  const [authConsentSigned, setAuthConsentSigned] = useState<boolean>(false);
   const [cardAuthResult, setCardAuthResult] = useState<{
     auth_code: string;
     deposit_authorized: number;
@@ -128,8 +137,60 @@ export function BillingFolioTab({
     shield_active: boolean;
   } | null>(null);
 
+  // Live/Timestamped FX Rates + Manual Override
+  const [fxRates, setFxRates] = useState<Record<string, number>>(DEFAULT_FX_RATES);
+  const [fxSource, setFxSource] = useState<string>("REFERENCE_FALLBACK");
+  const [fxUpdatedAt, setFxUpdatedAt] = useState<string>("");
+  const [manualFxOverride, setManualFxOverride] = useState<string>("");
+
+  // Database-Backed Grand Travel & Cruise Commission Ledger
+  const [commissionEntries, setCommissionEntries] = useState<CRMCommissionItem[]>([]);
+  const [commissionSummary, setCommissionSummary] = useState({
+    count: 0,
+    total_expected: 0,
+    total_invoiced: 0,
+    total_received: 0,
+    outstanding_commission: 0,
+  });
+  const [showAddCommission, setShowAddCommission] = useState(false);
+  const [commClientName, setCommClientName] = useState("");
+  const [commVaxNo, setCommVaxNo] = useState("");
+  const [commSupplier, setCommSupplier] = useState("ALGV / VAX VacationAccess");
+  const [commGross, setCommGross] = useState<number>(4850);
+  const [commRate, setCommRate] = useState<number>(14.5);
+  const [commHost, setCommHost] = useState("Kareena Islam");
+  const [commSplit, setCommSplit] = useState<number>(90);
+  const [commDepositDue, setCommDepositDue] = useState("");
+  const [commRoomingDue, setCommRoomingDue] = useState("");
+  const [commFinalDue, setCommFinalDue] = useState("");
+
+  const loadCommissions = React.useCallback(async () => {
+    try {
+      const res = await fetchCrmCommissions();
+      setCommissionEntries(res.entries || []);
+      if (res.summary) setCommissionSummary(res.summary);
+    } catch {
+      // Keep UI functional if commission table is empty
+    }
+  }, []);
+
+  React.useEffect(() => {
+    loadCommissions();
+    fetchLiveFxRates(false)
+      .then((fx) => {
+        if (fx?.rates) setFxRates(fx.rates);
+        if (fx?.source) setFxSource(fx.source);
+        if (fx?.updated_at) setFxUpdatedAt(fx.updated_at);
+      })
+      .catch(() => null);
+  }, [loadCommissions]);
+
   const activeTrip = trips.find((t) => t.id === selectedTripId) || trips[0];
-  const currentFxRate = FX_RATES[currency] || 1.0;
+  const parsedOverride = parseFloat(manualFxOverride);
+  const currentFxRate =
+    currency !== "USD" && Number.isFinite(parsedOverride) && parsedOverride > 0
+      ? parsedOverride
+      : fxRates[currency] || 1.0;
   const safeFxAmount = Number.isFinite(fxAmount) && fxAmount > 0 ? fxAmount : 0;
   const convertedUsdPreview = Math.round(safeFxAmount * currentFxRate * 100) / 100;
 
@@ -143,6 +204,13 @@ export function BillingFolioTab({
     setLastPaymentResult(null);
     setCardAuthResult(null);
     setCancelResult(null);
+    const nextTrip = trips.find((t) => t.id === newTripId);
+    if (nextTrip) {
+      const rem = Math.max(0, Math.round((Number(nextTrip.total_investment || 0) - Number(nextTrip.paid_amount ?? 0)) * 100) / 100);
+      setFxAmount(rem);
+      setCardholderName(nextTrip.client_name || "");
+      setTxRef("");
+    }
   };
 
   const notifyDraftUpdate = (msg: string) => {
@@ -324,6 +392,14 @@ export function BillingFolioTab({
   };
 
   const handleMultiGuestSplitFolio = async () => {
+    const guestA = clients.find((c) => c.id === splitGuestAId);
+    const guestB = clients.find((c) => c.id === splitGuestBId);
+    if (!guestA || !guestB || guestA.id === guestB.id) {
+      onNotify("Notice: Please select two distinct guests to split the suite folio.");
+      return;
+    }
+    const pctA = Math.min(99, Math.max(1, Math.round(splitPctA)));
+    const pctB = 100 - pctA;
     setBusy("splitfolio");
     try {
       const res = await settleMultiGuestSplitFolio(splitSanctuary, {
@@ -331,35 +407,27 @@ export function BillingFolioTab({
         total_stay_investment: splitTotalUsd,
         split_records: [
           {
-            guest_name: "Victoria Sterling",
-            guest_email: "victoria.sterling@example.com",
-            percentage_share: 50,
-            payment_method: "Corporate Holding Wire (Delaware LLC)",
-            transaction_reference: "CORP-WIRE-901",
-            notes: "Primary suite sponsor (50%)",
+            guest_name: guestA.full_name,
+            guest_email: guestA.email,
+            percentage_share: pctA,
+            payment_method: "Primary Suite Allocation",
+            transaction_reference: `SPLIT-A-${Date.now().toString().slice(-4)}`,
+            notes: `Shared suite share (${pctA}%)`,
           },
           {
-            guest_name: "Camille Laurent",
-            guest_email: "camille.laurent@example.com",
-            percentage_share: 25,
-            payment_method: "Amex Centurion Auth",
-            transaction_reference: "AMEX-CENT-442",
-            notes: "Co-occupant share (25%)",
-          },
-          {
-            guest_name: "Elena Rostova",
-            guest_email: "elena.rostova@example.com",
-            percentage_share: 25,
-            payment_method: "Virtuoso Luxury Wellness Credit + Visa Infinite",
-            transaction_reference: "VIRT-883",
-            notes: "Co-occupant share (25%)",
+            guest_name: guestB.full_name,
+            guest_email: guestB.email,
+            percentage_share: pctB,
+            payment_method: "Co-Occupant Suite Allocation",
+            transaction_reference: `SPLIT-B-${Date.now().toString().slice(-4)}`,
+            notes: `Shared suite share (${pctB}%)`,
           },
         ],
         operator_name: "Kareena Islam",
       });
       setSplitResult(res);
       notifyDraftUpdate(
-        `Settled Shared Villa Split Folio ($${res.running_total_allocated.toLocaleString()} USD across ${res.co_occupants_count} co-occupants with zero cent drift).`
+        `Split Shared Suite ($${res.running_total_allocated.toLocaleString()} USD across ${guestA.full_name} & ${guestB.full_name}).`
       );
       onRefresh();
     } catch (err: unknown) {
@@ -397,25 +465,57 @@ export function BillingFolioTab({
   };
 
   return (
-    <div className="space-y-6">
-      {/* 1. Target Trip Selector & Financial Overview Card */}
-      <div className="bg-white p-5 rounded-xl border border-[#E5DDD0] shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E5DDD0] pb-4">
-          <div>
-            <span className="text-[10px] font-mono uppercase font-bold text-[#C07D63] block">
-              Sanctuary Guest Accounting &amp; Ledger
-            </span>
-            <h2 className="font-serif text-lg font-bold text-[#2D3E35]">
-              Guest Folio &amp; Financial Ledger
-            </h2>
+    <div className="space-y-4">
+      {/* Compact Guest Folio Selector + Summary Strip */}
+      <div className="bg-white p-4 rounded-xl border border-[#E5DDD0] space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <select
+              value={activeTrip?.id || ""}
+              onChange={(e) => handleSelectTrip(e.target.value)}
+              className="px-3 py-1.5 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[#2D3E35] font-semibold min-w-[260px]"
+            >
+              {trips.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.client_name} — {t.title} (${t.total_investment.toLocaleString()})
+                </option>
+              ))}
+            </select>
+
+            {activeTrip && remainingBal > 0 && (
+              <button
+                type="button"
+                disabled={busy === "quick_settle"}
+                onClick={handleQuickSettleBalance}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Settle ${remainingBal.toLocaleString()}</span>
+              </button>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="hidden sm:inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-mono">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Ledger Reconciled</span>
-            </div>
-
+          <div className="flex items-center gap-2">
+            {activeTrip && onInspectGuest && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeTrip.client_id) {
+                    onInspectGuest(activeTrip.client_id);
+                  } else {
+                    const matched = clients.find(
+                      (c) =>
+                        c.email.toLowerCase() === activeTrip.client_email.toLowerCase() ||
+                        c.full_name.toLowerCase() === activeTrip.client_name.toLowerCase()
+                    );
+                    if (matched) onInspectGuest(matched.id);
+                  }
+                }}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] cursor-pointer"
+              >
+                Profile
+              </button>
+            )}
             <button
               onClick={() => {
                 if (!activeTrip) return;
@@ -440,243 +540,86 @@ export function BillingFolioTab({
                   ],
                 });
               }}
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] transition-colors cursor-pointer"
-              title="Print or export PDF of itemized folio"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] cursor-pointer"
+              title="Print itemized folio receipt"
             >
-              <Printer className="w-3.5 h-3.5 text-[#2D3E35]" />
-              <span>Print Folio Receipt</span>
+              <Printer className="w-3.5 h-3.5" />
+              <span>Receipt</span>
             </button>
-
-            {/* Quick Guest Selector */}
-            <select
-              value={activeTrip?.id || ""}
-              onChange={(e) => handleSelectTrip(e.target.value)}
-              className="px-3 py-1.5 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[#2D3E35] font-semibold min-w-[280px]"
-            >
-              {trips.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.client_name} — {t.title} (${t.total_investment.toLocaleString()})
-                </option>
-              ))}
-            </select>
           </div>
         </div>
 
-        {/* Live Guest Ledger Metric Strip */}
+        {/* Single-Row Folio Numbers + Concise Sub-Tabs */}
         {activeTrip && (
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-[#FAF7F2] p-3.5 rounded-xl border border-[#E5DDD0]">
-            <div>
-              <div className="text-[10px] font-semibold uppercase text-[#5C6B5E]">Selected Guest</div>
-              <div className="font-serif font-bold text-sm text-[#2D3E35] truncate mt-0.5">
-                {activeTrip.client_name}
-              </div>
-              <div className="text-[11px] text-[#5C6B5E] truncate">{activeTrip.room_tier}</div>
-              <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                {onInspectGuest && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (activeTrip.client_id) {
-                        onInspectGuest(activeTrip.client_id);
-                      } else {
-                        const matched = clients.find(
-                          (c) =>
-                            c.email.toLowerCase() === activeTrip.client_email.toLowerCase() ||
-                            c.full_name.toLowerCase() === activeTrip.client_name.toLowerCase()
-                        );
-                        if (matched) onInspectGuest(matched.id);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-800 hover:text-emerald-950 bg-white hover:bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 transition-colors cursor-pointer"
-                    title="View Guest Dossier & Clearance"
-                  >
-                    <User className="w-2.5 h-2.5 text-emerald-700" />
-                    <span>Dossier</span>
-                  </button>
-                )}
-                {onInspectTrip && (
-                  <button
-                    type="button"
-                    onClick={() => onInspectTrip(activeTrip.id)}
-                    className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#2D3E35] hover:text-emerald-800 bg-white hover:bg-[#F2ECE4] px-2 py-0.5 rounded border border-[#E5DDD0] transition-colors cursor-pointer"
-                    title="Edit Reservation & Itinerary"
-                  >
-                    <Compass className="w-2.5 h-2.5 text-[#C07D63]" />
-                    <span>Itinerary</span>
-                  </button>
-                )}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[#E5DDD0]/70 text-xs">
+            <div className="flex flex-wrap items-center gap-4 text-[#5C6B5E]">
+              <span>
+                Total <strong className="text-[#2D3E35] font-mono">${totalInv.toLocaleString()}</strong>
+              </span>
+              <span>
+                Paid <strong className="text-emerald-800 font-mono">${paidAmt.toLocaleString()}</strong> ({percentPaid}%)
+              </span>
+              <span>
+                Due <strong className="text-[#C07D63] font-mono">${remainingBal.toLocaleString()}</strong>
+              </span>
+              <span>
+                Est. Comm (14%) <strong className="text-emerald-800 font-mono">${Math.round(totalInv * 0.14).toLocaleString()}</strong>
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 bg-[#F2ECE4] p-0.5 rounded-lg border border-[#E5DDD0]">
+              {(
+                [
+                  { id: "payment", label: "Payment" },
+                  { id: "split", label: "Split Folio" },
+                  { id: "commission_calendar", label: "Commissions" },
+                  { id: "cancellation", label: "Cancellation" },
+                ] as const
+              ).map((t) => (
                 <button
+                  key={t.id}
                   type="button"
-                  disabled={busy === "split_5050"}
-                  onClick={handleQuickSplitCompanion5050}
-                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-900 hover:text-amber-950 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded border border-amber-300 transition-colors cursor-pointer"
-                  title="Divide this booking 50/50 into two separate companion folios with independent payment tracking"
+                  onClick={() => setBillingMode(t.id)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    billingMode === t.id
+                      ? "bg-white text-[#2D3E35] shadow-xs"
+                      : "text-[#5C6B5E] hover:text-[#2D3E35]"
+                  }`}
                 >
-                  <Users className="w-2.5 h-2.5 text-amber-800" />
-                  <span>{busy === "split_5050" ? "Splitting..." : "Split 50/50"}</span>
+                  {t.label}
                 </button>
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[10px] font-semibold uppercase text-[#5C6B5E]">Total Investment</div>
-              <div className="text-sm font-bold text-[#2D3E35] font-mono mt-0.5">
-                ${totalInv.toLocaleString()} USD
-              </div>
-              <div className="text-[11px] text-[#5C6B5E]">All-Inclusive Sanctuary</div>
-            </div>
-
-            <div>
-              <div className="text-[10px] font-semibold uppercase text-[#5C6B5E]">Paid to Date</div>
-              <div className="text-sm font-bold text-emerald-800 font-mono mt-0.5">
-                ${paidAmt.toLocaleString()} USD
-              </div>
-              <div className="text-[11px] text-emerald-700 font-medium">
-                {percentPaid}% Cleared ({paidAmt >= totalInv * 0.3 ? "Deposit Secured" : "Pending Deposit"})
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[10px] font-semibold uppercase text-[#5C6B5E]">Remaining Balance</div>
-              <div className="text-sm font-bold text-[#C07D63] font-mono mt-0.5">
-                ${remainingBal.toLocaleString()} USD
-              </div>
-              <div className="text-[11px] text-[#5C6B5E]">Due 60 Days Prior</div>
-              {remainingBal > 0 && (
-                <button
-                  type="button"
-                  disabled={busy === "quick_settle"}
-                  onClick={handleQuickSettleBalance}
-                  className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-md transition-colors shadow-xs cursor-pointer"
-                  title="Record full balance payment in 1 click"
-                >
-                  <CheckCircle2 className="w-3 h-3" />
-                  <span>Settle Balance (${remainingBal.toLocaleString()})</span>
-                </button>
-              )}
-            </div>
-
-            <div>
-              <div className="text-[10px] font-semibold uppercase text-[#5C6B5E]">
-                VAX / ALGV Commission (14.5%)
-              </div>
-              <div className="text-sm font-bold text-emerald-800 font-mono mt-0.5">
-                +${Math.round(totalInv * 0.145).toLocaleString()} USD
-              </div>
-              <div className="text-[11px] text-[#5C6B5E]">
-                Net Retreat Margin:{" "}
-                <strong className="text-[#2D3E35]">
-                  ${Math.round(totalInv * 0.42).toLocaleString()}
-                </strong>
-              </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await executeCopilotCrmAction({
-                    form_type: "reconcile_commissions",
-                    action_type: "reconcile_commissions",
-                    sanctuary_slug: activeTrip.sanctuary_slug,
-                  });
-                  notifyDraftUpdate(
-                    res.summary ||
-                      `Reconciled 14.5% VAX/ALGV supplier commission ($${Math.round(totalInv * 0.145).toLocaleString()} USD) for ${activeTrip.client_name}.`
-                  );
-                }}
-                className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded transition-colors cursor-pointer"
-                title="Reconcile expected vs. received VAX/ALGV supplier commission across cohort"
-              >
-                <Sparkles className="w-2.5 h-2.5 text-emerald-700" />
-                <span>Reconcile Commission</span>
-              </button>
+              ))}
             </div>
           </div>
         )}
       </div>
 
-      {/* 2. Billing Sub-Navigation (Idiots & Operators Don't Mix Payments with Cancellations) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-xl border border-[#E5DDD0] shadow-xs">
-        <div className="flex items-center space-x-1.5 bg-[#F2ECE4] p-1 rounded-lg border border-[#E5DDD0]">
+      {billingMode === "payment" && (
+        <div className="flex items-center justify-end gap-1.5 text-xs">
           <button
             type="button"
-            onClick={() => setBillingMode("payment")}
-            className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center space-x-1.5 cursor-pointer ${
-              billingMode === "payment"
-                ? "bg-white text-[#2D3E35] shadow-xs"
+            onClick={() => setPaymentSubMethod("wire")}
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+              paymentSubMethod === "wire"
+                ? "bg-[#2D3E35] text-[#FAF7F2]"
                 : "text-[#5C6B5E] hover:text-[#2D3E35]"
             }`}
           >
-            <CreditCard className="w-3.5 h-3.5 text-emerald-700" />
-            <span>Log VAX / Wire Payment</span>
+            VAX / Wire / FX
           </button>
-
           <button
             type="button"
-            onClick={() => setBillingMode("split")}
-            className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center space-x-1.5 cursor-pointer ${
-              billingMode === "split"
-                ? "bg-white text-[#2D3E35] shadow-xs"
+            onClick={() => setPaymentSubMethod("card")}
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+              paymentSubMethod === "card"
+                ? "bg-[#2D3E35] text-[#FAF7F2]"
                 : "text-[#5C6B5E] hover:text-[#2D3E35]"
             }`}
           >
-            <Users className="w-3.5 h-3.5 text-[#2D3E35]" />
-            <span>Shared Villa Split Folio</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setBillingMode("commission_calendar")}
-            className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center space-x-1.5 cursor-pointer ${
-              billingMode === "commission_calendar"
-                ? "bg-white text-emerald-900 shadow-xs"
-                : "text-[#5C6B5E] hover:text-[#2D3E35]"
-            }`}
-          >
-            <Receipt className="w-3.5 h-3.5 text-emerald-700" />
-            <span>60-Day Balances &amp; ALGV Commissions</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setBillingMode("cancellation")}
-            className={`px-3.5 py-1.5 rounded-md text-xs font-semibold transition-all flex items-center space-x-1.5 cursor-pointer ${
-              billingMode === "cancellation"
-                ? "bg-white text-rose-900 shadow-xs"
-                : "text-[#5C6B5E] hover:text-rose-800"
-            }`}
-          >
-            <Scale className="w-3.5 h-3.5 text-[#C07D63]" />
-            <span>Cancellation &amp; Insurance Claims</span>
+            Card Auth Log
           </button>
         </div>
-
-        {billingMode === "payment" && (
-          <div className="flex items-center gap-1.5 bg-[#FAF7F2] px-2.5 py-1 rounded-lg border border-[#E5DDD0] text-xs">
-            <span className="text-[10px] uppercase font-bold text-[#5C6B5E]">Ledger Type:</span>
-            <button
-              type="button"
-              onClick={() => setPaymentSubMethod("wire")}
-              className={`px-2 py-0.5 rounded font-semibold transition-colors cursor-pointer ${
-                paymentSubMethod === "wire"
-                  ? "bg-[#2D3E35] text-[#FAF7F2]"
-                  : "text-[#5C6B5E] hover:text-[#2D3E35]"
-              }`}
-            >
-              VAX / Wire / ACH Ledger
-            </button>
-            <button
-              type="button"
-              onClick={() => setPaymentSubMethod("card")}
-              className={`px-2 py-0.5 rounded font-semibold transition-colors cursor-pointer ${
-                paymentSubMethod === "card"
-                  ? "bg-[#2D3E35] text-[#FAF7F2]"
-                  : "text-[#5C6B5E] hover:text-[#2D3E35]"
-              }`}
-            >
-              Offline VAX Card Auth Log
-            </button>
-          </div>
-        )}
-      </div>
+      )}
 
       {/* 3. MODE: OFFLINE VAX / WIRE PAYMENT TRACKER */}
       {billingMode === "payment" && (
@@ -866,15 +809,35 @@ export function BillingFolioTab({
                       </label>
                       <select
                         value={currency}
-                        onChange={(e) => setCurrency(e.target.value)}
+                        onChange={(e) => {
+                          setCurrency(e.target.value);
+                          setManualFxOverride("");
+                        }}
                         className="w-full px-2.5 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] font-semibold"
                       >
-                        <option value="USD">USD ($) · 1.000</option>
-                        <option value="EUR">EUR (€) · 1.085</option>
-                        <option value="GBP">GBP (£) · 1.272</option>
-                        <option value="CHF">CHF (Fr) · 1.134</option>
-                        <option value="CAD">CAD ($) · 0.735</option>
+                        <option value="USD">USD ($) · {(fxRates.USD || 1).toFixed(3)}</option>
+                        <option value="EUR">EUR (€) · {(fxRates.EUR || 1.085).toFixed(3)}</option>
+                        <option value="GBP">GBP (£) · {(fxRates.GBP || 1.272).toFixed(3)}</option>
+                        <option value="CHF">CHF (Fr) · {(fxRates.CHF || 1.134).toFixed(3)}</option>
+                        <option value="CAD">CAD ($) · {(fxRates.CAD || 0.735).toFixed(3)}</option>
+                        <option value="MXN">MXN ($) · {(fxRates.MXN || 0.052).toFixed(4)}</option>
                       </select>
+                      <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-[#5C6B5E]">
+                        <span>
+                          {fxSource === "LIVE_OPEN_ER_API" ? "Live FX" : "Ref FX"}
+                          {fxUpdatedAt ? ` · ${new Date(fxUpdatedAt).toLocaleDateString()}` : ""}
+                        </span>
+                        {currency !== "USD" && (
+                          <input
+                            type="number"
+                            step="0.0001"
+                            value={manualFxOverride}
+                            onChange={(e) => setManualFxOverride(e.target.value)}
+                            placeholder="Override rate"
+                            className="w-24 px-1.5 py-0.5 rounded border border-[#E5DDD0] bg-white text-[10px] font-mono"
+                          />
+                        )}
+                      </div>
                     </div>
 
                     <div>
@@ -947,61 +910,52 @@ export function BillingFolioTab({
             )}
           </div>
 
-          {/* Right Column: Live Settlement Results & Chargeback Protection */}
-          <div className="space-y-4">
-            {lastPaymentResult && (
-              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-2 animate-in fade-in">
-                <div className="flex items-center justify-between">
-                  <div className="font-bold text-emerald-950">
-                    Posted ${lastPaymentResult.amount_recorded.toLocaleString()} USD
+          {/* Live Settlement Receipt (only renders when a payment or auth was just posted) */}
+          {(lastPaymentResult || cardAuthResult) && (
+            <div className="space-y-4">
+              {lastPaymentResult && (
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-2 animate-in fade-in">
+                  <div className="flex items-center justify-between">
+                    <div className="font-bold text-emerald-950">
+                      Posted ${lastPaymentResult.amount_recorded.toLocaleString()} USD
+                    </div>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 font-semibold">
+                      Settled
+                    </span>
                   </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 font-semibold">
-                    Settled
-                  </span>
-                </div>
-                <div className="text-[11px] text-emerald-900 space-y-1">
-                  <div>
-                    Remaining Balance: <strong>${lastPaymentResult.remaining_balance.toLocaleString()} USD</strong>
+                  <div className="text-[11px] text-emerald-900 space-y-1">
+                    <div>
+                      Remaining: <strong>${lastPaymentResult.remaining_balance.toLocaleString()} USD</strong>
+                    </div>
+                    <div>Deposit: <span className="font-semibold">{lastPaymentResult.deposit_status}</span> · Final: <span className="font-semibold">{lastPaymentResult.final_balance_status}</span></div>
                   </div>
-                  <div>Deposit Status: <span className="font-semibold">{lastPaymentResult.deposit_status}</span></div>
-                  <div>Final Balance: <span className="font-semibold">{lastPaymentResult.final_balance_status}</span></div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {cardAuthResult && (
-              <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-2 animate-in fade-in">
-                <div className="flex items-center space-x-1.5 font-bold text-emerald-950">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>Card Authorization Confirmed</span>
+              {cardAuthResult && (
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-2 animate-in fade-in">
+                  <div className="flex items-center space-x-1.5 font-bold text-emerald-950">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>Card Authorization Logged</span>
+                  </div>
+                  <div className="font-mono text-[11px] text-emerald-900 bg-emerald-100/50 p-2 rounded">
+                    Ref: {cardAuthResult.auth_code}
+                  </div>
+                  <div className="text-[11px] text-emerald-900">
+                    Authorized: <strong>${cardAuthResult.deposit_authorized.toLocaleString()}</strong> · Scheduled: <strong>${cardAuthResult.balance_scheduled.toLocaleString()}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleExportChargebackShield}
+                    className="w-full py-2 px-3 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-semibold flex items-center justify-center gap-1.5 text-xs cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>Export Defense Bundle</span>
+                  </button>
                 </div>
-                <div className="font-mono text-[11px] text-emerald-900 bg-emerald-100/50 p-2 rounded">
-                  Auth Ref: {cardAuthResult.auth_code}
-                </div>
-                <div className="text-[11px] text-emerald-900">
-                  Authorized: <strong>${cardAuthResult.deposit_authorized.toLocaleString()} USD</strong> &middot; Scheduled: <strong>${cardAuthResult.balance_scheduled.toLocaleString()} USD</strong>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleExportChargebackShield}
-                  className="w-full py-2 px-3 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-semibold flex items-center justify-center gap-1.5 transition-all text-xs cursor-pointer"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>Export Defense Bundle</span>
-                </button>
-              </div>
-            )}
-
-            <div className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] text-xs space-y-2">
-              <div className="font-serif font-bold text-[#2D3E35] flex items-center space-x-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                <span>Host Agency Protection Standards</span>
-              </div>
-              <p className="text-[11px] text-[#5C6B5E] leading-relaxed">
-                All card authorizations include digital dispute packets with itinerary signatures, zero-penalty cancellation disclosures, and verified merchant terms.
-              </p>
+              )}
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -1012,23 +966,73 @@ export function BillingFolioTab({
             <div>
               <h3 className="font-serif text-base font-bold text-[#2D3E35] flex items-center space-x-2">
                 <Users className="w-4 h-4 text-[#2D3E35]" />
-                <span>Multi-Guest Shared Villa Proportional Split Folio</span>
+                <span>Split a Shared Suite Between Two Guests</span>
               </h3>
               <p className="text-xs text-[#5C6B5E] mt-0.5">
-                Splits a master luxury villa across co-occupants (50% / 25% / 25%) with zero-penny balance guarantee.
+                Pick two booked guests, choose their percentage split, and calculate exact shares with zero cent drift.
               </p>
             </div>
             <button
               onClick={handleMultiGuestSplitFolio}
-              disabled={busy !== null}
-              className="px-4 py-2 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] text-[#FAF7F2] text-xs font-semibold transition-colors cursor-pointer shrink-0"
+              disabled={busy !== null || !splitGuestAId || !splitGuestBId || splitGuestAId === splitGuestBId}
+              className="px-4 py-2 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] disabled:opacity-50 text-[#FAF7F2] text-xs font-semibold transition-colors cursor-pointer shrink-0"
             >
-              {busy === "splitfolio" ? "Calculating Shares..." : "Execute $22,000 Villa Split"}
+              {busy === "splitfolio" ? "Calculating Shares..." : "Split Suite Folio"}
             </button>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div>
+              <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">Guest 1 ({splitPctA}%)</label>
+              <select
+                value={splitGuestAId}
+                onChange={(e) => setSplitGuestAId(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35]"
+              >
+                <option value="">Select first guest…</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>{c.full_name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">Guest 2 ({100 - splitPctA}%)</label>
+              <select
+                value={splitGuestBId}
+                onChange={(e) => setSplitGuestBId(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35]"
+              >
+                <option value="">Select second guest…</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>{c.full_name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">Suite Total (USD)</label>
+              <input
+                type="number"
+                min={100}
+                value={splitTotalUsd}
+                onChange={(e) => setSplitTotalUsd(Number(e.target.value))}
+                className="w-full px-2.5 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">Guest 1 Share (%)</label>
+              <input
+                type="number"
+                min={1}
+                max={99}
+                value={splitPctA}
+                onChange={(e) => setSplitPctA(Math.min(99, Math.max(1, Number(e.target.value) || 50)))}
+                className="w-full px-2.5 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] font-mono"
+              />
+            </div>
+          </div>
+
           {splitResult ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
               {splitResult.splits.map((s, idx) => (
                 <div key={idx} className="p-3.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-xs space-y-1.5">
                   <div className="flex items-center justify-between font-bold text-[#2D3E35]">
@@ -1047,35 +1051,40 @@ export function BillingFolioTab({
               ))}
             </div>
           ) : (
-            <div className="p-8 text-center bg-[#FAF7F2] rounded-xl border border-dashed border-[#E5DDD0] space-y-2">
-              <Users className="w-6 h-6 text-[#5C6B5E]/50 mx-auto" />
+            <div className="p-6 text-center bg-[#FAF7F2] rounded-xl border border-dashed border-[#E5DDD0] space-y-1">
+              <Users className="w-5 h-5 text-[#5C6B5E]/50 mx-auto" />
               <div className="font-serif font-bold text-sm text-[#2D3E35]">
-                Split Folio Ready for Allocation
+                Ready to Split a Shared Suite
               </div>
               <p className="text-xs text-[#5C6B5E] max-w-md mx-auto">
-                Click &quot;Execute $22,000 Villa Split&quot; to calculate individual corporate wire, Amex Centurion, and Virtuoso share allocations.
+                Choose two guests above and click &quot;Split Suite Folio&quot; to allocate their balances cleanly.
               </p>
             </div>
           )}
         </div>
       )}
 
-      {/* 4B. MODE: 60-DAY FINAL BALANCE & ALGV / GRAND TRAVEL COMMISSION CALENDAR */}
+      {/* 4B. MODE: COMMISSIONS & 60-DAY BALANCES */}
       {billingMode === "commission_calendar" && (
-        <div className="bg-white p-5 rounded-xl border border-[#E5DDD0] shadow-xs space-y-5 animate-in fade-in text-xs">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E5DDD0] pb-3.5">
-            <div>
-              <span className="text-[10px] font-mono uppercase font-bold text-emerald-800 block">
-                Grand Travel &amp; Cruise • VAX VacationAccess / ALGV Ledger
-              </span>
-              <h3 className="font-serif text-base font-bold text-[#2D3E35]">
-                60-Day Final Balance Schedule &amp; 14.5% Supplier Commission Calendar
-              </h3>
-              <p className="text-xs text-[#5C6B5E] mt-0.5">
-                Tracks supplier final payment drop-dead dates (60 days prior) and post-travel ALGV commission payouts (90% Advisor / 10% Host split).
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="bg-white p-4 rounded-xl border border-[#E5DDD0] space-y-4 animate-in fade-in text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E5DDD0]">
+            <h3 className="font-serif text-base font-bold text-[#2D3E35]">
+              Commissions &amp; 60-Day Balances
+            </h3>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeTrip && !commClientName) {
+                    setCommClientName(activeTrip.client_name);
+                    setCommGross(activeTrip.total_investment || 4850);
+                  }
+                  setShowAddCommission((prev) => !prev);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] text-white font-semibold cursor-pointer"
+              >
+                {showAddCommission ? "Close" : "+ Log Commission"}
+              </button>
               <button
                 type="button"
                 disabled={busy === "batch_settle"}
@@ -1088,83 +1097,252 @@ export function BillingFolioTab({
                       fields: { batch_operation: "settle all balances" },
                     });
                     notifyDraftUpdate(
-                      res.summary || "Auto-settled all open 70% final balances across the cohort."
+                      res.summary || "Auto-settled all open final balances across the cohort."
                     );
                     onRefresh();
                   } finally {
                     setBusy(null);
                   }
                 }}
-                className="px-3.5 py-2 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold cursor-pointer disabled:opacity-50"
+                className="px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-semibold cursor-pointer disabled:opacity-50"
               >
-                {busy === "batch_settle"
-                  ? "Settling All Balances..."
-                  : "1-Click Settle All Due Balances"}
+                {busy === "batch_settle" ? "Settling…" : "Settle All Due"}
               </button>
             </div>
           </div>
 
-          {/* Summary KPI Strip */}
+          {/* Compact Single-Row Commission Summary */}
           {(() => {
             const activeTripsOnly = trips.filter(
               (t) => !["CANCELLED", "MEDICAL_FREEZE"].includes((t.status || "").toUpperCase())
             );
             const grossTotal = activeTripsOnly.reduce((s, t) => s + Number(t.total_investment || 0), 0);
-            const totalPaid = activeTripsOnly.reduce(
-              (s, t) => s + Number(t.paid_amount ?? 0),
-              0
-            );
+            const totalPaid = activeTripsOnly.reduce((s, t) => s + Number(t.paid_amount ?? 0), 0);
             const totalDue = Math.max(0, Math.round((grossTotal - totalPaid) * 100) / 100);
-            const totalComm145 = Math.round(grossTotal * 0.145 * 100) / 100;
-            const advisorNet90 = Math.round(totalComm145 * 0.9 * 100) / 100;
+            const totalComm14 = Math.round(grossTotal * 0.14 * 100) / 100;
+            const advisorNet90 = Math.round(totalComm14 * 0.9 * 100) / 100;
             return (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0]">
-                  <div className="text-[10px] uppercase font-semibold text-[#5C6B5E]">
-                    Gross Package Volume
-                  </div>
-                  <div className="font-mono font-bold text-sm text-[#2D3E35] mt-1">
-                    ${grossTotal.toLocaleString()} USD
-                  </div>
-                  <div className="text-[11px] text-[#5C6B5E]">{trips.length} Active Packages</div>
-                </div>
-                <div className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0]">
-                  <div className="text-[10px] uppercase font-semibold text-[#5C6B5E]">
-                    60-Day Balances Due
-                  </div>
-                  <div className="font-mono font-bold text-sm text-[#C07D63] mt-1">
-                    ${totalDue.toLocaleString()} USD
-                  </div>
-                  <div className="text-[11px] text-[#5C6B5E]">
-                    Due Date: Nov 29, 2026 (60d Prior)
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                  <div className="text-[10px] uppercase font-semibold text-emerald-900">
-                    ALGV / Amstar Commission (14.5%)
-                  </div>
-                  <div className="font-mono font-bold text-sm text-emerald-900 mt-1">
-                    +${totalComm145.toLocaleString()} USD
-                  </div>
-                  <div className="text-[11px] text-emerald-800">
-                    Disburses 30 Days Post-Checkout
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0]">
-                  <div className="text-[10px] uppercase font-semibold text-[#5C6B5E]">
-                    KAI Advisor Share (90%)
-                  </div>
-                  <div className="font-mono font-bold text-sm text-[#2D3E35] mt-1">
-                    +${advisorNet90.toLocaleString()} USD
-                  </div>
-                  <div className="text-[11px] text-[#5C6B5E]">
-                    Grand Travel Host Split (10%): $
-                    {Math.round(totalComm145 * 0.1).toLocaleString()}
-                  </div>
-                </div>
+              <div className="flex flex-wrap items-center gap-4 px-3 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#5C6B5E]">
+                <span>Gross <strong className="text-[#2D3E35] font-mono">${grossTotal.toLocaleString()}</strong></span>
+                <span>Due <strong className="text-[#C07D63] font-mono">${totalDue.toLocaleString()}</strong></span>
+                <span>14% Comm <strong className="text-emerald-800 font-mono">${totalComm14.toLocaleString()}</strong></span>
+                <span>Advisor (90%) <strong className="text-[#2D3E35] font-mono">${advisorNet90.toLocaleString()}</strong></span>
               </div>
             );
           })()}
+
+          {/* Persisted Grand Travel & Cruise VAX Commission & Supplier Cutoff Ledger */}
+          {showAddCommission && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!commClientName.trim()) return;
+                setBusy("add_commission");
+                try {
+                  await createCrmCommission({
+                    trip_id: activeTrip?.id,
+                    sanctuary_slug: activeTrip?.sanctuary_slug || "puerto-vallarta-2027",
+                    client_name: commClientName.trim(),
+                    vax_reservation_number: commVaxNo.trim() || undefined,
+                    supplier_name: commSupplier.trim(),
+                    gross_booking_amount: Number(commGross) || 0,
+                    commission_rate_pct: Number(commRate) || 12,
+                    host_advisor: commHost,
+                    advisor_split_pct: Number(commSplit) || 90,
+                    supplier_deposit_due: commDepositDue || undefined,
+                    rooming_list_due: commRoomingDue || undefined,
+                    final_supplier_payment_due: commFinalDue || undefined,
+                  });
+                  onNotify(`Logged commission entry for ${commClientName.trim()} (${commVaxNo || "VAX"}).`);
+                  setCommClientName("");
+                  setCommVaxNo("");
+                  setShowAddCommission(false);
+                  await loadCommissions();
+                } catch (err) {
+                  onNotify(`Notice: ${err instanceof Error ? err.message : "Could not save commission entry"}`);
+                } finally {
+                  setBusy(null);
+                }
+              }}
+              className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] space-y-3"
+            >
+              <div className="font-bold text-[#2D3E35]">Log VAX / Supplier Commission &amp; Cutoff Dates</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  value={commClientName}
+                  onChange={(e) => setCommClientName(e.target.value)}
+                  placeholder="Guest Name *"
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
+                />
+                <input
+                  type="text"
+                  value={commVaxNo}
+                  onChange={(e) => setCommVaxNo(e.target.value)}
+                  placeholder="VAX Res # (e.g. VAX-84920174)"
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white font-mono"
+                />
+                <input
+                  type="text"
+                  value={commSupplier}
+                  onChange={(e) => setCommSupplier(e.target.value)}
+                  placeholder="Supplier (ALGV / Marival)"
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
+                />
+                <select
+                  value={commHost}
+                  onChange={(e) => setCommHost(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
+                >
+                  <option value="Kareena Islam">Advisor: Kareena Islam</option>
+                  <option value="Armaan Islam">Advisor: Armaan Islam</option>
+                  <option value="Shared 50/50">Shared 50/50</option>
+                </select>
+                <input
+                  type="number"
+                  value={commGross}
+                  onChange={(e) => setCommGross(Number(e.target.value))}
+                  placeholder="Gross Booking ($)"
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white font-mono"
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={commRate}
+                    onChange={(e) => setCommRate(Number(e.target.value))}
+                    title="Commission %"
+                    placeholder="Comm %"
+                    className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-white font-mono"
+                  />
+                  <input
+                    type="number"
+                    step="5"
+                    value={commSplit}
+                    onChange={(e) => setCommSplit(Number(e.target.value))}
+                    title="Advisor Split %"
+                    placeholder="Split %"
+                    className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-white font-mono"
+                  />
+                </div>
+                <input
+                  type="date"
+                  value={commDepositDue}
+                  onChange={(e) => setCommDepositDue(e.target.value)}
+                  title="Supplier Deposit Cutoff"
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
+                />
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="date"
+                    value={commRoomingDue}
+                    onChange={(e) => setCommRoomingDue(e.target.value)}
+                    title="Rooming List Due"
+                    className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
+                  />
+                  <input
+                    type="date"
+                    value={commFinalDue}
+                    onChange={(e) => setCommFinalDue(e.target.value)}
+                    title="Final Supplier Payment Due"
+                    className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={busy === "add_commission"}
+                  className="px-4 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold cursor-pointer"
+                >
+                  Save to Commission Ledger
+                </button>
+              </div>
+            </form>
+          )}
+
+          {commissionEntries.length > 0 && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-serif font-bold text-[#2D3E35]">
+                  Tracked Supplier &amp; VAX Commission Ledger ({commissionSummary.count})
+                </div>
+                <div className="flex flex-wrap gap-3 font-mono text-[11px]">
+                  <span>Expected: <strong>${commissionSummary.total_expected.toLocaleString()}</strong></span>
+                  <span className="text-amber-800">Invoiced: <strong>${commissionSummary.total_invoiced.toLocaleString()}</strong></span>
+                  <span className="text-emerald-800">Received: <strong>${commissionSummary.total_received.toLocaleString()}</strong></span>
+                </div>
+              </div>
+              <div className="overflow-x-auto bg-white rounded-lg border border-[#E5DDD0]">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-[#FAF7F2] text-[#5C6B5E] border-b border-[#E5DDD0] text-[10px]">
+                      <th className="py-2 px-3">Guest &amp; VAX #</th>
+                      <th className="py-2 px-3">Advisor</th>
+                      <th className="py-2 px-3">Supplier Cutoffs</th>
+                      <th className="py-2 px-3 text-right">Expected</th>
+                      <th className="py-2 px-3 text-right">Received</th>
+                      <th className="py-2 px-3 text-center">Status Transition</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5DDD0]/60">
+                    {commissionEntries.map((ce) => (
+                      <tr key={ce.id}>
+                        <td className="py-2 px-3">
+                          <div className="font-bold text-[#2D3E35]">{ce.client_name}</div>
+                          <div className="text-[10px] font-mono text-[#5C6B5E]">
+                            {ce.vax_reservation_number || "No VAX #"} · {ce.supplier_name}
+                          </div>
+                        </td>
+                        <td className="py-2 px-3 text-[11px]">
+                          {ce.host_advisor} ({ce.advisor_split_pct}%)
+                        </td>
+                        <td className="py-2 px-3 text-[10px] font-mono text-[#5C6B5E]">
+                          {ce.supplier_deposit_due && <div>Dep: {ce.supplier_deposit_due}</div>}
+                          {ce.rooming_list_due && <div>Rooming: {ce.rooming_list_due}</div>}
+                          {ce.final_supplier_payment_due && <div>Final: {ce.final_supplier_payment_due}</div>}
+                          {!ce.supplier_deposit_due && !ce.rooming_list_due && !ce.final_supplier_payment_due && "—"}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-bold text-[#2D3E35]">
+                          ${ce.expected_commission.toLocaleString()} ({ce.commission_rate_pct}%)
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-bold text-emerald-800">
+                          ${ce.received_commission.toLocaleString()}
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          <div className="inline-flex items-center gap-1">
+                            {(["EXPECTED", "INVOICED", "PAID"] as const).map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={async () => {
+                                  await updateCrmCommission(ce.id, { status: st });
+                                  onNotify(`Commission for ${ce.client_name} marked ${st}.`);
+                                  await loadCommissions();
+                                }}
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
+                                  ce.status === st
+                                    ? st === "PAID"
+                                      ? "bg-emerald-700 text-white border-emerald-700"
+                                      : st === "INVOICED"
+                                      ? "bg-amber-600 text-white border-amber-600"
+                                      : "bg-[#2D3E35] text-white border-[#2D3E35]"
+                                    : "bg-white text-[#5C6B5E] border-[#E5DDD0] hover:bg-[#FAF7F2]"
+                                }`}
+                              >
+                                {st}
+                              </button>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* Itemized Commission & 60-Day Balance Table */}
           <div className="overflow-x-auto rounded-xl border border-[#E5DDD0]">

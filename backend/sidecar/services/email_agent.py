@@ -1,3 +1,4 @@
+import email.utils
 import html
 import re
 import logging
@@ -15,10 +16,13 @@ _INTERNAL_EMAIL_DOMAINS = ("grandtravelcruise.com", "kaiwellnessretreats.com")
 def _strip_html_email(raw: str) -> str:
     if not raw:
         return ""
-    text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", raw)
+    text = re.sub(r"(?is)<!--.*?-->", " ", raw)
+    text = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", text)
     text = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", text)
     text = re.sub(r"<[^>]+>", " ", text)
     text = html.unescape(text)
+    text = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", text)
+    text = text.replace("\xa0", " ")
     return re.sub(r"[ \t]{2,}", " ", text).strip()
 
 
@@ -107,17 +111,20 @@ def parse_and_stage_email(
     entities["matched_sanctuary"] = sanctuary_slug
 
     # Guest Name Extraction heuristic — prioritize explicit Passenger/Traveler/Guest labels over forwarded From: headers
-    _name_pat = r"([A-Z\u00C0-\u024F][a-zA-Z\u00C0-\u024F'\-]+(?:\s+[A-Z\u00C0-\u024F][a-zA-Z\u00C0-\u024F'\-]+){0,3})"
-    explicit_name_match = re.search(rf"(?:passenger|traveler|guest|client)\s*(?:name)?\s*[:\-]\s*{_name_pat}", cleaned_body, re.IGNORECASE)
+    _name_pat = r"([A-Z\u00C0-\u024F][a-zA-Z\u00C0-\u024F'\-]+(?:[ \t]+[A-Z\u00C0-\u024F][a-zA-Z\u00C0-\u024F'\-]+){0,3})"
+    explicit_name_match = re.search(rf"(?:passenger|traveler|guest|client)[ \t]*(?:name)?[ \t]*[:\-][ \t]*{_name_pat}", cleaned_body, re.IGNORECASE)
     extracted_name = explicit_name_match.group(1).strip() if explicit_name_match else None
     if not extracted_name:
-        for m in re.finditer(rf"(?:name|from|regards|sincerely|best,)\s*:?\s*{_name_pat}", cleaned_body):
+        for m in re.finditer(rf"(?:name|from|regards|sincerely|best,)[ \t]*:?[ \t]*{_name_pat}", cleaned_body):
             cand = m.group(1).strip()
             if not any(f in cand.lower() for f in ("kareena", "armaan", "grand travel", "kai wellness", "noreply")):
                 extracted_name = cand
                 break
-    if not extracted_name and "@" in sender and not any(sender.lower().endswith(f"@{d}") for d in _INTERNAL_EMAIL_DOMAINS):
-        extracted_name = sender.split("@")[0].replace(".", " ").title()
+    if not extracted_name:
+        _, parsed_sender_addr = email.utils.parseaddr(sender or "")
+        sender_addr = (parsed_sender_addr or sender or "").strip()
+        if "@" in sender_addr and not any(sender_addr.lower().endswith(f"@{d}") for d in _INTERNAL_EMAIL_DOMAINS):
+            extracted_name = sender_addr.split("@")[0].replace(".", " ").replace("_", " ").title()
     entities["extracted_name"] = extracted_name or "Valued Guest"
 
     # Flight / Cabin Class extraction
@@ -228,7 +235,7 @@ def parse_and_stage_email(
     if intent == "GUEST_INTAKE_INQUIRY":
         clinical_profile = {
             "health_notes": "Inbound email inquiry parsed by AI agent.",
-            "intentions": raw_body[:250],
+            "intentions": cleaned_body[:250],
             "movement_experience": "Inquiry Stage"
         }
         thesis = generate_pre_call_thesis(

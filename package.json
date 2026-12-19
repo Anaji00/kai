@@ -7,7 +7,9 @@
     "backend": "python backend/run.py",
     "build": "next build",
     "start": "next start -p 3536",
-    "lint": "eslint"
+    "lint": "eslint",
+    "desktop:run": "python -m desktop.launcher",
+    "desktop:build": "python desktop/build_exe.py"
   },
   "dependencies": {
     "@types/canvas-confetti": "^1.9.0",

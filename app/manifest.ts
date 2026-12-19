@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "KAI Wellness Retreats",
     short_name: "KAI",
     description:
-      "Nurse-led luxury wellness sanctuaries bridging clinical autonomic science, somatic movement, and crystal singing bowl sound healing.",
+      "Nurse-led luxury wellness sanctuaries bridging clinical autonomic science, somatic movement, and crystal singing bowl sound baths.",
     start_url: "/",
     display: "standalone",
     orientation: "portrait",

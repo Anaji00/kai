@@ -91,6 +91,14 @@ export default async function RetreatDetailPage({ params }: PageProps) {
   }
 
   const isComingSoon = retreat.status === "coming-soon";
+  const isCompleted = retreat.status === "completed";
+  // A completed retreat points guests to the next open one instead of its own booking form.
+  const nextOpenRetreat = RETREATS.find((r) => r.status === "open");
+  const reserveHref = isCompleted
+    ? nextOpenRetreat
+      ? `/retreats/${nextOpenRetreat.slug}`
+      : "/retreats"
+    : `/book?retreat=${retreat.id}`;
 
   const breadcrumbJsonLd = {
     "@context": "https://schema.org",
@@ -246,13 +254,17 @@ export default async function RetreatDetailPage({ params }: PageProps) {
               <span className="rounded-full bg-sand/90 backdrop-blur-md px-3.5 py-1 text-xs font-medium text-sage">
                 {retreat.duration}
               </span>
-              {isComingSoon ? (
+              {isCompleted ? (
+                <span className="rounded-full bg-olive/90 px-3.5 py-1 text-xs font-semibold text-linen border border-sand/30 shadow">
+                  Completed Retreat
+                </span>
+              ) : isComingSoon ? (
                 <span className="rounded-full bg-sage-dark/90 px-3.5 py-1 text-xs font-semibold text-sand border border-sand/30 shadow">
                   Coming Soon • Priority Waitlist Open
                 </span>
               ) : (
                 <span className="rounded-full bg-terracotta px-3.5 py-1 text-xs font-semibold text-linen shadow">
-                  First Retreat of 2027 • {retreat.spotsRemaining} of {retreat.spotsTotal} spots left
+                  Next Retreat • {retreat.spotsRemaining} of {retreat.spotsTotal} spots left
                 </span>
               )}
             </div>
@@ -375,7 +387,8 @@ export default async function RetreatDetailPage({ params }: PageProps) {
               </ul>
             </section>
 
-            {/* 4. Somatic & Sound Healing Practices */}
+            {/* 4. Somatic & Sound Bath Practices */}
+            {retreat.somaticPractices.length > 0 && (
             <section className="space-y-6">
               <span className="text-xs uppercase tracking-[0.25em] text-terracotta font-semibold">
                 Somatic Immersion
@@ -398,6 +411,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                 ))}
               </div>
             </section>
+            )}
 
             {/* 6. Photo Gallery Showcase */}
             <section className="space-y-6">
@@ -430,6 +444,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
             </section>
 
             {/* 7. Daily Schedule & Rhythm */}
+            {retreat.schedule.length > 0 && (
             <section className="space-y-6">
               <div className="space-y-2">
                 <span className="text-xs uppercase tracking-[0.25em] text-terracotta font-semibold">
@@ -464,6 +479,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                 ))}
               </div>
             </section>
+            )}
 
             {/* 8. Inclusions & Amenities */}
             <section className="space-y-6">
@@ -494,10 +510,10 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                 <span>The KAI Travel Insider Advantage</span>
               </div>
               <h3 className="font-serif text-2xl text-sage font-normal">
-                Backed by 25+ Years of Host Agency Clout & Sacred Cultural Immersion
+                Backed by 35+ Years of Travel Expertise & Cultural Immersion
               </h3>
               <p className="text-xs sm:text-sm text-sage/80 leading-relaxed font-light">
-                This sanctuary is orchestrated through <strong>Grand Travel & Cruise</strong> and co-led by <strong>Kareena Islam, BSN, RN, RYT</strong> (national <em>Future Leaders in Travel</em> Honoree) and <strong>Armaan Islam</strong> (Ironman Athlete & Chief Business Officer). Because of our 25+ year host agency volume, our guests enjoy privileged resort access at <strong>Marival Armony (Harmony)</strong> and global sanctuaries, plus zero-friction flight routing and chauffeured airport transit. All inquiries route directly to <strong>kareena@grandtravelcruise.com</strong> & <strong>armaan@grandtravelcruise.com</strong> for personal consultation.
+                This sanctuary is orchestrated through <strong>Grand Travel & Cruise</strong> and co-led by <strong>Kareena Islam, BSN, RN, RYT</strong> (national <em>Future Leaders in Travel</em> Honoree) and <strong>Armaan Islam</strong> (Ironman Athlete & Chief Business Officer). With over 35 years of industry experience and longstanding travel partnerships, we take care of flights, accommodations, and ground transportation so you can simply enjoy the journey. All inquiries route directly to <strong>kareena@grandtravelcruise.com</strong> & <strong>armaan@grandtravelcruise.com</strong> for personal consultation.
               </p>
             </section>
           </main>
@@ -507,16 +523,20 @@ export default async function RetreatDetailPage({ params }: PageProps) {
             <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-8 space-y-6 shadow-md">
               <div className="border-b border-sand-border pb-5 space-y-2">
                 <span className="text-[10px] uppercase tracking-[0.2em] font-semibold text-olive">
-                  {isComingSoon ? "Projected Investment" : "Reservation Investment"}
+                  {isCompleted ? "Past Investment" : isComingSoon ? "Projected Investment" : "Reservation Investment"}
                 </span>
                 <div className="flex items-baseline gap-2">
                   <span className="font-serif text-3xl sm:text-4xl font-medium text-sage">
                     {retreat.investmentStarting}
                   </span>
-                  <span className="text-xs text-sage/70 font-light">/ guest</span>
+                  {/\d/.test(retreat.investmentStarting) && (
+                    <span className="text-xs text-sage/70 font-light">/ guest</span>
+                  )}
                 </div>
                 <p className="text-xs text-terracotta font-medium">
-                  {isComingSoon
+                  {isCompleted
+                    ? "This retreat has already taken place"
+                    : isComingSoon
                     ? "Coming Soon Placeholder • Priority Waitlist Open"
                     : `${retreat.spotsRemaining} spots remaining • ${retreat.spotsTotal} total guests`}
                 </p>
@@ -544,10 +564,10 @@ export default async function RetreatDetailPage({ params }: PageProps) {
               </div>
 
               <Link
-                href={`/book?retreat=${retreat.id}`}
+                href={reserveHref}
                 className="w-full flex items-center justify-center gap-2 rounded-full bg-sage px-6 py-4 text-xs font-semibold uppercase tracking-widest text-linen hover:bg-sage-dark transition-all shadow-md hover:shadow-lg"
               >
-                <span>{isComingSoon ? "Join Priority Waitlist" : "Reserve Your Place"}</span>
+                <span>{isCompleted ? "See the Next Retreat" : isComingSoon ? "Join Priority Waitlist" : "Reserve Your Place"}</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
 
@@ -580,7 +600,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                 </div>
               </div>
               <p className="text-[11px] text-sage/75 leading-relaxed">
-                Backed by 25+ years of host agency excellence and premier partner status, our travel desk negotiates the best industry rates and private estate access. Enjoy white-glove flight routing, VIP airport transfers, and authentic cultural immersion.
+                Backed by over 35 years of industry experience and trusted partnerships, our travel team finds great value and handles every detail, from flights and airport transfers to authentic cultural experiences.
               </p>
               <div className="pt-2 border-t border-sand-border/60 flex flex-wrap gap-1.5 text-[10px] text-sage/70">
                 <span className="rounded-full bg-linen px-2 py-0.5 border border-sand-border/60">Zero-Friction Transit</span>

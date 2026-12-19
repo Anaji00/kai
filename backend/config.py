@@ -89,6 +89,9 @@ class Settings(BaseSettings):
     # Live Integration Toggles (Transitions communications from simulated logs to live delivery)
     ENABLE_LIVE_WHATSAPP_DISPATCH: bool = os.getenv("ENABLE_LIVE_WHATSAPP_DISPATCH", "false").lower() in ("true", "1", "yes")
     ENABLE_LIVE_EMAIL_DISPATCH: bool = os.getenv("ENABLE_LIVE_EMAIL_DISPATCH", "false").lower() in ("true", "1", "yes")
+    SMTP_FROM_EMAIL: str = os.getenv("SMTP_FROM_EMAIL", "")
+    CRON_SECRET: str = os.getenv("CRON_SECRET", "")
+    INBOUND_EMAIL_WEBHOOK_SECRET: str = os.getenv("INBOUND_EMAIL_WEBHOOK_SECRET", "")
 
     # Cloud LLM Fallback (Tier 2 AI Resiliency)
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")

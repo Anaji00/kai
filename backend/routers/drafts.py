@@ -12,6 +12,7 @@ from backend.dependencies.auth import get_current_admin
 from backend.services.auth_service import AdminPrincipal, record_audit
 from backend.models import ActionDraft, Booking, FlightConciergeRequest, NewsletterSubscriber
 from backend.sidecar.models import (
+    CRMClient,
     StagingIntake,
     StagedLead,
     SmsDispatch,
@@ -19,6 +20,10 @@ from backend.sidecar.models import (
     UploadedDocumentRecord,
     DestinationReview,
     GroundTransferRecord,
+)
+from backend.services.email_service import (
+    has_live_email_transport,
+    send_email_with_smtp_fallback,
 )
 from backend.sidecar.services.crm_client import KaiTravelCRMClient, crm_client
 from backend.sidecar.services.messaging import authorize_and_dispatch_sms
@@ -77,11 +82,21 @@ def get_channel_metadata(draft_type: str) -> Dict[str, str]:
         "post_retreat_integration",
         "priority_circle_welcome",
         "guest_email_confirmation",
+        "pre_departure_chaser",
+        "waitlist_promotion_invite",
+        "roommate_pair_confirmation",
+        "bulk_cohort_update",
     ):
         return {
             "channel_target": "Resend / SMTP Concierge Desk",
             "channel_badge": "email",
             "icon": "mail"
+        }
+    elif draft_type == "whatsapp_reply":
+        return {
+            "channel_target": "WhatsApp Concierge Cloud API",
+            "channel_badge": "sms",
+            "icon": "message-square"
         }
     elif draft_type == "clinical_document_review":
         return {
@@ -138,18 +153,66 @@ def _name_is(column, name: Optional[str]):
     return func.lower(func.trim(column)) == (name or "").strip().lower()
 
 
-def _send_resend_email(to_email: str, subject: str, text: str, from_email: str) -> Optional[str]:
-    """Sends one email via Resend and returns its message id. Raises on any delivery failure."""
-    import httpx
-    resp = httpx.post(
-        "https://api.resend.com/emails",
-        json={"from": from_email, "to": [to_email], "subject": subject, "text": text},
-        headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}", "Content-Type": "application/json"},
-        timeout=10.0,
-    )
-    if resp.status_code not in (200, 201):
-        raise RuntimeError(f"Resend rejected email to {to_email} (HTTP {resp.status_code}): {resp.text[:200]}")
-    return resp.json().get("id")
+def _log_outbound_draft_to_crm(
+    db: Session,
+    draft: ActionDraft,
+    channel: str,
+    recipient: str,
+    operator_name: str,
+    provider: str,
+    message_id: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Appends an outbound communication entry into every matching CRMClient.activity_log
+    whenever a staged draft is approved & dispatched from /portal/drafts.
+    Supports comma/semicolon-separated multi-recipient drafts (e.g. roommate pairings).
+    """
+    matched_clients: List[CRMClient] = []
+    seen_ids = set()
+
+    if draft.recipient_email:
+        emails = [
+            e.strip().lower()
+            for e in draft.recipient_email.replace(";", ",").split(",")
+            if e.strip()
+        ]
+        for em in emails:
+            cl = db.query(CRMClient).filter(func.lower(CRMClient.email) == em).first()
+            if cl and cl.id not in seen_ids:
+                seen_ids.add(cl.id)
+                matched_clients.append(cl)
+
+    if not matched_clients and draft.guest_name:
+        cl = db.query(CRMClient).filter(_name_is(CRMClient.full_name, draft.guest_name)).first()
+        if cl:
+            matched_clients.append(cl)
+
+    if not matched_clients:
+        return None
+
+    preview = (draft.content or "").strip().replace("\n", " ")
+    if len(preview) > 220:
+        preview = preview[:217] + "..."
+
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for client in matched_clients:
+        log_entries = list(client.activity_log or [])
+        log_entries.insert(0, {
+            "id": f"draft_out_{draft.id}_{now_ts}",
+            "type": channel.upper(),
+            "direction": "OUTBOUND",
+            "summary": f"[{draft.type.replace('_', ' ').title()}] Dispatched via {provider} to {recipient}",
+            "notes": preview,
+            "operator_name": operator_name,
+            "provider": provider,
+            "provider_message_id": message_id,
+            "draft_id": draft.id,
+            "timestamp": now_iso,
+        })
+        client.activity_log = log_entries[:100]
+
+    return matched_clients[0].id
 
 
 def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str = "Kareena Islam") -> Dict[str, Any]:
@@ -174,25 +237,98 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
             res = authorize_and_dispatch_sms(db, str(sms.id), operator_name=operator_name)
             dispatch_results["action_taken"] = f"Dispatched SMS to {sms.recipient_phone}"
             dispatch_results["details"] = res
+            _log_outbound_draft_to_crm(
+                db, draft, "SMS", sms.recipient_phone, operator_name, "Twilio SMS", res.get("sid")
+            )
         else:
             logger.info(f"Verified SMS dispatch authorized by {operator_name} for {draft.guest_name}: {draft.content[:80]}")
             dispatch_results["action_taken"] = f"Logged verified carrier dispatch for {draft.guest_name}"
             dispatch_results["details"] = {"carrier": "Twilio / Carrier Fleet", "authorized_by": operator_name}
+            _log_outbound_draft_to_crm(
+                db, draft, "SMS", draft.recipient_phone or draft.guest_name, operator_name, "Twilio SMS"
+            )
 
-    # 2. Email Dispatches
+    # 1b. WhatsApp Concierge Replies (Meta Cloud API with graceful simulation)
+    elif draft.type == "whatsapp_reply":
+        dispatch_results["channel"] = "WHATSAPP_CLOUD_API"
+        recipient_phone = (draft.recipient_phone or "").strip()
+        if not recipient_phone and draft.guest_name:
+            matched_client = db.query(CRMClient).filter(_name_is(CRMClient.full_name, draft.guest_name)).first()
+            if matched_client and matched_client.phone:
+                recipient_phone = matched_client.phone.strip()
+
+        is_live_wa = bool(
+            settings.ENABLE_LIVE_WHATSAPP_DISPATCH
+            and settings.WHATSAPP_CLOUD_API_KEY
+            and settings.WHATSAPP_PHONE_NUMBER_ID
+            and recipient_phone
+        )
+        message_id = None
+        provider_label = "WhatsApp Simulated"
+        if is_live_wa:
+            import httpx
+            clean_to = "".join(ch for ch in recipient_phone if ch.isdigit())
+            resp = httpx.post(
+                f"https://graph.facebook.com/v20.0/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages",
+                json={
+                    "messaging_product": "whatsapp",
+                    "to": clean_to,
+                    "type": "text",
+                    "text": {"body": draft.content},
+                },
+                headers={
+                    "Authorization": f"Bearer {settings.WHATSAPP_CLOUD_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                timeout=10.0,
+            )
+            if resp.status_code not in (200, 201):
+                raise RuntimeError(f"WhatsApp Cloud API error (HTTP {resp.status_code}): {resp.text[:200]}")
+            msgs = resp.json().get("messages") or []
+            message_id = msgs[0].get("id") if msgs else None
+            draft.provider_message_id = message_id
+            provider_label = "WhatsApp Cloud API"
+        else:
+            logger.info(f"[SIMULATED WHATSAPP DISPATCH] Approved draft #{draft.id} for {recipient_phone or draft.guest_name}")
+
+        logged_client_id = _log_outbound_draft_to_crm(
+            db, draft, "WHATSAPP", recipient_phone or draft.guest_name, operator_name, provider_label, message_id
+        )
+        dispatch_results["action_taken"] = f"Dispatched WhatsApp message to {recipient_phone or draft.guest_name}"
+        dispatch_results["details"] = {
+            "recipient_phone": recipient_phone,
+            "provider": provider_label,
+            "authorized_by": operator_name,
+            "live_dispatched": is_live_wa,
+            "provider_message_id": message_id,
+            "crm_client_logged": logged_client_id,
+        }
+
+    # 2. Email Dispatches (Resend primary with automatic SMTP fallback)
     elif draft.type in (
         "email_reply",
         "outreach",
         "post_retreat_integration",
         "priority_circle_welcome",
         "guest_email_confirmation",
+        "pre_departure_chaser",
+        "waitlist_promotion_invite",
+        "roommate_pair_confirmation",
+        "bulk_cohort_update",
     ):
         dispatch_results["channel"] = "RESEND_SMTP_EMAIL"
         subject = f"KAI Sanctuary - {draft.type.replace('_', ' ').title()}"
+        first_line = (draft.content or "").strip().splitlines()[0] if (draft.content or "").strip() else ""
+        if first_line.lower().startswith("subject:"):
+            subject = first_line.split(":", 1)[1].strip() or subject
 
         # An explicitly staged recipient always wins; otherwise resolve by exact guest name only.
         recipient_email = draft.recipient_email
         matched_lead = None
+        if not recipient_email:
+            crm_match = db.query(CRMClient).filter(_name_is(CRMClient.full_name, draft.guest_name)).first()
+            if crm_match and crm_match.email:
+                recipient_email = crm_match.email
         if not recipient_email:
             intake = db.query(StagingIntake).filter(_name_is(StagingIntake.client_name, draft.guest_name)).first()
             if intake and intake.email:
@@ -215,27 +351,56 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
 
         draft.recipient_email = recipient_email
         message_id = None
-        is_live_email = bool(settings.RESEND_API_KEY and settings.ENABLE_LIVE_EMAIL_DISPATCH)
+        is_live_email = bool(
+            has_live_email_transport()
+            and (settings.ENABLE_LIVE_EMAIL_DISPATCH or settings.ENVIRONMENT == "production")
+        )
+        provider_used = "simulated"
+        fallback_used = False
 
+        recipient_list = [e.strip() for e in recipient_email.replace(";", ",").split(",") if e.strip()]
         if is_live_email:
-            # Delivery failures propagate so the caller records dispatch_failed instead of approved.
-            message_id = _send_resend_email(recipient_email, subject, draft.content, settings.RESEND_CONCIERGE_FROM_EMAIL)
+            email_res = send_email_with_smtp_fallback(
+                to_emails=recipient_list,
+                subject=subject,
+                text_body=draft.content,
+                from_email=settings.RESEND_CONCIERGE_FROM_EMAIL,
+                display_name="KAI Concierge Desk",
+                force_live=True,
+            )
+            if not email_res.get("delivered"):
+                raise RuntimeError(email_res.get("error") or f"Email delivery failed to {recipient_email}")
+            message_id = email_res.get("message_id")
+            provider_used = str(email_res.get("provider") or "resend")
+            fallback_used = bool(email_res.get("fallback_used"))
             draft.provider_message_id = message_id
         else:
-            logger.info(f"[SIMULATED EMAIL DISPATCH] Staged draft '{draft.type}' approved for {recipient_email}. Live dispatch disabled (ENABLE_LIVE_EMAIL_DISPATCH=false).")
+            logger.info(
+                f"[SIMULATED EMAIL DISPATCH] Staged draft '{draft.type}' approved for {recipient_email}. "
+                "Live dispatch disabled (ENABLE_LIVE_EMAIL_DISPATCH=false)."
+            )
 
         if matched_lead:
             matched_lead.status = "OUTREACH_DISPATCHED"
 
-        logger.info(f"[EMAIL DISPATCH] '{draft.type}' to {recipient_email} (Authorized by {operator_name}) Live: {is_live_email}")
-        dispatch_results["action_taken"] = f"Dispatched email to {recipient_email}"
+        logged_client_id = _log_outbound_draft_to_crm(
+            db, draft, "EMAIL", recipient_email, operator_name, provider_used.upper(), message_id
+        )
+
+        logger.info(
+            f"[EMAIL DISPATCH] '{draft.type}' to {recipient_email} "
+            f"(Authorized by {operator_name}) Provider={provider_used} Fallback={fallback_used}"
+        )
+        dispatch_results["action_taken"] = f"Dispatched email to {recipient_email} via {provider_used.upper()}"
         dispatch_results["details"] = {
             "recipient_email": recipient_email,
-            "provider": "Resend / SMTP",
+            "provider": provider_used,
+            "smtp_fallback_used": fallback_used,
             "subject": subject,
             "authorized_by": operator_name,
             "live_dispatched": is_live_email,
-            "provider_message_id": message_id
+            "provider_message_id": message_id,
+            "crm_client_logged": logged_client_id,
         }
 
     # 3. Guest Intakes & Booking Holds (Sanctuary CRM Commit) - Uses clean standard tags
@@ -254,9 +419,12 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
         if intake:
             if intake.status == "CONFIRMED_IN_CRM" and intake.crm_trip_id and intake.crm_contact_id:
                 dispatch_results["action_taken"] = f"Intake for {intake.client_name} was already committed to Sanctuary CRM (idempotent)"
+                existing_contact = db.query(CRMClient).filter(CRMClient.crm_contact_id == intake.crm_contact_id).first()
+                existing_tags = existing_contact.tags if existing_contact and isinstance(existing_contact.tags, list) else []
                 dispatch_results["details"] = {
                     "crm_contact_id": intake.crm_contact_id,
                     "crm_trip_id": intake.crm_trip_id,
+                    "applied_tags": existing_tags,
                     "idempotent": True,
                 }
             else:

@@ -1,6 +1,7 @@
 import re
 import logging
-from typing import List, Dict, Any
+import unicodedata
+from typing import List, Dict, Any, Optional
 from sqlalchemy.orm import Session
 from rapidfuzz import fuzz
 from backend.sidecar.models import StagedVoucherDiff, StagingIntake, CRMTrip
@@ -8,34 +9,66 @@ from backend.models import ActionDraft
 
 logger = logging.getLogger("kai_reconciliation")
 
+_HONORIFIC_RE = re.compile(r"\b(mr|mrs|ms|miss|dr|prof|sir|madam)\.?\b", re.IGNORECASE)
 
-def parse_voucher_text(document_text: str, sanctuary_slug: str = "nosara") -> Dict[str, Any]:
+
+def _normalize_manifest_name(raw: Optional[str]) -> str:
+    """Normalizes resort rooming-list names ('ROSTOVA, ELENA MS.' / 'José García') to clean lowercase ASCII tokens."""
+    if not raw or not isinstance(raw, str):
+        return ""
+    s = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", raw).replace("\xa0", " ").strip()
+    if not s:
+        return ""
+    # Fold diacritics (José -> Jose)
+    s = "".join(ch for ch in unicodedata.normalize("NFKD", s) if not unicodedata.combining(ch))
+    # Strip honorifics (Mr., Mrs., Ms., Dr.)
+    s = _HONORIFIC_RE.sub(" ", s)
+    # Handle "LAST, FIRST" -> "FIRST LAST"
+    if "," in s:
+        parts = [p.strip() for p in s.split(",") if p.strip()]
+        if len(parts) == 2:
+            s = f"{parts[1]} {parts[0]}"
+    s = re.sub(r"[^a-zA-Z0-9\s\-']", " ", s)
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def parse_voucher_text(document_text: Optional[str], sanctuary_slug: str = "nosara") -> Dict[str, Any]:
     """
     Extracts dates, confirmation numbers, room tiers, and rate details
     from raw voucher or contract text.
     """
+    clean_text = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", str(document_text or "")).replace("\xa0", " ")
+
     # Confirmation / Voucher Number — require at least one digit so English labels like "Number" are never captured
     ref_match = (
         re.search(
-            r"(?:confirmation|voucher|folio|booking\s*id|vax|ref)\s*(?:number|no\.?)?\s*[:#\-]?\s*#?\s*((?=[A-Z0-9\-_]*\d)[A-Z0-9\-_]{4,32})\b",
-            document_text,
+            r"(?:confirmation|voucher|folio|booking\s*id|vax(?:\s*booking)?|ref)\s*(?:number|no\.?)?\s*[:#\-]?\s*#?\s*((?=[A-Z0-9\-_]*\d)[A-Z0-9\-_]{4,32})\b",
+            clean_text,
             re.IGNORECASE,
         )
-        or re.search(r"#\s*((?=[A-Z0-9\-_]*\d)[A-Z0-9\-_]{5,32})\b", document_text, re.IGNORECASE)
+        or re.search(r"#\s*((?=[A-Z0-9\-_]*\d)[A-Z0-9\-_]{5,32})\b", clean_text, re.IGNORECASE)
     )
     voucher_ref = ref_match.group(1).upper() if ref_match else "VOUCHER-UNKNOWN"
 
-    # Date ranges
-    date_matches = re.findall(r"\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4})\b", document_text, re.IGNORECASE)
+    # Date ranges (ISO YYYY-MM-DD, MM/DD/YYYY, or "Feb 11, 2027")
+    date_matches = re.findall(
+        r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4})\b",
+        clean_text,
+        re.IGNORECASE,
+    )
     check_in = date_matches[0] if len(date_matches) > 0 else "2026-11-14"
     check_out = date_matches[1] if len(date_matches) > 1 else "2026-11-20"
 
-    # Rates
-    rate_matches = re.findall(r"\$\s?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?)", document_text)
+    # Rates ($3,250.00, USD 3,250.00, EUR 2,450)
+    rate_matches = re.findall(
+        r"(?:\$|USD\s*|EUR\s*|GBP\s*)\s?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?|[0-9]+(?:\.[0-9]{2})?)",
+        clean_text,
+        re.IGNORECASE,
+    )
     total_rate = float(rate_matches[0].replace(",", "")) if rate_matches else 5800.00
 
     # Room codes
-    room_codes = re.findall(r"\b(?:VILLA-\d{2}|PAVILION-[A-Z]|SUITE-\d{2}|ROOM-\d{2})\b", document_text, re.IGNORECASE)
+    room_codes = re.findall(r"\b(?:VILLA-\d{2}|PAVILION-[A-Z]|SUITE-\d{2}|ROOM-\d{2})\b", clean_text, re.IGNORECASE)
 
     return {
         "voucher_ref": voucher_ref,
@@ -44,7 +77,7 @@ def parse_voucher_text(document_text: str, sanctuary_slug: str = "nosara") -> Di
         "check_out": check_out,
         "total_amount": total_rate,
         "identified_room_codes": list(set(room_codes)),
-        "raw_text_snippet": document_text[:200]
+        "raw_text_snippet": clean_text[:200]
     }
 
 
@@ -80,7 +113,7 @@ def audit_manifest_diff(
     seen_emails = {r["email"] for r in crm_records if r["email"]}
     active_trips = db.query(CRMTrip).filter(
         CRMTrip.sanctuary_slug == sanctuary_slug,
-        CRMTrip.status.notin_(["CANCELLED", "MEDICAL_FREEZE", "CANCELLED_WITH_REFUND", "CANCELLED_FORFEITED"]),
+        CRMTrip.status.notin_(["CANCELLED", "MEDICAL_FREEZE", "CANCELLED_WITH_REFUND", "CANCELLED_FORFEITED", "WAITLIST", "WAITLIST_PRIORITY"]),
     ).all()
     for t in active_trips:
         e_norm = (t.client_email or "").strip().lower()
@@ -98,8 +131,17 @@ def audit_manifest_diff(
 
     discrepancies: List[Dict[str, Any]] = []
 
+    # Filter out blank/null rows from messy resort CSV exports
+    def _ext_name(g: Dict[str, Any]) -> Any:
+        return g.get("name") or g.get("client_name") or g.get("guest_name") or g.get("full_name")
+
+    valid_ext_records = [
+        g for g in (external_guest_records or [])
+        if isinstance(g, dict) and _normalize_manifest_name(_ext_name(g))
+    ]
+
     # Polars manifest validation
-    ext_count = len(external_guest_records)
+    ext_count = len(valid_ext_records)
     crm_count = len(crm_records)
     confirmed_crm_count = crm_count
     cohort_cap = 14
@@ -115,15 +157,19 @@ def audit_manifest_diff(
 
     # Bidirectional RapidFuzz Name Matching (External -> CRM AND CRM -> External)
     matched_crm_ids = set()
-    for ext_guest in external_guest_records:
-        ext_name = ext_guest.get("name", ext_guest.get("client_name", ""))
-        ext_room = ext_guest.get("room", ext_guest.get("room_tier", "Unassigned"))
+    for ext_guest in valid_ext_records:
+        ext_name_raw = str(_ext_name(ext_guest) or "").strip()
+        ext_name_norm = _normalize_manifest_name(ext_name_raw)
+        ext_room = str(ext_guest.get("room") or ext_guest.get("room_tier") or "Unassigned").strip() or "Unassigned"
 
         best_score = 0
         best_match = None
 
         for crm_guest in crm_records:
-            score = fuzz.token_sort_ratio(ext_name.lower(), crm_guest["client_name"].lower())
+            crm_name_norm = _normalize_manifest_name(crm_guest.get("client_name"))
+            if not crm_name_norm:
+                continue
+            score = fuzz.token_sort_ratio(ext_name_norm, crm_name_norm)
             if score > best_score:
                 best_score = score
                 best_match = crm_guest
@@ -131,23 +177,24 @@ def audit_manifest_diff(
         if best_score >= 80 and best_match:
             matched_crm_ids.add(best_match["id"])
             # Check room tier alignment
-            if ext_room != "Unassigned" and ext_room.lower() not in best_match["room_tier"].lower():
+            crm_room = str(best_match.get("room_tier") or "")
+            if ext_room != "Unassigned" and ext_room.lower() not in crm_room.lower():
                 discrepancies.append({
                     "type": "ROOM_TIER_MISMATCH",
                     "severity": "MEDIUM",
-                    "external_name": ext_name,
+                    "external_name": ext_name_raw,
                     "matched_crm_name": best_match["client_name"],
                     "external_room": ext_room,
                     "crm_room": best_match["room_tier"],
-                    "message": f"Room discrepancy for {ext_name}: External listed as '{ext_room}', Sanctuary CRM as '{best_match['room_tier']}'."
+                    "message": f"Room discrepancy for {ext_name_raw}: External listed as '{ext_room}', Sanctuary CRM as '{best_match['room_tier']}'."
                 })
         else:
             discrepancies.append({
                 "type": "UNREGISTERED_MANIFEST_GUEST",
                 "severity": "HIGH",
-                "external_name": ext_name,
+                "external_name": ext_name_raw,
                 "external_room": ext_room,
-                "message": f"Guest '{ext_name}' appears on external ground manifest but does not match any Sanctuary CRM cohort record (best score: {best_score}%)."
+                "message": f"Guest '{ext_name_raw}' appears on external ground manifest but does not match any Sanctuary CRM cohort record (best score: {best_score}%)."
             })
 
     # Reverse audit: Flag active CRM guests MISSING from the external hotel/ground-operator manifest!

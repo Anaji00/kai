@@ -37,7 +37,8 @@ def generate_post_retreat_continuity_arc(
     departure_dt = None
     if payload.departure_date:
         try:
-            departure_dt = datetime.fromisoformat(payload.departure_date).replace(tzinfo=timezone.utc)
+            parsed_dt = datetime.fromisoformat(payload.departure_date.strip().replace("Z", "+00:00"))
+            departure_dt = parsed_dt.astimezone(timezone.utc) if parsed_dt.tzinfo else parsed_dt.replace(tzinfo=timezone.utc)
         except Exception:
             departure_dt = datetime.now(timezone.utc)
     else:
@@ -46,17 +47,32 @@ def generate_post_retreat_continuity_arc(
     milestone_dicts = generate_continuity_milestones(intake, departure_dt)
     staged_milestones: List[ContinuityMilestone] = []
 
+    # Idempotency: avoid duplicate drafts if continuity arc was already staged for this guest & departure
+    existing_pending = db.query(ActionDraft).filter(
+        ActionDraft.guest_name == intake.client_name,
+        ActionDraft.type.in_(["post_retreat_integration", "priority_circle_welcome"]),
+        ActionDraft.status == "pending_review",
+    ).all()
+
     for m in milestone_dicts:
         draft_type = "priority_circle_welcome" if m["day"] == 28 else "post_retreat_integration"
-        draft = ActionDraft(
-            type=draft_type,
-            guest_name=intake.client_name,
-            content=f"[Scheduled: {m['scheduled_date']} | Day {m['day']} Integration]\n\n{m['content']}",
-            status="pending_review"
+        marker = f"[Scheduled: {m['scheduled_date']} | Day {m['day']} Integration]"
+        existing_draft = next(
+            (d for d in existing_pending if d.type == draft_type and marker in (d.content or "")),
+            None,
         )
-        db.add(draft)
-        db.commit()
-        db.refresh(draft)
+        if existing_draft:
+            draft = existing_draft
+        else:
+            draft = ActionDraft(
+                type=draft_type,
+                guest_name=intake.client_name,
+                content=f"{marker}\n\n{m['content']}",
+                status="pending_review"
+            )
+            db.add(draft)
+            db.commit()
+            db.refresh(draft)
 
         staged_milestones.append(
             ContinuityMilestone(

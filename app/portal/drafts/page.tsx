@@ -8,6 +8,7 @@ import {
   discardDraftAction, 
   batchApproveDraftsAction,
   dispatchDraftsDigestWhatsApp,
+  triggerPreDepartureMilestoneSweep,
   ApiActionDraft, 
   DraftStats 
 } from "@/lib/sidecar-api";
@@ -46,6 +47,7 @@ export default function DraftsQueuePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [batchApproving, setBatchApproving] = useState(false);
   const [sendingDigest, setSendingDigest] = useState(false);
+  const [runningSweep, setRunningSweep] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("all");
   const [selectedDraft, setSelectedDraft] = useState<ApiActionDraft | null>(null);
   const [selectedConflict, setSelectedConflict] = useState<{ error_code?: string; message?: string; findings?: string[] } | null>(null);
@@ -163,6 +165,24 @@ export default function DraftsQueuePage() {
     }
   };
 
+  const handleRunMilestoneSweep = async () => {
+    setRunningSweep(true);
+    try {
+      const res = await triggerPreDepartureMilestoneSweep({ dry_run: false });
+      setActionNotice({
+        message: `Milestone sweep (${res.date}): staged ${res.staged_count} reminder draft(s) (${res.skipped_duplicates} already staged).`,
+        type: res.staged_count > 0 ? "success" : "info",
+      });
+      window.dispatchEvent(new Event("drafts-updated"));
+      await loadData();
+    } catch (err: any) {
+      alert(`Milestone sweep failed: ${err?.message || "Unknown error"}`);
+    } finally {
+      setRunningSweep(false);
+      setTimeout(() => setActionNotice(null), 7000);
+    }
+  };
+
   const handleModalApprove = async (newContent: string, forceOverride?: boolean) => {
     if (!selectedDraft) return;
     try {
@@ -220,6 +240,11 @@ export default function DraftsQueuePage() {
     if (type === "post_retreat_integration") return "Post-Retreat Follow-Up";
     if (type === "guest_email_confirmation") return "Pre-Arrival Welcome Guide";
     if (type === "priority_circle_welcome") return "Priority Circle Invitation";
+    if (type === "pre_departure_chaser") return "Pre-Departure Milestone Reminder";
+    if (type === "waitlist_promotion_invite") return "Waitlist 48h Hold Offer";
+    if (type === "roommate_pair_confirmation") return "Roommate Pairing Confirmation";
+    if (type === "bulk_cohort_update") return "Cohort Group Update";
+    if (type === "whatsapp_reply") return "WhatsApp Concierge Reply";
     return type.split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
   };
 
@@ -264,6 +289,20 @@ export default function DraftsQueuePage() {
               <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
             )}
             <span>Approve Routine</span>
+          </button>
+
+          <button 
+            onClick={handleRunMilestoneSweep}
+            disabled={runningSweep}
+            className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-medium text-[#2D3E35] bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-xl transition-colors shadow-sm disabled:opacity-50"
+            title="Scan active cohorts for T-60 / T-30 / T-14 / T-7 missing items and stage drafts"
+          >
+            {runningSweep ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700" />
+            ) : (
+              <Clock className="w-3.5 h-3.5 text-amber-700" />
+            )}
+            <span>Milestone Sweep</span>
           </button>
 
           <button 

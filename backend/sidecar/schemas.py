@@ -331,10 +331,11 @@ class CopilotChatRequest(BaseModel):
     sanctuary_slug: Optional[str] = None
     current_page: Optional[str] = None
     conversation_history: Optional[List[Dict[str, str]]] = None
+    auto_run_low_risk: bool = False
 
 
 class FormFillProposal(BaseModel):
-    form_type: str  # vendor_supplier, route_calculator, guest_intake, curated_dining, destination_guide, somatic_review, broadcast_sms, location_scraper, crm_mutation
+    form_type: str  # vendor_supplier, route_calculator, guest_intake, curated_dining, destination_guide, somatic_review, broadcast_sms, location_scraper, crm_mutation, universal_action_chain, disambiguation, staged_draft_review
     form_title: str
     target_tab: Optional[str] = None  # vendors, routes, dining, weather, destination, reviews, overview, crm
     target_url: Optional[str] = None  # e.g. /portal, /portal/crm, /portal/vendors, /portal/travel-logistics?tab=dining
@@ -349,6 +350,9 @@ class FormFillProposal(BaseModel):
     entity_type: Optional[str] = None
     record_id: Optional[str] = None
     changes: Optional[Dict[str, Any]] = None
+    safety_tier: Optional[str] = None
+    steps: Optional[List[Dict[str, Any]]] = None
+    disambiguation: Optional[Dict[str, Any]] = None
 
 
 class CopilotChatResponse(BaseModel):

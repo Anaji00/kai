@@ -30,7 +30,7 @@ import {
   CornerDownLeft,
 } from "lucide-react";
 import { AttendeeRow } from "@/components/portal/crm/AttendeeSpreadsheetTab";
-import { fetchDraftStats } from "@/lib/sidecar-api";
+import { fetchDraftStats, fetchCrmClients, fetchCrmTrips, CRMClientItem, CRMTripItem } from "@/lib/sidecar-api";
 
 interface GlobalCommandPaletteModalProps {
   isOpen: boolean;
@@ -140,39 +140,31 @@ export default function GlobalCommandPaletteModal({
   const [category, setCategory] = useState<PaletteCategory>("all");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [pendingDraftsCount, setPendingDraftsCount] = useState<number>(0);
+  const [liveClients, setLiveClients] = useState<CRMClientItem[]>([]);
+  const [liveTrips, setLiveTrips] = useState<CRMTripItem[]>([]);
   const [cachedAttendees, setCachedAttendees] = useState<AttendeeRow[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Load drafts count and cached attendees
+  // Load live CRM clients, trips, and pending draft count when palette opens
   useEffect(() => {
     if (!isOpen) return;
 
-    // Focus input on open
     setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
     }, 50);
 
-    // Fetch live draft count
     fetchDraftStats()
       .then((s) => setPendingDraftsCount(s.total_pending))
       .catch(() => {});
 
-    // Read cached attendee rows from localStorage if present
-    if (typeof window !== "undefined") {
-      try {
-        const cached = localStorage.getItem("kai_attendee_board_rows_v2");
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setCachedAttendees(parsed);
-          }
-        }
-      } catch (err) {
-        console.warn("Could not read cached attendees:", err);
+    Promise.all([fetchCrmClients().catch(() => []), fetchCrmTrips().catch(() => [])]).then(
+      ([cData, tData]) => {
+        setLiveClients(cData);
+        setLiveTrips(tData);
       }
-    }
+    );
   }, [isOpen]);
 
   // Reset selected index when query or category changes
@@ -321,64 +313,48 @@ export default function GlobalCommandPaletteModal({
       });
     });
 
-    // 2. Guests & Attendees (Dynamic + Curated)
-    const combinedGuests = [...cachedAttendees];
-    // Add default guests if not already present
-    DEFAULT_GUESTS.forEach((dg) => {
-      if (!combinedGuests.some((cg) => cg.email.toLowerCase() === dg.email.toLowerCase())) {
-        combinedGuests.push({
-          id: `guest_${dg.email}`,
-          name: dg.name,
-          email: dg.email,
-          phone: "+1 (555) 019-2834",
-          sanctuarySlug: "nosara",
-          sanctuaryName: dg.sanctuary,
-          checkInDate: "2026-11-14",
-          checkOutDate: "2026-11-21",
-          nights: 7,
-          roomTier: dg.room,
-          roomNumber: dg.room,
-          assignedHost: "Kareena Islam (BSN RN)",
-          groupCategory: "confirmed",
-          bookingStatus: dg.status as any,
-          totalPrice: 9800,
-          amountPaid: 9800,
-          balanceDue: 0,
-          flightStatus: "Flight Booked & Chauffeur Set",
-          flightDetails: `Flight ${dg.flight}`,
-          dietaryNotes: "Plant-forward, seed-oil-free",
-          wellnessClearance: "Confirmed",
-        });
+    // 2. Live CRM Guests & Bookings (Zero hardcoded fake guests)
+    const tripByClientId = new Map<string, CRMTripItem>();
+    liveTrips.forEach((t) => {
+      if (t.client_id && !tripByClientId.has(t.client_id)) {
+        tripByClientId.set(t.client_id, t);
       }
     });
 
-    combinedGuests.forEach((g) => {
-      const flightNum = g.flightDetails?.match(/[A-Z0-9\s]{2,8}/i)?.[0] || g.flightDetails || "";
+    liveClients.forEach((c) => {
+      const t = tripByClientId.get(c.id);
+      const flightNum = t?.smart_flight?.flight_number || t?.flight_details || "";
+      const sanctuaryLabel = t?.title || t?.sanctuary_slug?.replace(/-/g, " ") || "Guest Profile";
       items.push({
-        id: `guest-${g.id || g.email}`,
+        id: `guest-${c.id}`,
         category: "guests",
-        title: g.name,
-        subtitle: `${g.sanctuaryName || "Sanctuary"} · ${g.roomNumber || g.roomTier || "Villa"} · Flight: ${flightNum || "TBD"}`,
-        icon: Plane,
-        badge: g.bookingStatus || "Guest",
-        badgeColor: g.bookingStatus === "Confirmed" ? "bg-emerald-600 text-white" : "bg-amber-600 text-white",
+        title: c.full_name,
+        subtitle: `${sanctuaryLabel} · ${t?.room_tier || "No suite yet"}${flightNum ? ` · Flight ${flightNum}` : ""}`,
+        icon: Users,
+        badge: t?.status ? t.status.replace(/_/g, " ") : "Guest",
+        badgeColor: t?.status === "CONFIRMED" ? "bg-emerald-600 text-white" : "bg-[#2D3E35] text-[#FAF7F2]",
         keywords: [
-          g.name.toLowerCase(),
-          g.email.toLowerCase(),
-          g.phone || "",
+          c.full_name.toLowerCase(),
+          c.email.toLowerCase(),
+          c.phone || "",
           flightNum.toLowerCase(),
-          g.sanctuaryName?.toLowerCase() || "",
-          g.roomNumber?.toLowerCase() || "",
+          sanctuaryLabel.toLowerCase(),
+          t?.room_tier?.toLowerCase() || "",
           "guest",
-          "attendee",
-          "flight",
+          "booking",
         ],
         action: () => {
           onClose();
-          router.push(`/portal/crm?tab=spreadsheet&search=${encodeURIComponent(g.name)}`);
+          router.push(`/portal/crm?open_guest=${encodeURIComponent(c.id)}`);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("kai:crm:command", { detail: { open_guest_id: c.id } }));
+          }
         },
       });
     });
+
+    const combinedGuests = cachedAttendees;
+    void combinedGuests;
 
     // 3. Quick Actions
     const quickActions: Array<{
@@ -393,10 +369,10 @@ export default function GlobalCommandPaletteModal({
     }> = [
       {
         id: "action-import-vax",
-        title: "Import VAX Reservation # (Apple Leisure Group Package)",
-        subtitle: "Paste a VAX reservation # to pull bundled Air + Hotel + Amstar Transfer + Excursions in USD",
+        title: "Paste VAX / Supplier Confirmation",
+        subtitle: "Paste a VAX or supplier confirmation email to import guest, flights & resort details",
         icon: Plane,
-        badge: "VAX • Tern",
+        badge: "VAX Import",
         badgeColor: "bg-[#2D3E35] text-[#FAF7F2]",
         keywords: [
           "vax",

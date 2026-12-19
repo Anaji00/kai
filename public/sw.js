@@ -1,9 +1,8 @@
 // KAI Sanctuary & Travel Concierge - Offline Service Worker
-const CACHE_NAME = "kai-sanctuary-v2";
+const CACHE_NAME = "kai-sanctuary-v3";
 const OFFLINE_URL = "/offline";
 
 const PRECACHE_ASSETS = [
-  "/",
   "/offline",
   "/manifest.webmanifest",
   "/globe.svg"
@@ -35,19 +34,29 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
+  const url = new URL(request.url);
+  const { pathname } = url;
 
-  // Don't intercept POST/PUT/DELETE, API calls, or private pages (session and magic-link URLs must never be cached)
-  const { pathname } = new URL(request.url);
+  // Only handle same-origin GET requests; never cache APIs, private portals,
+  // Next.js RSC/prefetch payloads, or images (so new deploys & photos appear immediately)
   if (
     request.method !== "GET" ||
+    url.origin !== self.location.origin ||
     pathname.startsWith("/api/") ||
     pathname.startsWith("/portal") ||
-    pathname.startsWith("/my-retreat")
+    pathname.startsWith("/my-retreat") ||
+    pathname.startsWith("/_next/image") ||
+    pathname.startsWith("/_next/data/") ||
+    pathname.startsWith("/images/") ||
+    pathname === "/sw.js" ||
+    url.searchParams.has("_rsc") ||
+    request.headers.has("RSC") ||
+    request.headers.has("Next-Router-Prefetch")
   ) {
     return;
   }
 
-  // Network-first for HTML pages with fallback to offline page
+  // Network-first for HTML page navigations with fallback to offline page
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
@@ -71,20 +80,26 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Stale-while-revalidate for static assets
-  event.respondWith(
-    caches.match(request).then((cachedResponse) => {
-      const fetchPromise = fetch(request)
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.status === 200) {
-            const clone = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-          }
-          return networkResponse;
-        })
-        .catch(() => cachedResponse);
+  // Only cache versioned immutable Next.js static bundles and icons
+  if (
+    pathname.startsWith("/_next/static/") ||
+    pathname === "/manifest.webmanifest" ||
+    pathname === "/globe.svg"
+  ) {
+    event.respondWith(
+      caches.match(request).then((cachedResponse) => {
+        const fetchPromise = fetch(request)
+          .then((networkResponse) => {
+            if (networkResponse && networkResponse.status === 200) {
+              const clone = networkResponse.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+            }
+            return networkResponse;
+          })
+          .catch(() => cachedResponse);
 
-      return cachedResponse || fetchPromise;
-    })
-  );
+        return cachedResponse || fetchPromise;
+      })
+    );
+  }
 });

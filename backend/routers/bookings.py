@@ -3,6 +3,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime, timezone
+import re
 import secrets
 import logging
 
@@ -22,6 +23,16 @@ from backend.config import settings
 logger = logging.getLogger("kai_bookings_router")
 
 router = APIRouter(prefix="/bookings", tags=["Bookings & Sanctuary Reservations"])
+
+
+def _clean_booking_text(val: Optional[str]) -> str:
+    if not val:
+        return ""
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", str(val))
+    s = re.sub(r"<[a-zA-Z/!][^>]*>", "", s)
+    s = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", s).replace("\xa0", " ")
+    s = re.sub(r"[^\S\n]+", " ", s.replace("\r\n", "\n").replace("\r", "\n"))
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r" *\n *", "\n", s)).strip()
 
 
 def generate_reference() -> str:
@@ -180,26 +191,29 @@ def create_booking(
     while not norm_client_ref and db.query(Booking).filter(Booking.reference_code == ref_code).first():
         ref_code = generate_reference()
 
-    clean_full_name = " ".join(data.fullName.splitlines()).strip()
-    waiver_signed_by = " ".join((data.electronicSignature or clean_full_name).splitlines()).strip()
+    clean_full_name = _clean_booking_text(data.fullName) or "Valued Guest"
+    clean_email = str(data.email).strip().lower()
+    clean_phone = _clean_booking_text(data.phone) or None
+    clean_health = _clean_booking_text(data.healthNotes)
+    clean_intentions = _clean_booking_text(data.intentions) or None
+    waiver_signed_by = _clean_booking_text(data.electronicSignature or clean_full_name) or clean_full_name
     waiver_signed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
-    combined_health_notes = data.healthNotes or ""
     waiver_stamp = f"[Waiver E-Signed by: {waiver_signed_by} on {waiver_signed_at}]"
-    stored_health_notes = f"{combined_health_notes}\n{waiver_stamp}".strip()
+    stored_health_notes = f"{clean_health}\n{waiver_stamp}".strip()
 
     new_booking = Booking(
         reference_code=ref_code,
         retreat_id=data.retreatId,
         retreat_title=retreat_title,
         full_name=clean_full_name,
-        email=str(data.email),
-        phone=data.phone,
+        email=clean_email,
+        phone=clean_phone,
         room_preference=data.roomPreference,
         movement_experience=data.movementExperience,
         passport_valid=data.passportValid,
         health_notes=stored_health_notes,
-        intentions=data.intentions,
+        intentions=clean_intentions,
         status="pending_review"
     )
     db.add(new_booking)
@@ -219,6 +233,11 @@ def create_booking(
 
     retreat_info = retreat if retreat else {"title": retreat_title, "dates": "January 28 – 31, 2027"}
     data_dict = data.model_dump() if hasattr(data, "model_dump") else data.dict()
+    data_dict["fullName"] = clean_full_name
+    data_dict["email"] = clean_email
+    data_dict["phone"] = clean_phone
+    data_dict["healthNotes"] = clean_health or None
+    data_dict["intentions"] = clean_intentions
 
     # Run synchronously so serverless runtimes (e.g. Vercel Python) cannot freeze/drop
     # CRM staging rows or founder confirmation emails after returning 201.
@@ -235,7 +254,7 @@ def create_booking(
     return BookingResponse(
         success=True,
         message=(
-            f"Thank you, {data.fullName}. Your reservation inquiry for {retreat_title} has been received and "
+            f"Thank you, {clean_full_name}. Your reservation inquiry for {retreat_title} has been received and "
             f"delivered directly to Kareena Islam & Armaan Islam. We will personally review your details and "
             f"reach out within 24–48 hours."
         ),

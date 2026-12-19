@@ -29,7 +29,7 @@ const initialState: BookingFormState = {
 
 export default function BookingForm() {
   const searchParams = useSearchParams();
-  const preselectedRetreatParam = searchParams.get("retreat") || "puerto-vallarta-2027";
+  const preselectedRetreatParam = searchParams.get("retreat") || "cozumel-2027";
 
   const [selectedRetreatId, setSelectedRetreatId] = useState<string>(preselectedRetreatParam);
   const [prevParam, setPrevParam] = useState<string>(preselectedRetreatParam);
@@ -89,13 +89,17 @@ export default function BookingForm() {
                   <span className="rounded-full bg-linen/90 backdrop-blur-md px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-sage border border-sand-border">
                     {selectedRetreat.destination}
                   </span>
-                  {selectedRetreat.status === "coming-soon" ? (
+                  {selectedRetreat.status === "completed" ? (
+                    <span className="rounded-full bg-olive/90 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-linen">
+                      Completed Retreat
+                    </span>
+                  ) : selectedRetreat.status === "coming-soon" ? (
                     <span className="rounded-full bg-sage-dark/90 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-sand">
                       Coming Soon Placeholder
                     </span>
                   ) : (
                     <span className="rounded-full bg-terracotta px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-linen">
-                      First Retreat of 2027 • Open
+                      Next Retreat • Open
                     </span>
                   )}
                 </div>
@@ -128,7 +132,9 @@ export default function BookingForm() {
                   <div>
                     <span className="text-[10px] text-sage/60 uppercase tracking-wider block">Availability</span>
                     <span className="font-medium text-terracotta">
-                      {selectedRetreat.status === "coming-soon"
+                      {selectedRetreat.status === "completed"
+                        ? "Already completed"
+                        : selectedRetreat.status === "coming-soon"
                         ? "Priority Waitlist"
                         : `${selectedRetreat.spotsRemaining} spots available`}
                     </span>
@@ -187,10 +193,18 @@ export default function BookingForm() {
           </p>
         </div>
 
+        {/* Guest Reflection */}
+        <figure className="px-1 space-y-2">
+          <blockquote className="font-serif text-sm italic leading-relaxed text-sage/80">
+            &ldquo;At first I was nervous going in cause I didn&rsquo;t know anyone and it was my first ever group trip. I had such an amazing time and got to meet equally amazing people too! We did morning yoga to calm the soul and coconut painting to calm the mind and allow the creative side out. Kareena and Armaan were great host! The Kai Wellness retreat in Mexico was great experience overall and I&rsquo;m looking forward to the next trip. 10/10 would recommend to everyone!&rdquo;
+          </blockquote>
+          <figcaption className="text-[11px] text-sage/60">&mdash; Jennifer Jean-Jacques</figcaption>
+        </figure>
+
         {/* Grand Travel & Cruise Flight Concierge Launcher Card */}
-        <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-3 shadow-2xs">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 font-medium text-sage text-xs">
+        <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-3 shadow-2xs text-center">
+          <div className="flex flex-col items-center justify-center gap-2">
+            <div className="flex items-center justify-center gap-2 font-medium text-sage text-xs">
               <Plane className="h-4 w-4 text-terracotta shrink-0" />
               <span className="uppercase tracking-wider text-[11px] font-semibold text-olive">
                 Grand Travel &amp; Cruise Flight Desk
@@ -326,8 +340,8 @@ export default function BookingForm() {
                   >
                     {RETREATS.map((r) => (
                       <option key={r.id} value={r.id}>
-                        {r.id === "puerto-vallarta-2027"
-                          ? `FIRST RETREAT OF 2027: ${r.destination} (${r.dates}) — Marival Harmony`
+                        {r.id === "cozumel-2027"
+                          ? `NEXT RETREAT: ${r.destination} (${r.dates}) — Dreams Cape Cozumel`
                           : `${r.destination} (${r.dates}) — ${r.title}`}
                       </option>
                     ))}
@@ -404,9 +418,15 @@ export default function BookingForm() {
                       defaultValue="private-suite"
                       className="w-full rounded-2xl border border-sand-border bg-sand/40 px-4 py-3 text-xs text-sage focus:border-olive focus:outline-none focus:ring-1 focus:ring-olive transition-colors"
                     >
-                      <option value="private-suite">Private Luxury Suite (Single Occupancy)</option>
-                      <option value="shared-luxury">Shared Ocean Villa (Double Occupancy)</option>
-                      <option value="flexible">Flexible / First Available Tier</option>
+                      <option value="private-suite">
+                        {selectedRetreat?.roomLabels?.["private-suite"] ?? "Private Suite (Single Occupancy)"}
+                      </option>
+                      <option value="shared-luxury">
+                        {selectedRetreat?.roomLabels?.["shared-luxury"] ?? "Shared Suite (Double Occupancy)"}
+                      </option>
+                      <option value="flexible">
+                        {selectedRetreat?.roomLabels?.flexible ?? "Flexible / First Available Tier"}
+                      </option>
                     </select>
                     {state.errors?.roomPreference && (
                       <p className="text-[11px] text-terracotta">{state.errors.roomPreference[0]}</p>
@@ -586,7 +606,7 @@ export default function BookingForm() {
         defaultRetreatId={
           selectedRetreatId && selectedRetreatId !== "custom"
             ? selectedRetreatId
-            : "puerto-vallarta-2027"
+            : "cozumel-2027"
         }
       />
     </div>

@@ -378,14 +378,15 @@ export default function TripBuilderModal({
         : undefined;
 
       if (isEditing && tripToEdit) {
-        // Update existing trip itinerary and details
+        // Update existing trip itinerary, pricing, and details
         await updateCrmTripItinerary(tripToEdit.id, {
           itinerary_blocks: itineraryBlocks,
-          status: tripStatus,
+          status: tripStatus === "IN_RETREAT" ? "IN_PROGRESS" : tripStatus,
           dates,
           room_tier: roomTier,
+          total_investment: Number(totalInvestment) > 0 ? Number(totalInvestment) : undefined,
           smart_flight: flightData,
-        });
+        } as any);
         onSuccess(`Updated reservation & itinerary for ${tripToEdit.client_name}.`);
       } else {
         // Create new trip proposal
@@ -561,19 +562,20 @@ export default function TripBuilderModal({
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">
                     Booking Status
                   </label>
                   <select
-                    value={tripStatus}
+                    value={tripStatus === "IN_RETREAT" ? "IN_PROGRESS" : tripStatus}
                     onChange={(e) => setTripStatus(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] font-semibold"
                   >
                     <option value="PROPOSED_ITINERARY">Proposed / Quote</option>
-                    <option value="CONFIRMED">Confirmed (Deposit Paid)</option>
-                    <option value="IN_RETREAT">In Retreat (Checked In)</option>
+                    <option value="DEPOSIT_PAID">Deposit Paid</option>
+                    <option value="CONFIRMED">Confirmed</option>
+                    <option value="IN_PROGRESS">In Retreat (Checked In)</option>
                     <option value="COMPLETED">Completed</option>
                     <option value="CANCELLED">Cancelled</option>
                     <option value="FORCE_MAJEURE_POSTPONED">Postponed / Date Change</option>
@@ -594,7 +596,7 @@ export default function TripBuilderModal({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">
-                    Allocated Suite Tier
+                    Suite Tier
                   </label>
                   <select
                     value={roomTier}
@@ -607,6 +609,20 @@ export default function TripBuilderModal({
                       </option>
                     ))}
                   </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">
+                    Total Price (USD)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    step="0.01"
+                    value={totalInvestment}
+                    onChange={(e) => setTotalInvestment(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] font-mono"
+                  />
                 </div>
               </div>
             )}

@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 from typing import List, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -300,6 +301,16 @@ def get_reviews(
     return get_sanctuary_reviews(db=db, sanctuary_slug=sanctuary_slug)
 
 
+def _clean_travel_text(val: Optional[str]) -> str:
+    if not val:
+        return ""
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", str(val))
+    s = re.sub(r"<[a-zA-Z/!][^>]*>", "", s)
+    s = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", s).replace("\xa0", " ")
+    s = re.sub(r"[^\S\n]+", " ", s.replace("\r\n", "\n").replace("\r", "\n"))
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r" *\n *", "\n", s)).strip()
+
+
 @router.post("/reviews", response_model=DestinationReviewResponse)
 def submit_review(
     req: DestinationReviewCreateRequest,
@@ -308,19 +319,29 @@ def submit_review(
     """
     Adds a verified review and scores deep sleep, acoustic quietude, and clinical attentiveness.
     """
-    sleep_s, quiet_s, care_s, label = analyze_somatic_sentiment(req.review_text, req.overall_rating)
+    if not math.isfinite(req.overall_rating) or not (1.0 <= req.overall_rating <= 5.0):
+        raise HTTPException(status_code=422, detail="overall_rating must be between 1.0 and 5.0.")
+
+    clean_slug = normalize_sanctuary_slug(req.sanctuary_slug) or "puerto-vallarta"
+    clean_guest = _clean_travel_text(req.guest_name) or "Verified Guest"
+    clean_dates = _clean_travel_text(req.stay_dates) or "Recent Retreat"
+    clean_text = _clean_travel_text(req.review_text)
+    if not clean_text:
+        raise HTTPException(status_code=422, detail="review_text cannot be blank.")
+
+    sleep_s, quiet_s, care_s, label = analyze_somatic_sentiment(clean_text, req.overall_rating)
     rev = DestinationReview(
         id=generate_uuid_str(),
-        sanctuary_slug=req.sanctuary_slug.lower(),
-        guest_name=req.guest_name,
-        stay_dates=req.stay_dates,
-        overall_rating=req.overall_rating,
+        sanctuary_slug=clean_slug,
+        guest_name=clean_guest,
+        stay_dates=clean_dates,
+        overall_rating=round(float(req.overall_rating), 2),
         deep_sleep_score=sleep_s,
         quietude_score=quiet_s,
         clinical_attentiveness_score=care_s,
-        review_text=req.review_text,
+        review_text=clean_text,
         sentiment_label=label,
-        source=req.source or "VERIFIED_GUEST",
+        source=_clean_travel_text(req.source) or "VERIFIED_GUEST",
         status="PENDING_REVIEW"
     )
     db.add(rev)
@@ -328,12 +349,12 @@ def submit_review(
     # Stage ActionDraft for founder review before publication
     draft = ActionDraft(
         type="guest_reflection",
-        guest_name=req.guest_name,
+        guest_name=clean_guest,
         content=(
-            f"Submitted Guest Reflection ({req.sanctuary_slug.title()} Sanctuary):\n"
-            f"Author: {req.guest_name} ({req.stay_dates}) | Rating: {req.overall_rating}★ ({label})\n"
+            f"Submitted Guest Reflection ({clean_slug.title()} Sanctuary):\n"
+            f"Author: {clean_guest} ({clean_dates}) | Rating: {rev.overall_rating}★ ({label})\n"
             f"Scores: Deep Sleep {sleep_s}/100, Quietude {quiet_s}/100, Attentiveness {care_s}/100\n"
-            f"Review: \"{req.review_text}\"\n\n"
+            f"Review: \"{clean_text}\"\n\n"
             f"Approving this draft authorizes publishing this review to the live website."
         ),
         status="pending_review"

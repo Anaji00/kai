@@ -97,28 +97,28 @@ export default function OperatorCalendarView() {
     switch (category) {
       case "COHORT":
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800">
             <Users className="w-3 h-3" />
             Retreat Group (12–14 Max)
           </span>
         );
       case "CONSULTATION":
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 border border-amber-500/30 text-amber-300">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 border border-amber-200 text-amber-900">
             <Clock className="w-3 h-3" />
-            20-Min Alignment Consultation
+            Guest Alignment Call
           </span>
         );
       case "FLIGHT_ARRIVAL":
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-500/15 border border-sky-500/30 text-sky-400">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 border border-sky-200 text-sky-900">
             <Plane className="w-3 h-3" />
-            Smart Flight Arrival (Cirium)
+            Guest Flight Arrival
           </span>
         );
       default:
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-stone-700/50 text-stone-300">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#F2ECE4] text-[#5C6B5E] border border-[#E5DDD0]">
             {category}
           </span>
         );
@@ -126,82 +126,86 @@ export default function OperatorCalendarView() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 rounded-2xl bg-stone-900/80 border border-stone-800">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-2xl bg-white border border-[#E5DDD0] shadow-xs">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-xl font-serif text-stone-100">Retreat & Alignment Calendar</h1>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 font-medium">
-              Live Feed Active
+            <h1 className="text-xl font-serif font-bold text-[#2D3E35]">Retreat &amp; Call Calendar</h1>
+            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium">
+              Live Schedule
             </span>
           </div>
-          <p className="text-xs text-stone-400 mt-1">
-            Visual schedule for intimate retreat dates, guest alignment calls, and Grand Travel VIP airport arrivals.
+          <p className="text-xs text-[#5C6B5E] mt-1">
+            Upcoming retreat cohorts, guest alignment calls, and booked airport arrivals.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handleCopyFeedUrl}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 border border-stone-700 text-xs font-medium text-stone-200 transition-colors"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#FAF7F2] hover:bg-[#F2ECE4] border border-[#E5DDD0] text-xs font-medium text-[#2D3E35] transition-colors cursor-pointer"
           >
-            {copiedFeed ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4 text-stone-400" />}
-            <span>{copiedFeed ? "iCal URL Copied!" : "Subscribe to iCal Feed"}</span>
+            {copiedFeed ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5 text-[#5C6B5E]" />}
+            <span>{copiedFeed ? "iCal URL Copied!" : "Copy iCal Link"}</span>
           </button>
 
           <a
             href={getCalendarIcsFeedUrl()}
             download="kai_retreat_calendar.ics"
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 border border-stone-700 text-xs font-medium text-stone-200 transition-colors"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#FAF7F2] hover:bg-[#F2ECE4] border border-[#E5DDD0] text-xs font-medium text-[#2D3E35] transition-colors"
           >
-            <Download className="w-4 h-4 text-stone-400" />
+            <Download className="w-3.5 h-3.5 text-[#5C6B5E]" />
             <span>Download .ics</span>
           </a>
 
           <button
             onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-semibold text-xs transition-colors shadow-sm"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2D3E35] hover:bg-[#1F2C25] text-[#FAF7F2] font-semibold text-xs transition-colors shadow-xs cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
-            <span>Schedule Consultation</span>
+            <Plus className="w-3.5 h-3.5 text-[#D9967E]" />
+            <span>Schedule Call</span>
           </button>
         </div>
       </div>
 
       {/* Filter Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-stone-900/50 border border-stone-800">
-        <div className="flex items-center gap-2">
-          <Filter className="w-4 h-4 text-stone-400" />
-          <span className="text-xs font-medium text-stone-400">Sanctuary:</span>
-          {["ALL", "nosara", "amalfi", "bali", "riviera-maya"].map(slug => (
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-white border border-[#E5DDD0]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Filter className="w-3.5 h-3.5 text-[#5C6B5E]" />
+          <span className="text-xs font-medium text-[#5C6B5E]">Retreat:</span>
+          {["ALL", "puerto-vallarta-2027", "nosara", "amalfi", "bali", "riviera-maya"].map(slug => (
             <button
               key={slug}
               onClick={() => setSelectedSanctuary(slug)}
-              className={`px-3 py-1 text-xs rounded-lg transition-colors ${
+              className={`px-2.5 py-1 text-xs rounded-lg transition-colors cursor-pointer ${
                 selectedSanctuary === slug
-                  ? "bg-amber-500/20 border border-amber-500/40 text-amber-300 font-medium"
-                  : "text-stone-400 hover:text-stone-200 hover:bg-stone-800/50"
+                  ? "bg-[#2D3E35] text-[#FAF7F2] font-semibold"
+                  : "text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#F2ECE4]"
               }`}
             >
-              {slug === "ALL" ? "All Sanctuaries" : slug.charAt(0).toUpperCase() + slug.slice(1).replace("-", " ")}
+              {slug === "ALL"
+                ? "All Retreats"
+                : slug === "puerto-vallarta-2027"
+                ? "Puerto Vallarta"
+                : slug.charAt(0).toUpperCase() + slug.slice(1).replace("-", " ")}
             </button>
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-stone-400">Category:</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-medium text-[#5C6B5E]">Type:</span>
           {["ALL", "COHORT", "CONSULTATION", "FLIGHT_ARRIVAL"].map(cat => (
             <button
               key={cat}
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1 text-xs rounded-lg transition-colors ${
+              className={`px-2.5 py-1 text-xs rounded-lg transition-colors cursor-pointer ${
                 selectedCategory === cat
-                  ? "bg-amber-500/20 border border-amber-500/40 text-amber-300 font-medium"
-                  : "text-stone-400 hover:text-stone-200 hover:bg-stone-800/50"
+                  ? "bg-[#C07D63] text-white font-semibold"
+                  : "text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#F2ECE4]"
               }`}
             >
-              {cat === "ALL" ? "All Events" : cat === "COHORT" ? "Retreat Groups" : cat.replace("_", " ")}
+              {cat === "ALL" ? "All" : cat === "COHORT" ? "Retreat Dates" : cat === "CONSULTATION" ? "Calls" : "Flight Arrivals"}
             </button>
           ))}
         </div>
@@ -209,15 +213,15 @@ export default function OperatorCalendarView() {
 
       {/* Events Timeline */}
       {loading ? (
-        <div className="p-12 text-center text-xs text-stone-500">
-          Loading retreat schedule & consultations...
+        <div className="p-12 text-center text-xs text-[#5C6B5E]">
+          Loading retreat schedule &amp; consultations…
         </div>
       ) : events.length === 0 ? (
-        <div className="p-12 text-center text-xs text-stone-500 bg-stone-900/30 rounded-2xl border border-stone-800/60">
+        <div className="p-12 text-center text-xs text-[#5C6B5E] bg-white rounded-2xl border border-[#E5DDD0]">
           No calendar events match the selected filters.
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {events.map(ev => {
             const startDate = new Date(ev.start_time);
             const dateStr = startDate.toLocaleDateString("en-US", {
@@ -234,44 +238,44 @@ export default function OperatorCalendarView() {
             return (
               <div
                 key={ev.id}
-                className="p-5 rounded-2xl bg-stone-900/60 border border-stone-800 hover:border-stone-700 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
+                className="p-4 rounded-xl bg-white border border-[#E5DDD0] hover:border-[#2D3E35]/40 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
               >
                 <div className="flex items-start gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-stone-800/80 border border-stone-700 flex flex-col items-center justify-center text-center shrink-0">
-                    <span className="text-[10px] uppercase font-semibold text-amber-400">
+                  <div className="w-12 h-12 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] flex flex-col items-center justify-center text-center shrink-0">
+                    <span className="text-[10px] uppercase font-semibold text-[#C07D63]">
                       {startDate.toLocaleDateString("en-US", { month: "short" })}
                     </span>
-                    <span className="text-base font-bold text-stone-100 leading-none">
+                    <span className="text-base font-bold text-[#2D3E35] leading-none">
                       {startDate.getDate()}
                     </span>
                   </div>
 
                   <div className="space-y-1">
                     <div className="flex items-center gap-2.5 flex-wrap">
-                      <h3 className="text-sm font-semibold text-stone-100">{ev.title}</h3>
+                      <h3 className="text-sm font-semibold text-[#2D3E35]">{ev.title}</h3>
                       {getCategoryBadge(ev.category)}
                     </div>
 
-                    <div className="flex items-center gap-4 text-xs text-stone-400 flex-wrap">
+                    <div className="flex items-center gap-4 text-xs text-[#5C6B5E] flex-wrap">
                       <span className="flex items-center gap-1">
-                        <Clock className="w-3.5 h-3.5 text-stone-500" />
+                        <Clock className="w-3.5 h-3.5 text-[#C07D63]" />
                         {dateStr} at {timeStr}
                       </span>
                       {ev.location && (
                         <span className="flex items-center gap-1">
-                          <MapPin className="w-3.5 h-3.5 text-stone-500" />
+                          <MapPin className="w-3.5 h-3.5 text-[#C07D63]" />
                           {ev.location}
                         </span>
                       )}
                       {ev.guest_name && (
-                        <span className="text-stone-300 font-medium">
+                        <span className="text-[#2D3E35] font-medium">
                           Guest: {ev.guest_name}
                         </span>
                       )}
                     </div>
 
                     {ev.notes && (
-                      <p className="text-xs text-stone-400/90 pt-1 leading-relaxed">
+                      <p className="text-xs text-[#5C6B5E] pt-0.5 leading-relaxed">
                         {ev.notes}
                       </p>
                     )}
@@ -279,8 +283,8 @@ export default function OperatorCalendarView() {
                 </div>
 
                 <div className="shrink-0 flex items-center gap-2">
-                  <span className="text-xs px-2.5 py-1 rounded-lg bg-stone-800/60 text-stone-400 border border-stone-700/50">
-                    {ev.sanctuary_slug ? ev.sanctuary_slug.toUpperCase() : "GENERAL"}
+                  <span className="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-[#FAF7F2] text-[#5C6B5E] border border-[#E5DDD0]">
+                    {ev.sanctuary_slug ? ev.sanctuary_slug.replace(/-/g, " ") : "General"}
                   </span>
                 </div>
               </div>
@@ -291,88 +295,89 @@ export default function OperatorCalendarView() {
 
       {/* Add Event Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="w-full max-w-md bg-stone-900 border border-stone-800 rounded-2xl shadow-2xl p-6 text-stone-200 space-y-4">
-            <h2 className="text-base font-serif text-stone-100">Schedule 20-Min Alignment Consultation</h2>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F2C25]/45 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="w-full max-w-md bg-[#FAF7F2] border border-[#E5DDD0] rounded-2xl shadow-2xl p-6 text-[#2D3E35] space-y-4">
+            <h2 className="text-lg font-serif font-bold text-[#2D3E35]">Schedule Guest Alignment Call</h2>
             <form onSubmit={handleCreateEvent} className="space-y-3 text-xs">
               <div>
-                <label className="block text-stone-400 mb-1">Guest Name</label>
+                <label className="block text-[#5C6B5E] font-medium mb-1">Guest Name</label>
                 <input
                   type="text"
                   value={newGuestName}
                   onChange={e => {
                     setNewGuestName(e.target.value);
-                    if (!newTitle) setNewTitle(`20-Min Alignment Call: ${e.target.value}`);
+                    if (!newTitle) setNewTitle(`Alignment Call: ${e.target.value}`);
                   }}
-                  placeholder="e.g. Sarah Jenkins"
-                  className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-lg text-stone-200 focus:outline-none focus:border-amber-500"
+                  placeholder="Guest full name"
+                  className="w-full px-3 py-2 bg-white border border-[#E5DDD0] rounded-lg text-[#2D3E35] focus:outline-none focus:border-[#2D3E35]"
                 />
               </div>
 
               <div>
-                <label className="block text-stone-400 mb-1">Event Title</label>
+                <label className="block text-[#5C6B5E] font-medium mb-1">Event Title</label>
                 <input
                   type="text"
                   value={newTitle}
                   onChange={e => setNewTitle(e.target.value)}
-                  placeholder="e.g. 20-Min Alignment Call: Sarah Jenkins"
-                  className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-lg text-stone-200 focus:outline-none focus:border-amber-500"
+                  placeholder="e.g. Alignment Call with Guest"
+                  className="w-full px-3 py-2 bg-white border border-[#E5DDD0] rounded-lg text-[#2D3E35] focus:outline-none focus:border-[#2D3E35]"
                   required
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-stone-400 mb-1">Sanctuary</label>
+                  <label className="block text-[#5C6B5E] font-medium mb-1">Retreat</label>
                   <select
                     value={newSanctuary}
                     onChange={e => setNewSanctuary(e.target.value)}
-                    className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-lg text-stone-200 focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 bg-white border border-[#E5DDD0] rounded-lg text-[#2D3E35] focus:outline-none focus:border-[#2D3E35]"
                   >
+                    <option value="puerto-vallarta-2027">Puerto Vallarta, Mexico</option>
                     <option value="nosara">Nosara, Costa Rica</option>
                     <option value="amalfi">Amalfi Coast, Italy</option>
-                    <option value="bali">Bali Sanctuary</option>
-                    <option value="riviera-maya">Riviera Maya</option>
+                    <option value="bali">Ubud &amp; Sidemen, Bali</option>
+                    <option value="riviera-maya">Riviera Maya, Mexico</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-stone-400 mb-1">Date & Time</label>
+                  <label className="block text-[#5C6B5E] font-medium mb-1">Date &amp; Time</label>
                   <input
                     type="datetime-local"
                     value={newStartTime}
                     onChange={e => setNewStartTime(e.target.value)}
-                    className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-lg text-stone-200 focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 bg-white border border-[#E5DDD0] rounded-lg text-[#2D3E35] focus:outline-none focus:border-[#2D3E35]"
                     required
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-stone-400 mb-1">Clinical Prep Notes</label>
+                <label className="block text-[#5C6B5E] font-medium mb-1">Notes</label>
                 <textarea
                   value={newNotes}
                   onChange={e => setNewNotes(e.target.value)}
                   rows={2}
-                  placeholder="e.g. Discuss insomnia baseline, 4-7-8 vagal reset, and private villa suite."
-                  className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-lg text-stone-200 focus:outline-none focus:border-amber-500"
+                  placeholder="Room preference, wellness goals, or flight questions…"
+                  className="w-full px-3 py-2 bg-white border border-[#E5DDD0] rounded-lg text-[#2D3E35] focus:outline-none focus:border-[#2D3E35]"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-stone-800">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E5DDD0]">
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="px-3.5 py-1.5 rounded-lg bg-stone-800 text-stone-300 hover:bg-stone-700"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#F2ECE4] text-[#2D3E35] hover:bg-[#EBE3D8] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-semibold"
+                  className="px-4 py-1.5 rounded-lg bg-[#2D3E35] hover:bg-[#1F2C25] text-[#FAF7F2] font-semibold cursor-pointer"
                 >
-                  {submitting ? "Booking..." : "Book Call"}
+                  {submitting ? "Saving…" : "Save Call"}
                 </button>
               </div>
             </form>

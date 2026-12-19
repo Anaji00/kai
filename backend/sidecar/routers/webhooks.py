@@ -1,4 +1,5 @@
 import logging
+import re
 import uuid
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
@@ -160,6 +161,21 @@ def list_webhook_events(
     ]
 
 
+def _coerce_clean_str(val: Any, default: str = "") -> str:
+    """Safely coerces nested dicts/lists/primitives into clean, HTML-free strings so SQLAlchemy never hits InterfaceError."""
+    if isinstance(val, dict):
+        val = val.get("name") or val.get("full_name") or val.get("type") or val.get("id") or ""
+    elif isinstance(val, list):
+        val = val[0] if val else ""
+    if val is None or isinstance(val, (dict, list)):
+        return default
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", str(val))
+    s = re.sub(r"<[a-zA-Z/!][^>]*>", "", s)
+    s = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", s).replace("\xa0", " ")
+    s = re.sub(r"\s+", " ", s).strip()
+    return s or default
+
+
 @router.post("/hospitality", dependencies=[Depends(verify_webhook_signature)])
 def handle_hospitality_webhook(
     payload: Dict[str, Any],
@@ -169,8 +185,8 @@ def handle_hospitality_webhook(
     """
     Handles inbound Expedia EPS / Hotel PMS webhooks with idempotency deduplication.
     """
-    provider = payload.get("provider", "expedia_pms")
-    event_type = payload.get("event_type", "hospitality.booking")
+    provider = _coerce_clean_str(payload.get("provider"), "expedia_pms")
+    event_type = _coerce_clean_str(payload.get("event_type"), "hospitality.booking")
     provider_event_id = x_event_id or payload.get("event_id") or payload.get("id")
     if provider_event_id:
         existing = db.query(WebhookEventLog).filter(WebhookEventLog.provider_event_id == str(provider_event_id)).first()
@@ -220,7 +236,7 @@ def handle_flight_desk_webhook(
     Handles inbound Cirium / Grand Travel flight tracking events.
     When a delay or gate change occurs, stages an ActionDraft for tarmac chauffeur coordination.
     """
-    event_type = payload.get("event_type", "flight.status_update")
+    event_type = _coerce_clean_str(payload.get("event_type"), "flight.status_update")
     provider_event_id = x_event_id or payload.get("event_id") or payload.get("id")
     if provider_event_id:
         existing = db.query(WebhookEventLog).filter(WebhookEventLog.provider_event_id == str(provider_event_id)).first()
@@ -248,10 +264,14 @@ def handle_flight_desk_webhook(
     )
     db.add(log)
 
-    guest_name = payload.get("passenger") or payload.get("guest_name") or "Marcus Aurelius"
-    flight_num = payload.get("flight") or payload.get("flight_number") or "DL 1928"
-    delay_mins = payload.get("delay_minutes", 45)
-    eta = payload.get("eta") or "16:15 UTC"
+    guest_name = _coerce_clean_str(payload.get("passenger") or payload.get("guest_name"), "Valued Guest")
+    flight_raw = _coerce_clean_str(payload.get("flight") or payload.get("flight_number"), "DL 1928").upper()
+    flight_num = re.sub(r"^([A-Z]{2,3})[-\s]+(\d{1,4})$", r"\1 \2", flight_raw)
+    try:
+        delay_mins = max(0, int(payload.get("delay_minutes", 45)))
+    except (TypeError, ValueError):
+        delay_mins = 0
+    eta = _coerce_clean_str(payload.get("eta"), "16:15 UTC")
 
     draft = ActionDraft(
         type="flight_delay_chauffeur_update",

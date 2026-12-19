@@ -3,51 +3,7 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ChevronDown, Sparkles } from "lucide-react";
-
-interface FAQItem {
-  question: string;
-  answer: string;
-  category: "Philosophy" | "Experience" | "Travel & Logistics";
-}
-
-const FAQS: FAQItem[] = [
-  {
-    category: "Philosophy",
-    question: "How does KAI differ from typical wellness or yoga retreats?",
-    answer:
-      "Most retreats offer temporary escapes with generic classes. KAI was founded by Kareena Islam to treat the root of modern burnout: chronic nervous system stress and exhaustion. Every schedule, breathwork cadence, Yin pose, and 432Hz crystal bowl frequency is clinical-grade and intentionally sequenced to shift your body from chronic fight-or-flight tension into deep, restful peace.",
-  },
-  {
-    category: "Experience",
-    question: "Do I need previous experience in yoga, breathwork, or sound healing?",
-    answer:
-      "Not at all. With Kareena’s clinical nursing background and RYT certifications, movement practices prioritize orthopedic safety, anatomical modifications, and restorative myofascial release. Every session meets your body exactly where it is, whether you are an experienced practitioner or have never stepped on a yoga mat.",
-  },
-  {
-    category: "Travel & Logistics",
-    question: "How does Grand Travel & Cruise secure the best rates and private estate access?",
-    answer:
-      "With over 25 years as a host agency powerhouse and elite Funjet 500 Club recognition under Jay Islam, Grand Travel & Cruise commands high-volume global purchasing power. We negotiate full private estate buyouts, preferred group air contracts, complimentary villa upgrades, and exclusive industry rates that individual travelers or ordinary retreat hosts cannot secure on their own. You experience secluded multi-million dollar estates at preferred pricing.",
-  },
-  {
-    category: "Experience",
-    question: "How do KAI retreats connect guests with authentic local customs and culture?",
-    answer:
-      "Honored as a Future Leaders in Travel advisor, Kareena rejects sterile tourist enclaves. Every sanctuary is built around intimate, respectful cultural immersion through long-standing relationships with local elders, priests, artisans, and organic farmers. Guests experience sacred local customs—such as private Melukat water purification ceremonies led by Balinese high priests, generational olive harvest tables in Ravello, and native botanical medicine in Costa Rica—with deep reverence and authenticity.",
-  },
-  {
-    category: "Travel & Logistics",
-    question: "How does travel booking and flight coordination work?",
-    answer:
-      "Through our direct backing by Grand Travel & Cruise (25+ years of host agency mastery), our dedicated travel desk manages every detail: optimal flight routing, schedule change protections, luggage handling, and private chauffeured VIP transfers directly to sanctuary gates. We eliminate travel friction entirely so your body unwinds and settles into ease the moment you leave home.",
-  },
-  {
-    category: "Experience",
-    question: "Can dietary preferences, allergies, or restrictions be accommodated?",
-    answer:
-      "Yes, completely. Prior to arrival, you complete a comprehensive clinical wellness and dietary intake form. Our chefs prepare organic, anti-inflammatory, farm-to-table meals tailored precisely to gluten-free, vegan, vegetarian, dairy-free, or specific allergy profiles.",
-  },
-];
+import { FAQS } from "@/lib/faqs";
 
 export default function FAQSection() {
   const [openIndex, setOpenIndex] = useState<number | null>(0);

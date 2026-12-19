@@ -8,6 +8,9 @@ import { FormFillProposal } from "./portal-form-bus";
 import { backendOrigin } from "./backend-origin";
 import { authFetch } from "./auth-fetch";
 
+export * from "./api/guest-docs";
+export * from "./api/ops-automation";
+
 export interface ClinicalProfile {
   movement_experience?: string;
   passport_valid?: string;
@@ -1121,7 +1124,8 @@ export const VAX_CLIENT_PRESETS: Record<
 
 export type SmartPasteExtractionResult = SmartPasteExtractedData;
 
-const ALLOW_LOCAL_CRM_FALLBACK = process.env.NODE_ENV !== "production";
+// Never silently fake CRM persistence in localStorage; surface clear errors if backend is unreachable.
+const ALLOW_LOCAL_CRM_FALLBACK = false;
 
 export interface SmartPasteExtractedData {
   guest_name: string;
@@ -2708,7 +2712,8 @@ export async function chatWithCopilot(
   guestContext?: Record<string, unknown>,
   sanctuarySlug?: string,
   currentPage?: string,
-  conversationHistory?: Array<{ role: string; content: string }>
+  conversationHistory?: Array<{ role: string; content: string }>,
+  autoRunLowRisk: boolean = false
 ): Promise<CopilotChatResponse> {
   try {
     const res = await authFetch(`${getBaseUrl()}/copilot/chat`, {
@@ -2720,24 +2725,18 @@ export async function chatWithCopilot(
         guest_context: guestContext,
         sanctuary_slug: sanctuarySlug,
         current_page: currentPage,
-        conversation_history: conversationHistory
+        conversation_history: conversationHistory,
+        auto_run_low_risk: autoRunLowRisk
       })
     });
     if (!res.ok) {
-      throw new Error(`Server returned status ${res.status}`);
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.detail || `Assistant request failed (${res.status})`);
     }
     const data: CopilotChatResponse = await res.json();
-    if (data.form_fill_proposal?.executed && data.form_fill_proposal?.fields) {
-      executeLocalCopilotCrmAction({
-        form_type: data.form_fill_proposal.form_type,
-        action_type: data.form_fill_proposal.action_type,
-        sanctuary_slug: data.sanctuary_slug || sanctuarySlug,
-        fields: data.form_fill_proposal.fields as Record<string, unknown>,
-      });
-    }
     return data;
-  } catch {
-    return synthesizeLocalCopilotResponse(message, mode, guestContext, sanctuarySlug || "puerto-vallarta-2027");
+  } catch (err) {
+    throw err instanceof Error ? err : new Error("Could not reach the KAI Assistant service.");
   }
 }
 
@@ -2748,74 +2747,33 @@ export async function chatWithCopilotStream(
   sanctuarySlug?: string,
   currentPage?: string,
   conversationHistory?: Array<{ role: string; content: string }>,
-  callbacks?: CopilotStreamCallbacks
+  callbacks?: CopilotStreamCallbacks,
+  autoRunLowRisk: boolean = false
 ): Promise<void> {
-  try {
-    const res = await authFetch(`${getBaseUrl()}/copilot/chat/stream`, {
-      method: "POST",
-      headers: getAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        message,
-        mode,
-        guest_context: guestContext,
-        sanctuary_slug: sanctuarySlug,
-        current_page: currentPage,
-        conversation_history: conversationHistory
-      })
-    });
+  const res = await authFetch(`${getBaseUrl()}/copilot/chat/stream`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({
+      message,
+      mode,
+      guest_context: guestContext,
+      sanctuary_slug: sanctuarySlug,
+      current_page: currentPage,
+      conversation_history: conversationHistory,
+      auto_run_low_risk: autoRunLowRisk
+    })
+  });
 
-    if (!res.ok || !res.body) {
-      throw new Error(`SSE stream unavailable (${res.status})`);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder("utf-8");
-    let buffer = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const events = buffer.split("\n\n");
-      buffer = events.pop() || "";
-
-      for (const event of events) {
-        const trimmed = event.trim();
-        if (trimmed.startsWith("data: ")) {
-          try {
-            const data = JSON.parse(trimmed.slice(6));
-            if (data.type === "meta") {
-              if (data.form_fill_proposal?.executed && data.form_fill_proposal?.fields) {
-                executeLocalCopilotCrmAction({
-                  form_type: data.form_fill_proposal.form_type,
-                  action_type: data.form_fill_proposal.action_type,
-                  sanctuary_slug: data.sanctuary_slug || sanctuarySlug,
-                  fields: data.form_fill_proposal.fields as Record<string, unknown>,
-                });
-              }
-              callbacks?.onMeta?.(data);
-            } else if (data.type === "token" && data.content) {
-              callbacks?.onToken(data.content);
-            } else if (data.type === "done") {
-              callbacks?.onDone?.();
-            } else if (data.type === "error") {
-              throw new Error(data.message || "Streaming error occurred");
-            }
-          } catch {
-            // Non-JSON or incomplete chunk, continue buffer
-          }
-        }
-      }
-    }
-
-    callbacks?.onDone?.();
-  } catch {
-    const fallback = synthesizeLocalCopilotResponse(
+  if (!res.ok || !res.body) {
+    // Fall back cleanly to non-streaming real backend endpoint (never fake local CRM text)
+    const fallback = await chatWithCopilot(
       message,
       mode,
       guestContext,
-      sanctuarySlug || "puerto-vallarta-2027"
+      sanctuarySlug,
+      currentPage,
+      conversationHistory,
+      autoRunLowRisk
     );
     callbacks?.onMeta?.({
       mode: fallback.mode,
@@ -2828,12 +2786,49 @@ export async function chatWithCopilotStream(
       sanctuary_slug: fallback.sanctuary_slug,
       model_used: fallback.model_used,
     });
-    const words = fallback.response_text.split(" ");
-    for (let i = 0; i < words.length; i++) {
-      callbacks?.onToken((i === 0 ? "" : " ") + words[i]);
+    if (fallback.response_text) {
+      callbacks?.onToken(fallback.response_text);
     }
     callbacks?.onDone?.();
+    return;
   }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    const events = buffer.split("\n\n");
+    buffer = events.pop() || "";
+
+    for (const event of events) {
+      const trimmed = event.trim();
+      if (trimmed.startsWith("data: ")) {
+        try {
+          const data = JSON.parse(trimmed.slice(6));
+          if (data.type === "meta") {
+            callbacks?.onMeta?.(data);
+          } else if (data.type === "token" && data.content) {
+            callbacks?.onToken(data.content);
+          } else if (data.type === "done") {
+            callbacks?.onDone?.();
+          } else if (data.type === "error") {
+            throw new Error(data.message || "Streaming error occurred");
+          }
+        } catch (parseErr) {
+          if (parseErr instanceof Error && parseErr.message !== "Unexpected end of JSON input") {
+            callbacks?.onError?.(parseErr);
+          }
+        }
+      }
+    }
+  }
+
+  callbacks?.onDone?.();
 }
 
 export interface CopilotExecuteActionResult {
@@ -2853,6 +2848,7 @@ export async function executeCopilotCrmAction(payload: {
   sanctuary_slug?: string;
   fields?: Record<string, unknown>;
   payload?: Record<string, unknown>;
+  steps?: Array<Record<string, unknown>>;
 }): Promise<CopilotExecuteActionResult> {
   try {
     const res = await authFetch(`${getBaseUrl()}/copilot/execute-action`, {
@@ -2878,6 +2874,24 @@ export async function executeCopilotCrmAction(payload: {
     }
   }
   return executeLocalCopilotCrmAction(payload);
+}
+
+export async function transcribeCopilotVoice(
+  audioBlob: Blob,
+  filename: string = "copilot_voice.webm"
+): Promise<{ raw_transcript: string; normalized_transcript: string }> {
+  const formData = new FormData();
+  formData.append("audio", audioBlob, filename);
+  formData.append("language", "en");
+  const res = await authFetch(`${getBaseUrl()}/copilot/transcribe`, {
+    method: "POST",
+    body: formData,
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody.detail || `Voice transcription failed (${res.status})`);
+  }
+  return await res.json();
 }
 
 export interface CopilotCrmSnapshot {
@@ -4729,6 +4743,13 @@ export interface CRMClientItem {
   medical_clearance_status?: "PENDING_REVIEW" | "CLEARED" | "ACTION_REQUIRED";
   companion_id?: string;
   companion_name?: string;
+  seeking_roommate?: boolean;
+  roommate_preferences?: string;
+  referred_by?: string;
+  alumni_cohorts?: string[];
+  uploaded_documents?: import("./api/guest-docs").UploadedGuestDocument[];
+  passport_expiry?: string;
+  emergency_contact?: { name?: string; phone?: string; relation?: string };
   total_lifetime_spend: number;
   total_trips_count: number;
   source?: string;
@@ -4765,6 +4786,9 @@ export interface CRMTripItem {
   dietary_notes?: string;
   clinical_flags?: string[];
   deep_link?: string;
+  created_by?: string;
+  readiness_score?: number;
+  missing_items?: string[];
   activity_timeline?: Array<{
     event: string;
     title: string;
@@ -4852,6 +4876,10 @@ export interface CRMClientCreatePayload {
   medical_clearance_status?: "PENDING_REVIEW" | "CLEARED" | "ACTION_REQUIRED";
   companion_id?: string;
   companion_name?: string;
+  referred_by?: string;
+  seeking_roommate?: boolean;
+  roommate_preferences?: string;
+  alumni_cohorts?: string[];
   source?: string;
   movement_experience?: string;
   intentions?: string;
@@ -6323,4 +6351,442 @@ export async function recordClinicalClearance(intakeId: string, reason: string):
     const err = await res.json().catch(() => ({}));
     throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to record the clearance');
   }
+}
+
+// =============================================================================
+// CRM ENHANCEMENTS API (Dynamic Cohorts, Readiness & Chasers, Commission Ledger,
+// Waitlist & Roommates, Follow-Up Tasks, Bulk Ops, Duplicate Merge, Audit & FX)
+// =============================================================================
+
+export interface CRMCohortItem {
+  id: number;
+  slug: string;
+  title: string;
+  destination: string;
+  country: string;
+  resort_name: string;
+  gateway_airport: string;
+  dates: string;
+  year: number;
+  season: string;
+  duration: string;
+  capacity_limit: number;
+  confirmed_count: number;
+  waitlist_count: number;
+  spots_remaining: number;
+  investment_starting: string;
+  room_tiers: Array<{ name: string; price: number; occupancy?: string }>;
+  deposit_due_date?: string | null;
+  final_payment_due_date?: string | null;
+  supplier_deposit_cutoff?: string | null;
+  rooming_list_cutoff?: string | null;
+  attrition_cutoff?: string | null;
+  status: string;
+  avg_readiness_pct: number;
+  total_revenue: number;
+  total_collected: number;
+  balance_due: number;
+}
+
+export async function fetchCrmCohorts(): Promise<CRMCohortItem[]> {
+  const res = await sidecarFetch(`/crm/cohorts`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch sanctuary cohorts");
+  return await res.json();
+}
+
+export async function createCrmCohort(payload: {
+  slug: string;
+  title: string;
+  destination: string;
+  country?: string;
+  resort_name?: string;
+  gateway_airport?: string;
+  dates: string;
+  year?: number;
+  season?: string;
+  duration?: string;
+  capacity_limit?: number;
+  investment_starting?: string;
+  room_tiers?: Array<{ name: string; price: number; occupancy?: string }>;
+  deposit_due_date?: string;
+  final_payment_due_date?: string;
+  supplier_deposit_cutoff?: string;
+  rooming_list_cutoff?: string;
+  attrition_cutoff?: string;
+  status?: string;
+}): Promise<{ success: boolean; cohort: CRMCohortItem }> {
+  const res = await sidecarFetch(`/crm/cohorts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to create retreat cohort");
+  }
+  return await res.json();
+}
+
+export async function updateCrmCohort(
+  slug: string,
+  payload: Partial<CRMCohortItem>
+): Promise<{ success: boolean; cohort: CRMCohortItem }> {
+  const res = await sidecarFetch(`/crm/cohorts/${encodeURIComponent(slug)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to update retreat cohort");
+  }
+  return await res.json();
+}
+
+export async function stageCohortChaserBatch(
+  sanctuarySlug: string,
+  payload: {
+    milestone: "T-60" | "T-30" | "T-14" | "T-7" | "CUSTOM";
+    filter_missing?: string[];
+    trip_ids?: string[];
+    custom_note?: string;
+  }
+): Promise<{
+  success: boolean;
+  sanctuary_slug: string;
+  milestone: string;
+  staged_count: number;
+  skipped_ready_count: number;
+  drafts: Array<{ draft_id: number; trip_id: string; guest_name: string; readiness_score: number; missing_items: string[] }>;
+}> {
+  const res = await sidecarFetch(`/crm/cohorts/${encodeURIComponent(sanctuarySlug)}/chaser-batch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to stage chaser batch");
+  }
+  return await res.json();
+}
+
+export interface CRMCommissionItem {
+  id: string;
+  trip_id?: string | null;
+  sanctuary_slug: string;
+  client_name: string;
+  vax_reservation_number?: string | null;
+  supplier_name: string;
+  gross_booking_amount: number;
+  commission_rate_pct: number;
+  expected_commission: number;
+  received_commission: number;
+  advisor_share: number;
+  agency_share: number;
+  status: "EXPECTED" | "INVOICED" | "PAID";
+  host_advisor: string;
+  advisor_split_pct: number;
+  supplier_deposit_due?: string | null;
+  rooming_list_due?: string | null;
+  final_supplier_payment_due?: string | null;
+  notes?: string | null;
+  paid_at?: string | null;
+  created_at?: string | null;
+}
+
+export async function fetchCrmCommissions(sanctuarySlug?: string): Promise<{
+  entries: CRMCommissionItem[];
+  summary: {
+    count: number;
+    total_expected: number;
+    total_invoiced: number;
+    total_received: number;
+    outstanding_commission: number;
+  };
+}> {
+  const qs = sanctuarySlug && sanctuarySlug !== "ALL" ? `?sanctuary_slug=${encodeURIComponent(sanctuarySlug)}` : "";
+  const res = await sidecarFetch(`/crm/commissions${qs}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch commission ledger");
+  return await res.json();
+}
+
+export async function createCrmCommission(payload: {
+  trip_id?: string;
+  sanctuary_slug: string;
+  client_name: string;
+  vax_reservation_number?: string;
+  supplier_name?: string;
+  gross_booking_amount: number;
+  commission_rate_pct?: number;
+  expected_commission?: number;
+  received_commission?: number;
+  status?: "EXPECTED" | "INVOICED" | "PAID";
+  host_advisor?: string;
+  advisor_split_pct?: number;
+  supplier_deposit_due?: string;
+  rooming_list_due?: string;
+  final_supplier_payment_due?: string;
+  notes?: string;
+}): Promise<{ success: boolean; entry: CRMCommissionItem }> {
+  const res = await sidecarFetch(`/crm/commissions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to create commission entry");
+  }
+  return await res.json();
+}
+
+export async function updateCrmCommission(
+  entryId: string,
+  payload: Partial<CRMCommissionItem>
+): Promise<{ success: boolean; entry: CRMCommissionItem }> {
+  const res = await sidecarFetch(`/crm/commissions/${encodeURIComponent(entryId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to update commission entry");
+  }
+  return await res.json();
+}
+
+export async function promoteWaitlistGuest(
+  sanctuarySlug: string,
+  payload: { trip_id?: string; hold_hours?: number } = {}
+): Promise<{
+  success: boolean;
+  trip_id: string;
+  guest_name: string;
+  new_status: string;
+  spots_remaining: number;
+  draft_id: number;
+}> {
+  const res = await sidecarFetch(`/crm/cohorts/${encodeURIComponent(sanctuarySlug)}/promote-waitlist`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Could not promote waitlisted guest");
+  }
+  return await res.json();
+}
+
+export interface RoommateSoloGuest {
+  trip_id: string;
+  client_id: string;
+  client_name: string;
+  client_email: string;
+  room_tier: string;
+  total_investment: number;
+  seeking_roommate: boolean;
+  roommate_preferences: string;
+  status: string;
+}
+
+export async function fetchRoommateMatches(sanctuarySlug: string): Promise<{
+  sanctuary_slug: string;
+  solo_guests: RoommateSoloGuest[];
+  suggested_pairs: Array<{ guest_a: RoommateSoloGuest; guest_b: RoommateSoloGuest; reason: string }>;
+}> {
+  const res = await sidecarFetch(`/crm/cohorts/${encodeURIComponent(sanctuarySlug)}/roommate-matches`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed to fetch roommate matches");
+  return await res.json();
+}
+
+export async function pairCohortRoommates(
+  sanctuarySlug: string,
+  payload: {
+    primary_trip_id: string;
+    secondary_trip_id: string;
+    shared_room_tier?: string;
+    split_folio_evenly?: boolean;
+  }
+): Promise<{ success: boolean; paired: string[]; room_tier: string; split_folio_evenly: boolean; draft_id: number }> {
+  const res = await sidecarFetch(`/crm/cohorts/${encodeURIComponent(sanctuarySlug)}/pair-roommates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to pair roommates");
+  }
+  return await res.json();
+}
+
+export interface CRMAdvisorTaskItem {
+  id: string;
+  client_id?: string | null;
+  client_name?: string | null;
+  trip_id?: string | null;
+  title: string;
+  notes?: string | null;
+  due_date?: string | null;
+  priority: "HIGH" | "NORMAL" | "LOW";
+  assigned_to: string;
+  status: "OPEN" | "SNOOZED" | "DONE";
+  is_overdue: boolean;
+  completed_at?: string | null;
+  created_by: string;
+  created_at?: string | null;
+}
+
+export async function fetchCrmTasks(params?: {
+  status?: string;
+  client_id?: string;
+  assigned_to?: string;
+}): Promise<CRMAdvisorTaskItem[]> {
+  const sp = new URLSearchParams();
+  if (params?.status) sp.set("status", params.status);
+  if (params?.client_id) sp.set("client_id", params.client_id);
+  if (params?.assigned_to) sp.set("assigned_to", params.assigned_to);
+  const qs = sp.toString() ? `?${sp.toString()}` : "";
+  const res = await sidecarFetch(`/crm/tasks${qs}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch advisor tasks");
+  return await res.json();
+}
+
+export async function createCrmTask(payload: {
+  client_id?: string;
+  client_name?: string;
+  trip_id?: string;
+  title: string;
+  notes?: string;
+  due_date?: string;
+  priority?: "HIGH" | "NORMAL" | "LOW";
+  assigned_to?: string;
+}): Promise<{ success: boolean; task: CRMAdvisorTaskItem }> {
+  const res = await sidecarFetch(`/crm/tasks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to create advisor task");
+  }
+  return await res.json();
+}
+
+export async function updateCrmTask(
+  taskId: string,
+  payload: Partial<Pick<CRMAdvisorTaskItem, "status" | "due_date" | "priority" | "assigned_to" | "title" | "notes">>
+): Promise<{ success: boolean; task: CRMAdvisorTaskItem }> {
+  const res = await sidecarFetch(`/crm/tasks/${encodeURIComponent(taskId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to update advisor task");
+  }
+  return await res.json();
+}
+
+export async function executeBulkTripAction(payload: {
+  trip_ids: string[];
+  action: "assign_host" | "update_status" | "stage_broadcast";
+  value?: string;
+  message?: string;
+}): Promise<{ success: boolean; action: string; affected_count: number; staged_draft_ids: number[] }> {
+  const res = await sidecarFetch(`/crm/trips/bulk-action`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Bulk action failed");
+  }
+  return await res.json();
+}
+
+export interface DuplicateClientPair {
+  confidence: number;
+  reasons: string[];
+  primary: {
+    id: string;
+    full_name: string;
+    email: string;
+    phone?: string;
+    total_trips_count: number;
+    total_lifetime_spend: number;
+    tags: string[];
+  };
+  duplicate: {
+    id: string;
+    full_name: string;
+    email: string;
+    phone?: string;
+    total_trips_count: number;
+    total_lifetime_spend: number;
+    tags: string[];
+  };
+}
+
+export async function fetchDuplicateClients(): Promise<{ count: number; pairs: DuplicateClientPair[] }> {
+  const res = await sidecarFetch(`/crm/clients/duplicates`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to scan duplicate guests");
+  return await res.json();
+}
+
+export async function mergeDuplicateClients(
+  primaryClientId: string,
+  duplicateClientId: string
+): Promise<{ success: boolean; primary_client_id: string; merged_email: string; moved_trips: number; moved_tasks: number }> {
+  const res = await sidecarFetch(`/crm/clients/merge`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      primary_client_id: primaryClientId,
+      duplicate_client_id: duplicateClientId,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Failed to merge duplicate guest records");
+  }
+  return await res.json();
+}
+
+export interface CRMAuditEventItem {
+  id: number;
+  operator_id: string;
+  operator_email: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  details: Record<string, unknown>;
+  created_at: string | null;
+}
+
+export async function fetchCrmAuditLog(limit: number = 50): Promise<CRMAuditEventItem[]> {
+  const res = await sidecarFetch(`/crm/audit-log?limit=${limit}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch staff audit log");
+  return await res.json();
+}
+
+export interface LiveFxRatesResponse {
+  base: string;
+  rates: Record<string, number>;
+  source: string;
+  updated_at: string;
+}
+
+export async function fetchLiveFxRates(refresh: boolean = false): Promise<LiveFxRatesResponse> {
+  const res = await sidecarFetch(`/crm/fx-rates${refresh ? "?refresh=true" : ""}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to fetch FX rates");
+  return await res.json();
 }

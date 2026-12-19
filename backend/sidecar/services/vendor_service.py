@@ -265,10 +265,75 @@ def get_vendor(db: Session, vendor_id: str) -> Optional[VendorSupplierRecord]:
     return db.query(VendorSupplierRecord).filter(VendorSupplierRecord.id == vendor_id).first()
 
 
+import math
+import re
+
+
+def _clean_vendor_text(val: Optional[str]) -> str:
+    if not val:
+        return ""
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", str(val))
+    s = re.sub(r"<[a-zA-Z/!][^>]*>", "", s)
+    s = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", s).replace("\xa0", " ")
+    s = re.sub(r"[^\S\n]+", " ", s.replace("\r\n", "\n").replace("\r", "\n"))
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r" *\n *", "\n", s)).strip()
+
+
+def _validate_and_clean_vendor_data(data: Dict[str, Any], partial: bool = False) -> Dict[str, Any]:
+    cleaned = dict(data)
+    if "name" in cleaned and cleaned["name"] is not None:
+        cleaned["name"] = _clean_vendor_text(cleaned["name"])
+        if not cleaned["name"]:
+            raise ValueError("Vendor name cannot be blank.")
+    elif not partial:
+        raise ValueError("Vendor name is required.")
+
+    if "category" in cleaned and cleaned["category"] is not None:
+        cleaned["category"] = _clean_vendor_text(cleaned["category"]).upper()
+    if "sanctuary_slug" in cleaned and cleaned["sanctuary_slug"] is not None:
+        cleaned["sanctuary_slug"] = _clean_vendor_text(cleaned["sanctuary_slug"]).lower() or "all"
+    if "email" in cleaned and cleaned["email"] is not None:
+        cleaned["email"] = _clean_vendor_text(cleaned["email"]).lower() or None
+    for text_key in ("contact_name", "phone", "payment_terms", "service_description", "clinical_relevance"):
+        if text_key in cleaned and cleaned[text_key] is not None:
+            cleaned[text_key] = _clean_vendor_text(cleaned[text_key])
+
+    if "website" in cleaned and cleaned["website"] is not None:
+        site = _clean_vendor_text(cleaned["website"])
+        if site:
+            low = site.lower()
+            if low.startswith(("javascript:", "data:", "vbscript:")) or not low.startswith(("http://", "https://")):
+                raise ValueError("Vendor website must be a valid http:// or https:// URL.")
+            cleaned["website"] = site
+        else:
+            cleaned["website"] = None
+
+    if "booking_url_or_code" in cleaned and cleaned["booking_url_or_code"] is not None:
+        burl = _clean_vendor_text(cleaned["booking_url_or_code"])
+        if burl and burl.lower().startswith(("javascript:", "data:", "vbscript:")):
+            raise ValueError("Invalid booking URL scheme.")
+        cleaned["booking_url_or_code"] = burl or None
+
+    if "commission_rate" in cleaned and cleaned["commission_rate"] is not None:
+        rate = float(cleaned["commission_rate"])
+        if not math.isfinite(rate) or rate < 0.0 or rate > 100.0:
+            raise ValueError("commission_rate must be between 0 and 100.")
+        cleaned["commission_rate"] = round(rate, 2)
+
+    if "lead_time_days" in cleaned and cleaned["lead_time_days"] is not None:
+        ltd = int(cleaned["lead_time_days"])
+        if ltd < 0 or ltd > 365:
+            raise ValueError("lead_time_days must be between 0 and 365.")
+        cleaned["lead_time_days"] = ltd
+
+    return cleaned
+
+
 def create_vendor(db: Session, data: Dict[str, Any]) -> VendorSupplierRecord:
     """
     Creates vendor in SQLite local persistent storage AND syncs to KAI Sanctuary CRM Registry.
     """
+    data = _validate_and_clean_vendor_data(data, partial=False)
     name = data["name"]
     category = data["category"]
     sanctuary_slug = data.get("sanctuary_slug", "all").lower()
@@ -329,7 +394,8 @@ def update_vendor(db: Session, vendor_id: str, data: Dict[str, Any]) -> Optional
     if not rec:
         return None
 
-    for k, v in data.items():
+    cleaned = _validate_and_clean_vendor_data(data, partial=True)
+    for k, v in cleaned.items():
         if hasattr(rec, k) and v is not None:
             setattr(rec, k, v)
 

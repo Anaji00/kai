@@ -71,6 +71,9 @@ export default function ClientFormModal({
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [customTagInput, setCustomTagInput] = useState("");
   const [notes, setNotes] = useState("");
+  const [referredBy, setReferredBy] = useState("");
+  const [alumniCohortsText, setAlumniCohortsText] = useState("");
+  const [seekingRoommate, setSeekingRoommate] = useState(false);
 
   // Emergency contact
   const [emgName, setEmgName] = useState("");
@@ -102,16 +105,29 @@ export default function ClientFormModal({
       setFullName(clientToEdit.full_name || "");
       setEmail(clientToEdit.email || "");
       setPhone(clientToEdit.phone || "");
+      setDateOfBirth((clientToEdit as any).date_of_birth || "");
+      setPassportNumber((clientToEdit as any).passport_number || "");
+      setPassportCountry((clientToEdit as any).passport_issuing_country || "United States");
+      setPassportExpiry(clientToEdit.passport_expiry || "");
       setDietaryRequirements(clientToEdit.dietary_requirements || "");
       setHealthNotes(clientToEdit.health_notes || "");
       setMovementExperience(clientToEdit.movement_experience || "Reformer Intermediate");
       setIntentions(clientToEdit.intentions || "");
       setSelectedTags(clientToEdit.tags || []);
       setNotes((clientToEdit as any).notes || "");
+      setReferredBy(clientToEdit.referred_by || "");
+      setAlumniCohortsText((clientToEdit.alumni_cohorts || []).join(", "));
+      setSeekingRoommate(Boolean(clientToEdit.seeking_roommate));
+
+      const ec = (clientToEdit as any).emergency_contact || {};
+      setEmgName(ec.name || "");
+      setEmgRelation(ec.relationship || "");
+      setEmgPhone(ec.phone || "");
+      setEmgEmail(ec.email || "");
 
       // Auto-open sections if data exists
-      if ((clientToEdit as any).passport_number || clientToEdit.passport_valid_6mo) setShowPassportSection(true);
-      if ((clientToEdit as any).emergency_contact) setShowEmergencySection(true);
+      if ((clientToEdit as any).passport_number || clientToEdit.passport_expiry) setShowPassportSection(true);
+      if (ec.name || ec.phone) setShowEmergencySection(true);
       if (clientToEdit.movement_experience || clientToEdit.intentions) setShowMovementSection(true);
     } else {
       setFullName("");
@@ -128,6 +144,9 @@ export default function ClientFormModal({
       setSelectedTags(["VIP Guest"]);
       setCustomTagInput("");
       setNotes("");
+      setReferredBy("");
+      setAlumniCohortsText("");
+      setSeekingRoommate(false);
       setEmgName("");
       setEmgRelation("");
       setEmgPhone("");
@@ -184,19 +203,36 @@ export default function ClientFormModal({
     setErrorMsg(null);
 
     try {
+      const parsedAlumni = alumniCohortsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
       if (isEditing && clientToEdit) {
         await updateCrmClient(clientToEdit.id, {
           full_name: fullName.trim(),
           phone: phone.trim() || undefined,
+          date_of_birth: dateOfBirth.trim() || undefined,
           dietary_requirements: dietaryRequirements.trim() || undefined,
           health_notes: healthNotes.trim() || undefined,
           movement_experience: movementExperience,
           intentions: intentions.trim() || undefined,
           tags: selectedTags,
           notes: notes.trim() || undefined,
+          referred_by: referredBy.trim() || undefined,
+          alumni_cohorts: parsedAlumni,
+          seeking_roommate: seekingRoommate,
           passport_number: passportNumber.trim() || undefined,
           passport_issuing_country: passportCountry.trim() || undefined,
           passport_expiry: passportExpiry.trim() || undefined,
+          emergency_contact: emgName.trim() || emgPhone.trim()
+            ? {
+                name: emgName.trim(),
+                relationship: emgRelation.trim() || "Spouse / Partner",
+                phone: emgPhone.trim() || undefined,
+                email: emgEmail.trim() || undefined,
+              }
+            : undefined,
         });
         onSuccess(`Saved profile changes for ${fullName.trim()}.`);
       } else {
@@ -214,6 +250,9 @@ export default function ClientFormModal({
           intentions: intentions.trim() || undefined,
           tags: selectedTags,
           notes: notes.trim() || undefined,
+          referred_by: referredBy.trim() || undefined,
+          alumni_cohorts: parsedAlumni,
+          seeking_roommate: seekingRoommate,
           emergency_contact: emgName.trim()
             ? {
                 name: emgName.trim(),
@@ -626,6 +665,48 @@ export default function ClientFormModal({
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Section 5.5: Alumni, Referral Attribution & Roommate Pairing */}
+          <div className="bg-white p-4 rounded-xl border border-[#E5DDD0] space-y-3">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-[#2D3E35]">
+              Alumni History, Referral &amp; Roommate Matching
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">
+                  Referred By
+                </label>
+                <input
+                  type="text"
+                  value={referredBy}
+                  onChange={(e) => setReferredBy(e.target.value)}
+                  placeholder="e.g. Sarah Jenkins (Riviera Maya Alumni)"
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">
+                  Past KAI Retreats (Comma-Separated)
+                </label>
+                <input
+                  type="text"
+                  value={alumniCohortsText}
+                  onChange={(e) => setAlumniCohortsText(e.target.value)}
+                  placeholder="e.g. riviera-maya"
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs text-[#2D3E35] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={seekingRoommate}
+                onChange={(e) => setSeekingRoommate(e.target.checked)}
+                className="rounded border-[#E5DDD0] text-[#2D3E35]"
+              />
+              <span>Solo guest open to shared double-occupancy roommate matching</span>
+            </label>
           </div>
 
           {/* Section 6: Internal Host Notes */}

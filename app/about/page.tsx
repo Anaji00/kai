@@ -140,27 +140,23 @@ export default function AboutPage() {
                 </div>
 
                 <p className="text-xs sm:text-sm text-sage/85 leading-relaxed">
-                  For Kareena Islam, caring for others has always been more than a profession &mdash; it’s a way of life.
+                  For Kareena, the worlds of healthcare, wellness, and travel have always been intertwined, each shaping the way she sees the importance of caring for ourselves and experiencing the world around us.
                 </p>
 
                 <p className="text-xs sm:text-sm text-sage/85 leading-relaxed">
-                  As a registered nurse with years of experience caring for patients during some of their most vulnerable moments, Kareena developed a deep appreciation for the connection between physical health, emotional well-being, and the importance of slowing down.
+                  As a registered nurse, she witnessed the weight of burnout firsthand, particularly during the COVID-19 pandemic. She saw how easily people could lose touch with themselves while caring for everyone and everything around them, and how deeply people needed space to pause, reconnect, and rediscover the joy of living.
                 </p>
 
                 <p className="text-xs sm:text-sm text-sage/85 leading-relaxed">
-                  Her passion for wellness eventually led her beyond traditional healthcare and into the world of yoga, meditation, sound healing, and mindful travel.
+                  Her own relationship with wellness began years ago while studying nursing in college. Yoga and mindful movement became an anchor through the demands of nursing school, eventually growing into a lifelong passion and her path as a certified yoga instructor.
                 </p>
 
                 <p className="text-xs sm:text-sm text-sage/85 leading-relaxed">
-                  Growing up in a family deeply rooted in travel and hospitality, Kareena discovered that some of life’s most meaningful experiences happen when we step outside our everyday routines, embrace new cultures, and connect with others.
+                  Travel, meanwhile, has always been in her roots. Growing up in a family deeply grounded in travel and hospitality, she developed an appreciation for the connections, cultures, and perspectives that come from exploring the world. Today, she brings that legacy forward as a travel advisor at Grand Travel &amp; Cruise, where she has spent the past four years helping others experience the world. In 2026, <em>TravelAge West</em> named her one of its Five Future Leaders to Watch in Travel.
                 </p>
 
                 <p className="text-xs sm:text-sm text-sage/85 leading-relaxed">
-                  Recognized as one of the travel industry’s rising stars by Travel Age West, Kareena brings together her healthcare background, love for wellness, and passion for exploring the world.
-                </p>
-
-                <p className="text-xs sm:text-sm text-sage/85 leading-relaxed">
-                  Through KAI Wellness Retreats, she hopes to create a welcoming space where people from all walks of life can pause, breathe, reconnect, and simply be themselves.
+                  Kai was born from the desire to bring these worlds together. A space where wellness extends beyond the familiar, where travel becomes an opportunity for connection, and where people from all walks of life can slow down, discover new places, embrace different cultures, and find a little more of themselves along the way.
                 </p>
 
                 {/* Philosophy Box */}
@@ -620,12 +616,30 @@ export default function AboutPage() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Sanctuary 1: Marival Armony (Upcoming January 2027) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {/* Sanctuary 1: Dreams Cape Cozumel (Next Retreat, April 2027) */}
           <div className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-3 flex flex-col justify-between shadow-sm">
             <div className="space-y-3">
               <span className="rounded-full bg-terracotta/15 text-terracotta border border-terracotta/30 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-wider inline-block">
-                Upcoming Sanctuary • January 28–31, 2027
+                Next Retreat • April 1–5, 2027
+              </span>
+              <h3 className="font-serif text-2xl text-sage font-normal">
+                Dreams Cape Cozumel • Cozumel
+              </h3>
+              <p className="text-xs sm:text-sm text-sage/80 leading-relaxed font-light">
+                An island ringed by the Mesoamerican Reef. Guests enjoy sunrise yoga facing the Caribbean, a boat trip to the starfish shallows of El Cielo, sunset sound baths, and Yucatán flavors at the table.
+              </p>
+            </div>
+            <div className="pt-3 border-t border-sand-border/60 text-[11px] text-olive font-medium">
+              Ocean View Suites • El Cielo Excursion
+            </div>
+          </div>
+
+          {/* Sanctuary 2: Marival Armony (Coming Soon) */}
+          <div className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-3 flex flex-col justify-between shadow-sm">
+            <div className="space-y-3">
+              <span className="rounded-full bg-terracotta/15 text-terracotta border border-terracotta/30 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-wider inline-block">
+                Coming Soon • Puerto Vallarta
               </span>
               <h3 className="font-serif text-2xl text-sage font-normal">
                 Marival Armony • Puerto Vallarta
@@ -639,7 +653,7 @@ export default function AboutPage() {
             </div>
           </div>
 
-          {/* Sanctuary 2: Riviera Maya (Previously Completed Retreat) */}
+          {/* Sanctuary 3: Riviera Maya (Previously Completed Retreat) */}
           <div className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-3 flex flex-col justify-between shadow-sm">
             <div className="space-y-3">
               <span className="rounded-full bg-olive/15 text-olive border border-olive/30 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-wider inline-block">
@@ -649,7 +663,7 @@ export default function AboutPage() {
                 El Dorado Seaside Palms • Riviera Maya
               </h3>
               <p className="text-xs sm:text-sm text-sage/80 leading-relaxed font-light">
-                Our intimate adults-only gathering on the turquoise shores of the Riviera Maya brought guests together for gentle oceanfront movement, sunset sound healing under the palms, nourishing regional cuisine, and lifelong friendships.
+                Our intimate adults-only gathering on the turquoise shores of the Riviera Maya brought guests together for gentle oceanfront movement, sunset sound baths under the palms, nourishing regional cuisine, and lifelong friendships.
               </p>
             </div>
             <div className="pt-3 border-t border-sand-border/60 text-[11px] text-olive font-medium">
@@ -684,7 +698,7 @@ export default function AboutPage() {
               Connect With KAI Wellness Retreats &amp; Grand Travel &amp; Cruise
             </h2>
             <p className="text-xs sm:text-sm text-sage/80 leading-relaxed">
-              Backed by 25+ years of host agency excellence founded with <strong>Jay Islam</strong>, <strong>Grand Travel &amp; Cruise</strong> powers all air, resort, and private transfer logistics for KAI Wellness Retreats. Follow our official channels for live retreat dispatches, cultural previews from Puerto Vallarta, and luxury travel insights.
+              Backed by 35+ years of industry experience, founded with <strong>Jay Islam</strong>, <strong>Grand Travel &amp; Cruise</strong> handles all air, resort, and transfer logistics for KAI Wellness Retreats. Follow our official channels for live retreat dispatches, cultural previews from Puerto Vallarta, and luxury travel insights.
             </p>
           </div>
 
@@ -752,16 +766,10 @@ export default function AboutPage() {
           </div>
           <div className="flex flex-wrap gap-3">
             <Link
-              href="/testimonials"
-              className="rounded-full border border-sand-border bg-sand px-5 py-2.5 text-xs font-medium text-sage hover:bg-sand-muted transition-colors"
-            >
-              View Past Retreat Photos &amp; Testimonials
-            </Link>
-            <Link
-              href="/book?retreat=puerto-vallarta-2027"
+              href="/book?retreat=cozumel-2027"
               className="rounded-full bg-sage px-6 py-2.5 text-xs uppercase tracking-widest text-linen font-semibold hover:bg-sage-dark transition-all shadow"
             >
-              Reserve Puerto Vallarta (Jan 28–31, 2027)
+              Reserve Cozumel (Apr 1–5, 2027)
             </Link>
           </div>
         </div>

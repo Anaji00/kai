@@ -10,6 +10,7 @@ comments, internal CRM IDs, or financial calculations to the guest surface.
 import logging
 import hashlib
 import hmac
+import re
 import secrets
 import time
 from typing import Dict, Any, Optional, List
@@ -512,6 +513,62 @@ def get_guest_portal_data(token: Optional[str], db: Optional[Session] = None, gu
             "status": "Your Grand Travel & Cruise Air Desk is coordinating your lie-flat seats. Final itinerary sent 72 hours before departure.",
         }
 
+    # Pull guest-safe pre-departure check-in status (NEVER exposes internal notes, clinical flags, or financials)
+    checkin_status = {
+        "waiver_signed": False,
+        "flight_submitted": bool(flight and (flight.get("flight_number") or flight.get("departure_airport"))),
+        "flight_number": flight.get("flight_number", "") if flight else "",
+        "airline": flight.get("preferred_airline", "") if flight else "",
+        "departure_airport": flight.get("departure_airport", "") if flight else "",
+        "arrival_time": "",
+        "passport_expiry": "",
+        "passport_valid_6mo": True,
+        "emergency_contact_name": "",
+        "emergency_contact_phone": "",
+        "emergency_contact_relation": "",
+        "dietary_requirements": "",
+        "seeking_roommate": False,
+        "roommate_preferences": "",
+    }
+    guest_email = (session.get("email") or "").strip().lower()
+    if guest_email and db is not None:
+        try:
+            from backend.sidecar.models import CRMClient, CRMTrip
+            from sqlalchemy import func as sa_func
+            client_row = db.query(CRMClient).filter(CRMClient.email == guest_email).first()
+            if not client_row:
+                client_row = db.query(CRMClient).filter(sa_func.lower(CRMClient.email) == guest_email).first()
+            if client_row:
+                ec = client_row.emergency_contact or {}
+                checkin_status.update({
+                    "waiver_signed": (getattr(client_row, "waiver_status", "PENDING") or "").upper() in ("SIGNED", "EXEMPT"),
+                    "passport_expiry": client_row.passport_expiry or "",
+                    "passport_valid_6mo": bool(client_row.passport_valid_6mo),
+                    "emergency_contact_name": ec.get("name", ""),
+                    "emergency_contact_phone": ec.get("phone", ""),
+                    "emergency_contact_relation": ec.get("relation", ""),
+                    "dietary_requirements": client_row.dietary_requirements or "",
+                    "seeking_roommate": bool(getattr(client_row, "seeking_roommate", False)),
+                    "roommate_preferences": getattr(client_row, "roommate_preferences", "") or "",
+                    "uploaded_documents": getattr(client_row, "uploaded_documents", None) or [],
+                })
+                trip_row = (
+                    db.query(CRMTrip)
+                    .filter(CRMTrip.client_id == client_row.id, CRMTrip.status.notin_(["CANCELLED"]))
+                    .order_by(CRMTrip.created_at.desc())
+                    .first()
+                )
+                if trip_row and trip_row.smart_flight:
+                    sf = trip_row.smart_flight
+                    if sf.get("flight_number") or sf.get("airline") or sf.get("departure_airport"):
+                        checkin_status["flight_submitted"] = True
+                        checkin_status["flight_number"] = sf.get("flight_number", "")
+                        checkin_status["airline"] = sf.get("airline", "")
+                        checkin_status["departure_airport"] = sf.get("departure_airport", "")
+                        checkin_status["arrival_time"] = sf.get("arrival_time", "")
+        except Exception as exc:
+            logger.debug(f"Guest checkin_status lookup note: {exc}")
+
     return {
         "guest_name": session["client_name"],
         "email": session.get("email"),
@@ -520,6 +577,7 @@ def get_guest_portal_data(token: Optional[str], db: Optional[Session] = None, gu
         "weather": weather,
         "chauffeur": chauffeur,
         "flight": flight_summary,
+        "checkin_status": checkin_status,
         "packing_list": sanctuary["packing_essentials"],
         "daily_schedule": sanctuary["daily_schedule"],
         "wellness_focus": wellness.get("primary_focus", "Deep rest & nervous system recovery"),
@@ -606,6 +664,17 @@ def get_guest_somatic_pulses(intake_id: str, db: Optional[Session] = None) -> Li
         return _fetch(local_db)
 
 
+def _sanitize_guest_text(raw: Optional[str]) -> str:
+    """Strips script/HTML tags, zero-width chars, and excessive whitespace from guest-submitted fields."""
+    if not raw:
+        return ""
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", str(raw))
+    s = re.sub(r"<[a-zA-Z/!][^>]*>", "", s)
+    s = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", s).replace("\xa0", " ")
+    s = re.sub(r"[^\S\n]+", " ", s.replace("\r\n", "\n").replace("\r", "\n"))
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r" *\n *", "\n", s)).strip()
+
+
 def submit_guest_flight_update(
     token: Optional[str],
     guest_session: Optional[Dict[str, Any]] = None,
@@ -624,15 +693,21 @@ def submit_guest_flight_update(
     if not session:
         raise ValueError("Invalid or expired guest session token.")
 
+    clean_flight = _sanitize_guest_text(flight_number).upper()
+    clean_flight = re.sub(r"^([A-Z]{2,3})[-\s]+(\d{1,4})$", r"\1 \2", clean_flight)
+    clean_gate = _sanitize_guest_text(gate).upper() or None
+    clean_notes = _sanitize_guest_text(notes) or None
+    flight_req = session.get("flight_request") if isinstance(session.get("flight_request"), dict) else {}
+
     def _stage(s: Session):
         draft = generate_guest_flight_update_draft(
             db=s,
             guest_name=session["client_name"],
-            flight_number=flight_number,
+            flight_number=clean_flight,
             delay_minutes=delay_minutes,
-            gate=gate,
-            notes=notes,
-            phone=session.get("flight_request", {}).get("contact_phone"),
+            gate=clean_gate,
+            notes=clean_notes,
+            phone=flight_req.get("contact_phone"),
         )
         return {
             "status": "staged_for_review",
@@ -663,13 +738,23 @@ def submit_guest_dietary_update(
     if not session:
         raise ValueError("Invalid or expired guest session token.")
 
+    seen_tags = set()
+    clean_tags: List[str] = []
+    for raw_tag in (dietary_tags or []):
+        t = _sanitize_guest_text(raw_tag)
+        if t and t.lower() not in seen_tags:
+            seen_tags.add(t.lower())
+            clean_tags.append(t)
+    clean_allergies = _sanitize_guest_text(allergies) or None
+    clean_chef_notes = _sanitize_guest_text(special_chef_notes) or None
+
     def _stage(s: Session):
         draft = generate_culinary_refinement_draft(
             db=s,
             guest_name=session["client_name"],
-            dietary_tags=dietary_tags,
-            allergies=allergies,
-            special_chef_notes=special_chef_notes,
+            dietary_tags=clean_tags,
+            allergies=clean_allergies,
+            special_chef_notes=clean_chef_notes,
         )
         return {
             "status": "staged_for_review",

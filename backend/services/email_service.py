@@ -1,7 +1,8 @@
 import html
 import logging
+import uuid
 import requests
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from backend.config import settings
 
 logger = logging.getLogger("kai_email_service")
@@ -20,25 +21,82 @@ MOVEMENT_LABELS = {
 }
 
 
+def has_smtp_config() -> bool:
+    return bool(settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD)
 
-def _send_smtp_email(to_emails: List[str], subject: str, html_content: str, display_name: str = "KAI Sanctuary Reservations") -> bool:
+
+def has_live_email_transport() -> bool:
+    return bool(settings.RESEND_API_KEY or has_smtp_config())
+
+
+def _sanitize_header_value(value: Optional[str]) -> str:
+    """Strips CR/LF characters from email header fields to prevent SMTP header injection."""
+    if not value:
+        return ""
+    return " ".join(value.replace("\r", " ").replace("\n", " ").split()).strip()
+
+
+def _validate_recipients(to_emails: List[str]) -> tuple[List[str], Optional[str]]:
+    """
+    Validates and normalizes recipient email addresses.
+    Rejects any address containing CR/LF control characters (header injection defense)
+    and supports comma/semicolon-separated strings safely.
+    """
+    cleaned: List[str] = []
+    for raw in to_emails:
+        if not raw:
+            continue
+        if "\r" in raw or "\n" in raw:
+            return [], "Rejected recipient containing newline/control characters."
+        for part in raw.replace(";", ",").split(","):
+            addr = part.strip()
+            if not addr:
+                continue
+            if "@" not in addr or " " in addr:
+                return [], f"Invalid recipient email address: {addr}"
+            cleaned.append(addr)
+    if not cleaned:
+        return [], "No recipient email addresses supplied."
+    return cleaned, None
+
+
+def _send_smtp_email(
+    to_emails: List[str],
+    subject: str,
+    html_content: Optional[str] = None,
+    display_name: str = "KAI Sanctuary Reservations",
+    text_content: Optional[str] = None,
+) -> bool:
     import smtplib
     import ssl
     from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText
     from email.utils import formataddr
 
-    if not (settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD):
+    if not has_smtp_config():
         return False
 
-    from_header = formataddr((display_name, settings.SMTP_USER))
+    clean_recipients, err = _validate_recipients(to_emails)
+    if err:
+        logger.warning(f"[SMTP Validation] {err}")
+        return False
+
+    safe_subject = _sanitize_header_value(subject) or "KAI Wellness Retreats"
+    safe_display = _sanitize_header_value(display_name) or "KAI Sanctuary Reservations"
+    sender_address = _sanitize_header_value(getattr(settings, "SMTP_FROM_EMAIL", "") or settings.SMTP_USER)
+    from_header = formataddr((safe_display, sender_address))
 
     try:
         msg = MIMEMultipart("alternative")
-        msg["Subject"] = subject
+        msg["Subject"] = safe_subject
         msg["From"] = from_header
-        msg["To"] = ", ".join(to_emails)
-        msg.attach(MIMEText(html_content, "html"))
+        msg["To"] = ", ".join(clean_recipients)
+        if text_content:
+            msg.attach(MIMEText(text_content, "plain", "utf-8"))
+        if html_content:
+            msg.attach(MIMEText(html_content, "html", "utf-8"))
+        elif not text_content:
+            msg.attach(MIMEText("", "plain", "utf-8"))
 
         tls_context = ssl.create_default_context()
         if settings.SMTP_PORT == 465:
@@ -49,12 +107,176 @@ def _send_smtp_email(to_emails: List[str], subject: str, html_content: str, disp
             if settings.SMTP_USE_TLS and settings.SMTP_PORT != 465:
                 server.starttls(context=tls_context)
             server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-            server.sendmail(settings.SMTP_USER, to_emails, msg.as_string())
-        logger.info(f"[SMTP Live] Dispatched email to {to_emails} via {settings.SMTP_HOST} (From: {from_header})")
+            server.sendmail(sender_address, clean_recipients, msg.as_string())
+        logger.info(f"[SMTP Live] Dispatched email to {clean_recipients} via {settings.SMTP_HOST} (From: {from_header})")
         return True
     except Exception as e:
-        logger.error(f"[SMTP Error] Failed sending to {to_emails} via {settings.SMTP_HOST}: {e}")
+        logger.error(f"[SMTP Error] Failed sending to {clean_recipients} via {settings.SMTP_HOST}: {e}")
         return False
+
+
+def send_email_with_smtp_fallback(
+    to_emails: List[str],
+    subject: str,
+    text_body: Optional[str] = None,
+    html_body: Optional[str] = None,
+    from_email: Optional[str] = None,
+    display_name: str = "KAI Concierge Desk",
+    force_live: bool = False,
+) -> Dict[str, Any]:
+    """
+    Unified outbound email dispatcher with automatic SMTP fallback:
+    1. If live dispatch is disabled (and force_live=False), logs and returns simulated=True.
+    2. Tries Resend API first when RESEND_API_KEY is configured.
+    3. Automatically falls back to SMTP (_send_smtp_email) if Resend fails OR RESEND_API_KEY is absent.
+    """
+    clean_recipients, validation_err = _validate_recipients(to_emails)
+    if validation_err:
+        return {
+            "delivered": False,
+            "simulated": False,
+            "provider": "none",
+            "message_id": None,
+            "fallback_used": False,
+            "error": validation_err,
+        }
+
+    subject = _sanitize_header_value(subject) or "KAI Wellness Retreats"
+    display_name = _sanitize_header_value(display_name) or "KAI Concierge Desk"
+
+    is_live = force_live or bool(
+        getattr(settings, "ENABLE_LIVE_EMAIL_DISPATCH", False)
+        or settings.ENVIRONMENT == "production"
+    )
+    has_resend = bool(settings.RESEND_API_KEY)
+    has_smtp = has_smtp_config()
+
+    if not is_live:
+        logger.info(
+            f"[Email Simulation] Subject='{subject}' -> {clean_recipients} "
+            "(ENABLE_LIVE_EMAIL_DISPATCH=false)"
+        )
+        return {
+            "delivered": True,
+            "simulated": True,
+            "provider": "simulated",
+            "message_id": None,
+            "fallback_used": False,
+            "error": None,
+        }
+
+    if not has_resend and not has_smtp:
+        if settings.ENVIRONMENT != "production":
+            logger.info(
+                f"[Email Simulation] No Resend/SMTP configured; simulated '{subject}' -> {clean_recipients}"
+            )
+            return {
+                "delivered": True,
+                "simulated": True,
+                "provider": "simulated",
+                "message_id": None,
+                "fallback_used": False,
+                "error": None,
+            }
+        return {
+            "delivered": False,
+            "simulated": False,
+            "provider": "none",
+            "message_id": None,
+            "fallback_used": False,
+            "error": "Live email dispatch enabled but neither RESEND_API_KEY nor SMTP credentials are configured.",
+        }
+
+    effective_from = (
+        from_email
+        or settings.RESEND_CONCIERGE_FROM_EMAIL
+        or settings.RESEND_FROM_EMAIL
+        or "KAI Concierge Desk <concierge@kaiwellnessretreats.com>"
+    )
+
+    resend_error: Optional[str] = None
+    if has_resend:
+        payload: Dict[str, Any] = {
+            "from": effective_from,
+            "to": clean_recipients,
+            "subject": subject,
+        }
+        if html_body:
+            payload["html"] = html_body
+        if text_body or not html_body:
+            payload["text"] = text_body or ""
+
+        try:
+            resp = requests.post(
+                "https://api.resend.com/emails",
+                json=payload,
+                headers={
+                    "Authorization": f"Bearer {settings.RESEND_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                timeout=10,
+            )
+            if resp.status_code in (200, 201):
+                msg_id = resp.json().get("id")
+                logger.info(f"[Resend Live] Dispatched '{subject}' to {clean_recipients} (ID: {msg_id})")
+                return {
+                    "delivered": True,
+                    "simulated": False,
+                    "provider": "resend",
+                    "message_id": msg_id,
+                    "fallback_used": False,
+                    "error": None,
+                }
+            resend_error = f"Resend HTTP {resp.status_code}: {resp.text[:200]}"
+            logger.warning(f"[Resend Error] {resend_error}; attempting SMTP fallback if configured.")
+        except Exception as exc:
+            resend_error = f"Resend exception: {exc}"
+            logger.warning(f"[Resend Exception] {resend_error}; attempting SMTP fallback if configured.")
+
+    if has_smtp:
+        fallback_html = html_body
+        if not fallback_html and text_body:
+            escaped = html.escape(text_body).replace("\n", "<br />")
+            fallback_html = (
+                '<div style="font-family: Georgia, serif; color: #2D3E35; line-height: 1.65; max-width: 640px;">'
+                f"{escaped}</div>"
+            )
+        ok = _send_smtp_email(
+            to_emails=clean_recipients,
+            subject=subject,
+            html_content=fallback_html,
+            display_name=display_name,
+            text_content=text_body,
+        )
+        if ok:
+            smtp_id = f"smtp-{uuid.uuid4().hex[:12]}"
+            return {
+                "delivered": True,
+                "simulated": False,
+                "provider": "smtp",
+                "message_id": smtp_id,
+                "fallback_used": has_resend,
+                "error": None,
+            }
+        smtp_err = f"SMTP dispatch failed via {settings.SMTP_HOST}:{settings.SMTP_PORT}"
+        combined_error = f"{resend_error} | {smtp_err}" if resend_error else smtp_err
+        return {
+            "delivered": False,
+            "simulated": False,
+            "provider": "smtp",
+            "message_id": None,
+            "fallback_used": has_resend,
+            "error": combined_error,
+        }
+
+    return {
+        "delivered": False,
+        "simulated": False,
+        "provider": "resend",
+        "message_id": None,
+        "fallback_used": False,
+        "error": resend_error or "Email dispatch failed.",
+    }
 
 def _get_founder_recipients() -> List[str]:
     return list(
@@ -95,7 +317,7 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
     founder_recipients = _get_founder_recipients()
 
     is_live = bool(
-        settings.RESEND_API_KEY
+        has_live_email_transport()
         and (
             getattr(settings, "ENABLE_LIVE_EMAIL_DISPATCH", False)
             or settings.ENVIRONMENT == "production"
@@ -204,78 +426,55 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
 
     success_admin = False
     success_guest = False
+    guest_provider = "simulated"
 
     if is_live:
-        headers = {
-            "Authorization": f"Bearer {settings.RESEND_API_KEY}",
-            "Content-Type": "application/json",
-        }
+        admin_res = send_email_with_smtp_fallback(
+            to_emails=founder_recipients,
+            subject=f"[New KAI Inquiry] {retreat_title} - {guest_name} ({ref})",
+            html_body=admin_html,
+            from_email=from_admin,
+            display_name="KAI Sanctuary Reservations",
+            force_live=True,
+        )
+        success_admin = bool(admin_res.get("delivered"))
 
-        # 1. Dispatch Internal Founder Alert
-        if settings.SMTP_HOST:
-            success_admin = _send_smtp_email(founder_recipients, f"[New KAI Inquiry] {retreat_title} - {guest_name} ({ref})", admin_html, display_name="KAI Sanctuary Reservations")
-        if not success_admin:
-            try:
-                payload_admin = {
-                    "from": from_admin,
-                    "to": founder_recipients,
-                    "subject": f"[New KAI Inquiry] {retreat_title} - {guest_name} ({ref})",
-                    "html": admin_html,
-                }
-                res_admin = requests.post(
-                    "https://api.resend.com/emails",
-                    json=payload_admin,
-                    headers=headers,
-                    timeout=8,
-                )
-                if res_admin.status_code in (200, 201):
-                    success_admin = True
-                    logger.info(f"[Resend Live] Founder Alert dispatched to {founder_recipients} for {ref} (ID: {res_admin.json().get('id')})")
-                else:
-                    logger.error(f"[Resend Error] Founder Alert failed ({res_admin.status_code}): {res_admin.text[:300]}")
-            except Exception as e:
-                logger.error(f"[Resend Exception] Error sending founder alert for {ref}: {e}")
-
-        # 2. Dispatch Guest Confirmation Email
         if guest_email:
-            if settings.SMTP_HOST:
-                success_guest = _send_smtp_email([guest_email], f"Your KAI Sanctuary Reservation Inquiry for {retreat_title} [Ref: {ref}]", guest_html, display_name="KAI Concierge Desk")
-            if not success_guest:
+            guest_res = send_email_with_smtp_fallback(
+                to_emails=[guest_email],
+                subject=f"Your KAI Sanctuary Reservation Inquiry for {retreat_title} [Ref: {ref}]",
+                html_body=guest_html,
+                from_email=from_concierge,
+                display_name="KAI Concierge Desk",
+                force_live=True,
+            )
+            success_guest = bool(guest_res.get("delivered"))
+            guest_provider = str(guest_res.get("provider") or "resend")
+            if not success_guest and founder_recipients and settings.ENVIRONMENT != "production" and settings.RESEND_API_KEY:
                 try:
-                    payload_guest = {
-                        "from": from_concierge,
-                        "to": [guest_email],
-                        "subject": f"Your KAI Sanctuary Reservation Inquiry for {retreat_title} [Ref: {ref}]",
-                        "html": guest_html,
+                    mirror_payload = {
+                        "from": "KAI Concierge Desk <onboarding@resend.dev>",
+                        "to": founder_recipients,
+                        "subject": f"[CUSTOMER CONFIRMATION: {guest_email}] Your KAI Reservation for {retreat_title} [Ref: {ref}]",
+                        "html": f'''
+                            <div style="background-color: #FFF3CD; border: 1px solid #FFEEBA; color: #856404; padding: 14px 18px; border-radius: 8px; margin-bottom: 24px; font-family: sans-serif; font-size: 13px; line-height: 1.5;">
+                                <strong>Customer Delivery Notice:</strong> In production with your verified domain (<code>kaiwellnessretreats.com</code>), this confirmation is delivered directly to the customer (<code>{guest_email}</code>). In testing sandbox mode, Resend delivers this customer copy here to <code>{founder_recipients[0]}</code> so you can review the exact layout and reference code.
+                            </div>
+                        ''' + guest_html,
                     }
-                    res_guest = requests.post(
+                    mirror_res = requests.post(
                         "https://api.resend.com/emails",
-                        json=payload_guest,
-                        headers=headers,
+                        json=mirror_payload,
+                        headers={
+                            "Authorization": f"Bearer {settings.RESEND_API_KEY}",
+                            "Content-Type": "application/json",
+                        },
                         timeout=8,
                     )
-                    if res_guest.status_code in (200, 201):
-                        success_guest = True
-                        logger.info(f"[Resend Live] Guest Confirmation Email dispatched to {guest_email} for {ref} (ID: {res_guest.json().get('id')})")
-                    else:
-                        logger.error(f"[Resend Error] Guest Confirmation failed ({res_guest.status_code}): {res_guest.text[:300]}")
-                        # Customer confirmation delivery fallback:
-                        if founder_recipients and settings.ENVIRONMENT != "production":
-                            mirror_payload = {
-                                "from": "KAI Concierge Desk <onboarding@resend.dev>",
-                                "to": founder_recipients,
-                                "subject": f"[CUSTOMER CONFIRMATION: {guest_email}] Your KAI Reservation for {retreat_title} [Ref: {ref}]",
-                                "html": f'''
-                                    <div style="background-color: #FFF3CD; border: 1px solid #FFEEBA; color: #856404; padding: 14px 18px; border-radius: 8px; margin-bottom: 24px; font-family: sans-serif; font-size: 13px; line-height: 1.5;">
-                                        <strong>Customer Delivery Notice:</strong> In production with your verified domain (<code>kaiwellnessretreats.com</code>), this confirmation is delivered directly to the customer (<code>{guest_email}</code>). In testing sandbox mode, Resend delivers this customer copy here to <code>{founder_recipients[0]}</code> so you can review the exact layout and reference code.
-                                    </div>
-                                ''' + guest_html,
-                            }
-                            mirror_res = requests.post("https://api.resend.com/emails", json=mirror_payload, headers=headers, timeout=8)
-                            if mirror_res.status_code in (200, 201):
-                                logger.info(f"[Resend Fallback] Delivered customer confirmation preview to {founder_recipients} for {guest_email}")
+                    if mirror_res.status_code in (200, 201):
+                        logger.info(f"[Resend Fallback] Delivered customer confirmation preview to {founder_recipients} for {guest_email}")
                 except Exception as e:
-                    logger.error(f"[Resend Exception] Error sending guest confirmation to {guest_email}: {e}")
+                    logger.error(f"[Resend Mirror Exception] Error mirroring confirmation to founders: {e}")
     else:
         # Simulated Dispatch (development or API key absent)
         logger.info(
@@ -295,6 +494,11 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
 
         db = SessionLocal()
         try:
+            delivery_label = (
+                f"Dispatched via {guest_provider.upper()}"
+                if success_guest and is_live
+                else "Simulated / Staged"
+            )
             draft_content = (
                 f"Guest Sanctuary Confirmation for {guest_name} [{ref}]\n"
                 f"Sanctuary: {retreat_title}\n"
@@ -302,7 +506,7 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
                 f"Suite Preference: {room_pref}\n"
                 f"Waiver Verified: {waiver_signed_by} ({waiver_signed_at})\n"
                 f"Recipient: {guest_email}\n"
-                f"Delivery Status: {'Dispatched via Resend' if success_guest and is_live else 'Simulated / Staged'}\n\n"
+                f"Delivery Status: {delivery_label}\n\n"
                 f"Notice: Kareena and Armaan will personally reach out within 24–48 hours."
             )
             new_draft = ActionDraft(
@@ -342,7 +546,7 @@ def send_flight_request_alert(request_data: dict) -> bool:
     founder_recipients = _get_founder_recipients()
 
     is_live = bool(
-        settings.RESEND_API_KEY
+        has_live_email_transport()
         and (
             getattr(settings, "ENABLE_LIVE_EMAIL_DISPATCH", False)
             or settings.ENVIRONMENT == "production"
@@ -390,40 +594,23 @@ def send_flight_request_alert(request_data: dict) -> bool:
     """
 
     if is_live:
-        headers = {
-            "Authorization": f"Bearer {settings.RESEND_API_KEY}",
-            "Content-Type": "application/json",
-        }
-        try:
-            requests.post(
-                "https://api.resend.com/emails",
-                json={
-                    "from": from_concierge,
-                    "to": founder_recipients,
-                    "subject": f"[Grand Travel Flight Desk] VIP Request: {guest_name} ({dep_airport})",
-                    "html": desk_html,
-                },
-                headers=headers,
-                timeout=8,
-            )
-        except Exception as e:
-            logger.error(f"Error sending flight alert to desk: {e}")
-
+        send_email_with_smtp_fallback(
+            to_emails=founder_recipients,
+            subject=f"[Grand Travel Flight Desk] VIP Request: {guest_name} ({dep_airport})",
+            html_body=desk_html,
+            from_email=from_concierge,
+            display_name="Grand Travel Flight Desk",
+            force_live=True,
+        )
         if guest_email:
-            try:
-                requests.post(
-                    "https://api.resend.com/emails",
-                    json={
-                        "from": from_concierge,
-                        "to": [guest_email],
-                        "subject": f"Your VIP Flight Coordination Request - Grand Travel & Cruise [Ref: {booking_ref or dep_airport}]",
-                        "html": guest_html,
-                    },
-                    headers=headers,
-                    timeout=8,
-                )
-            except Exception as e:
-                logger.error(f"Error sending flight confirmation to {guest_email}: {e}")
+            send_email_with_smtp_fallback(
+                to_emails=[guest_email],
+                subject=f"Your VIP Flight Coordination Request - Grand Travel & Cruise [Ref: {booking_ref or dep_airport}]",
+                html_body=guest_html,
+                from_email=from_concierge,
+                display_name="Grand Travel Flight Desk",
+                force_live=True,
+            )
     else:
         logger.info(
             f"[Flight Desk Simulation] Desk Alert to {founder_recipients} & Guest Receipt to {guest_email} ({dep_airport}, {cabin_class})"

@@ -1,6 +1,28 @@
+import re
 from typing import Optional, Dict, Any
 from sqlalchemy.orm import Session
 from backend.sidecar.models import DestinationGuide, generate_uuid_str
+
+_ALLOWED_GUIDE_FIELDS = {
+    "country",
+    "visa_requirements",
+    "passport_validity",
+    "temple_customs",
+    "circadian_timezone_offset",
+    "packing_checklist",
+    "emergency_clinic_distance",
+    "local_concierge_phone",
+}
+
+
+def _clean_guide_text(val: Optional[str]) -> str:
+    if not val:
+        return ""
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", str(val))
+    s = re.sub(r"<[a-zA-Z/!][^>]*>", "", s)
+    s = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", s).replace("\xa0", " ")
+    s = re.sub(r"[^\S\n]+", " ", s.replace("\r\n", "\n").replace("\r", "\n"))
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r" *\n *", "\n", s)).strip()
 
 
 def normalize_sanctuary_slug(slug: Optional[str]) -> str:
@@ -34,27 +56,44 @@ def get_destination_guide(db: Session, sanctuary_slug: str = "puerto-vallarta") 
 
 def update_destination_guide(db: Session, sanctuary_slug: str, data: Dict[str, Any]) -> DestinationGuide:
     """
-    Updates or creates destination guide intelligence.
+    Updates or creates destination guide intelligence with strict field allowlisting & sanitization.
     """
+    sanitized: Dict[str, Any] = {}
+    for key, val in (data or {}).items():
+        if key not in _ALLOWED_GUIDE_FIELDS or val is None:
+            continue
+        if key == "packing_checklist":
+            if isinstance(val, list):
+                cleaned_items = [_clean_guide_text(item) for item in val]
+                sanitized[key] = [item for item in cleaned_items if item]
+        elif key == "circadian_timezone_offset":
+            try:
+                offset = int(val)
+                if -12 <= offset <= 14:
+                    sanitized[key] = offset
+            except (TypeError, ValueError):
+                continue
+        else:
+            sanitized[key] = _clean_guide_text(val)
+
     guide = get_destination_guide(db, sanctuary_slug)
     if not guide:
         guide = DestinationGuide(
             id=generate_uuid_str(),
-            sanctuary_slug=sanctuary_slug.lower(),
-            country=data.get("country", "Costa Rica"),
-            visa_requirements=data.get("visa_requirements", "No visa required for US/EU/UK citizens for up to 90 days."),
-            passport_validity=data.get("passport_validity", "Passport must be valid for at least 6 months beyond return date."),
-            temple_customs=data.get("temple_customs", "Sanctuary grounds honor quiet speech, no shoes indoors, and respectful mindfulness."),
-            circadian_timezone_offset=data.get("circadian_timezone_offset", -6),
-            packing_checklist=data.get("packing_checklist", []),
-            emergency_clinic_distance=data.get("emergency_clinic_distance", "15 minutes to bilingual private clinic"),
-            local_concierge_phone=data.get("local_concierge_phone", "+506-2682-0100")
+            sanctuary_slug=normalize_sanctuary_slug(sanctuary_slug),
+            country=sanitized.get("country", "Costa Rica"),
+            visa_requirements=sanitized.get("visa_requirements", "No visa required for US/EU/UK citizens for up to 90 days."),
+            passport_validity=sanitized.get("passport_validity", "Passport must be valid for at least 6 months beyond return date."),
+            temple_customs=sanitized.get("temple_customs", "Sanctuary grounds honor quiet speech, no shoes indoors, and respectful mindfulness."),
+            circadian_timezone_offset=sanitized.get("circadian_timezone_offset", -6),
+            packing_checklist=sanitized.get("packing_checklist", []),
+            emergency_clinic_distance=sanitized.get("emergency_clinic_distance", "15 minutes to bilingual private clinic"),
+            local_concierge_phone=sanitized.get("local_concierge_phone", "+506-2682-0100")
         )
         db.add(guide)
     else:
-        for key, val in data.items():
-            if hasattr(guide, key) and val is not None:
-                setattr(guide, key, val)
+        for key, val in sanitized.items():
+            setattr(guide, key, val)
 
     db.commit()
     db.refresh(guide)

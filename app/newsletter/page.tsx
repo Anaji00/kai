@@ -217,10 +217,10 @@ export default function BeyondTheRetreatsPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
             <div className="lg:col-span-5 relative min-h-[280px] bg-sand">
               <Image
-                src="https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?auto=format&fit=crop&w=1200&q=85"
+                src="/images/about-movement.jpg"
                 alt="Kareena Islam, BSN, RN"
                 fill
-                className="object-cover"
+                className="object-cover object-[center_30%]"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-sage-dark/80 via-sage-dark/20 to-transparent" />
               <div className="absolute bottom-5 left-6 right-6 text-linen">
@@ -367,7 +367,7 @@ export default function BeyondTheRetreatsPage() {
             <span>Join Us in Person</span>
           </div>
           <h3 className="font-serif text-2xl sm:text-3xl text-sage font-light">
-            Marival Armony • Puerto Vallarta (January 28–31, 2027)
+            Dreams Cape Cozumel • Cozumel (April 1–5, 2027)
           </h3>
           <p className="text-xs sm:text-sm text-sage/80 leading-relaxed">
             Have a question for us? Reach out anytime at{" "}
@@ -396,10 +396,10 @@ export default function BeyondTheRetreatsPage() {
             Meet Kareena &amp; Armaan
           </Link>
           <Link
-            href="/book?retreat=puerto-vallarta-2027"
+            href="/book?retreat=cozumel-2027"
             className="rounded-full bg-sage px-6 py-2.5 text-xs uppercase tracking-widest text-linen font-semibold hover:bg-sage-dark transition-all"
           >
-            Reserve Puerto Vallarta
+            Reserve Cozumel
           </Link>
         </div>
       </section>

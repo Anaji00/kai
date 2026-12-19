@@ -557,4 +557,77 @@ export function printChargebackDefenseBundle(data: ChargebackAuditData): void {
   openPrintWindow(`Chargeback_Defense_Bundle_${data.client_name.replace(/\s+/g, "_")}`, body);
 }
 
+/**
+ * Print / Save-as-PDF Resort Group-Desk Rooming List (ALGV / Marival Armony ready).
+ */
+export function printResortRoomingList(data: {
+  resortName: string;
+  sanctuaryName: string;
+  dates: string;
+  groupCode?: string;
+  rows: Array<{
+    legalName: string;
+    email: string;
+    roomTier: string;
+    roomNumber?: string;
+    companionName?: string;
+    checkIn?: string;
+    checkOut?: string;
+    flightDetails?: string;
+    dietaryNotes?: string;
+    waiverStatus?: string;
+    readinessScore?: number;
+  }>;
+}): void {
+  const rowsHtml = data.rows
+    .map(
+      (r, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td><strong>${escHtml(r.legalName)}</strong><br/><span style="color:#5C6B5E;font-size:10px;">${escHtml(r.email)}</span></td>
+        <td>${escHtml(r.roomTier)}${r.roomNumber ? ` <span class="badge">${escHtml(r.roomNumber)}</span>` : ""}</td>
+        <td>${escHtml(r.companionName || "Single / Solo")}</td>
+        <td>${escHtml(r.checkIn || data.dates)}${r.checkOut ? ` – ${escHtml(r.checkOut)}` : ""}</td>
+        <td>${escHtml(r.flightDetails || "TBA")}</td>
+        <td>${escHtml(r.dietaryNotes || "Standard")}</td>
+        <td>${escHtml(r.waiverStatus || "Pending")} · ${r.readinessScore ?? 0}%</td>
+      </tr>
+    `
+    )
+    .join("");
+
+  const body = `
+    <div class="header">
+      <div>
+        <h1>RESORT GROUP ROOMING LIST</h1>
+        <p>${escHtml(data.resortName)} &bull; ${escHtml(data.sanctuaryName)} &bull; ${escHtml(data.dates)}</p>
+      </div>
+      <div style="text-align:right;font-size:11px;color:#5C6B5E;">
+        <strong>Grand Travel &amp; Cruise • KAI Wellness Retreats</strong><br/>
+        Group Desk Ref: ${escHtml(data.groupCode || "KAI-GROUP-BLOCK")}<br/>
+        Total Guests: ${data.rows.length}
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Guest Legal Name</th>
+          <th>Suite Category &amp; Room</th>
+          <th>Roommate / Occupancy</th>
+          <th>Stay Dates</th>
+          <th>Arrival Flight</th>
+          <th>Dietary / Allergies</th>
+          <th>Waiver &amp; Ready</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+      </tbody>
+    </table>
+  `;
+
+  openPrintWindow(`Resort_Rooming_List_${data.sanctuaryName.replace(/\s+/g, "_")}`, body);
+}
+
 

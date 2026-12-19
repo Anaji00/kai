@@ -26,6 +26,8 @@ import { printCohortManifest } from "@/lib/print-export";
 import {
   CRMTripItem,
   CRMClientItem,
+  CRMCohortItem,
+  RoommateSoloGuest,
   fetchSanctuaryDietaryManifest,
   pivotCohortWeatherItinerary,
   resequenceCohortFlightDisruptions,
@@ -34,74 +36,101 @@ import {
   postponeCohortForceMajeure,
   scheduleBodyworkSession,
   executeCopilotCrmAction,
+  createCrmCohort,
+  promoteWaitlistGuest,
+  fetchRoommateMatches,
+  pairCohortRoommates,
 } from "@/lib/sidecar-api";
+import { RETREATS } from "@/lib/retreats";
 
 interface CohortCommandTabProps {
   trips: CRMTripItem[];
+  cohorts?: CRMCohortItem[];
   onRefresh: () => void;
+  onCohortsChanged?: () => void;
   onNotify: (msg: string) => void;
   clients?: CRMClientItem[];
   onInspectGuest?: (clientId: string) => void;
   onInspectTrip?: (tripId: string) => void;
 }
 
-const SANCTUARY_COHORTS = [
-  {
-    slug: "puerto-vallarta-2027",
-    title: "Puerto Vallarta · Mexico Retreat",
-    dates: "Jan 28–31, 2027",
-    capacity: 14,
-    location: "Puerto Vallarta, Mexico (PVR)",
-    defaultDate: "2027-01-30",
-  },
-  {
-    slug: "nosara",
-    title: "Nosara · Costa Rica Retreat",
-    dates: "Nov 14–19, 2026",
-    capacity: 12,
-    location: "Guanacaste, Costa Rica (LIR)",
-    defaultDate: "2026-11-16",
-  },
-  {
-    slug: "amalfi",
-    title: "Amalfi Coast · Italy Retreat",
-    dates: "May 18–23, 2027",
-    capacity: 12,
-    location: "Ravello, Italy (NAP)",
-    defaultDate: "2027-05-20",
-  },
-  {
-    slug: "bali",
-    title: "Ubud · Bali Retreat",
-    dates: "Sep 08–13, 2027",
-    capacity: 12,
-    location: "Ubud, Bali (DPS)",
-    defaultDate: "2027-09-10",
-  },
-  {
-    slug: "riviera-maya",
-    title: "Riviera Maya · Mexico Retreat",
-    dates: "Apr 15–19, 2026",
-    capacity: 14,
-    location: "Riviera Maya, Mexico (CUN)",
-    defaultDate: "2026-04-16",
-  },
-];
+const FALLBACK_COHORTS = RETREATS.map((r) => ({
+  slug: r.id === "riviera-2026" ? "riviera-maya" : r.id,
+  title: r.title,
+  dates: r.dates,
+  capacity: r.spotsTotal || 14,
+  location: `${r.destination}, ${r.country}`,
+  defaultDate: r.startDate || "2027-01-28",
+  resort_name: r.locationDetails || r.destination,
+  deposit_due_date: null as string | null,
+  final_payment_due_date: null as string | null,
+  supplier_deposit_cutoff: null as string | null,
+  rooming_list_cutoff: null as string | null,
+  attrition_cutoff: null as string | null,
+  avg_readiness_pct: 100,
+}));
 
 export default function CohortCommandTab({
   trips,
+  cohorts = [],
   onRefresh,
+  onCohortsChanged,
   onNotify,
   clients = [],
   onInspectGuest,
   onInspectTrip,
 }: CohortCommandTabProps) {
-  const [selectedSlug, setSelectedSlug] = useState<string>("puerto-vallarta-2027");
+  const cohortCards = React.useMemo(() => {
+    if (cohorts.length > 0) {
+      return cohorts.map((c) => ({
+        slug: c.slug,
+        title: c.title,
+        dates: c.dates,
+        capacity: c.capacity_limit || 14,
+        location: `${c.destination}, ${c.country}${c.gateway_airport ? ` (${c.gateway_airport})` : ""}`,
+        defaultDate: `${c.year || 2027}-01-29`,
+        resort_name: c.resort_name || c.destination,
+        deposit_due_date: c.deposit_due_date || null,
+        final_payment_due_date: c.final_payment_due_date || null,
+        supplier_deposit_cutoff: c.supplier_deposit_cutoff || null,
+        rooming_list_cutoff: c.rooming_list_cutoff || null,
+        attrition_cutoff: c.attrition_cutoff || null,
+        avg_readiness_pct: c.avg_readiness_pct ?? 100,
+      }));
+    }
+    return FALLBACK_COHORTS;
+  }, [cohorts]);
+
+  const [selectedSlug, setSelectedSlug] = useState<string>(cohortCards[0]?.slug || "puerto-vallarta-2027");
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [showOperationsDrawer, setShowOperationsDrawer] = useState<boolean>(true);
+  const [showOperationsDrawer, setShowOperationsDrawer] = useState<boolean>(false);
   const [rosterViewMode, setRosterViewMode] = useState<"guests" | "suite_board">("guests");
   const [pairingPrimaryTripId, setPairingPrimaryTripId] = useState<string>("");
   const [pairingCompanionName, setPairingCompanionName] = useState<string>("");
+
+  // New Retreat Cohort Modal State
+  const [showNewCohortModal, setShowNewCohortModal] = useState(false);
+  const [newCohortTitle, setNewCohortTitle] = useState("");
+  const [newCohortSlug, setNewCohortSlug] = useState("");
+  const [newCohortDestination, setNewCohortDestination] = useState("");
+  const [newCohortCountry, setNewCohortCountry] = useState("Mexico");
+  const [newCohortResort, setNewCohortResort] = useState("");
+  const [newCohortAirport, setNewCohortAirport] = useState("PVR");
+  const [newCohortDates, setNewCohortDates] = useState("");
+  const [newCohortCap, setNewCohortCap] = useState(14);
+  const [newCohortPrice, setNewCohortPrice] = useState("$2,650");
+  const [newCohortSupplierCutoff, setNewCohortSupplierCutoff] = useState("");
+  const [newCohortRoomingCutoff, setNewCohortRoomingCutoff] = useState("");
+
+  // Solo Roommate Matcher State
+  const [soloGuests, setSoloGuests] = useState<RoommateSoloGuest[]>([]);
+  const [suggestedPairs, setSuggestedPairs] = useState<
+    Array<{ guest_a: RoommateSoloGuest; guest_b: RoommateSoloGuest; reason: string }>
+  >([]);
+  const [rmGuestA, setRmGuestA] = useState("");
+  const [rmGuestB, setRmGuestB] = useState("");
+  const [rmSplitEvenly, setRmSplitEvenly] = useState(true);
+  const [showRoommatePanel, setShowRoommatePanel] = useState(false);
 
   // Result states for live visual inspection
   const [dietaryManifest, setDietaryManifest] = useState<{
@@ -164,8 +193,105 @@ export default function CohortCommandTab({
   const cohortTrips = trips.filter(
     (t) => matchesCohortSlug(t.sanctuary_slug, selectedSlug) && isActiveCohortTrip(t)
   );
+  const waitlistTrips = trips.filter(
+    (t) =>
+      matchesCohortSlug(t.sanctuary_slug, selectedSlug) &&
+      ["WAITLIST", "WAITLIST_PRIORITY"].includes((t.status || "").toUpperCase())
+  );
   const currentCohortMeta =
-    SANCTUARY_COHORTS.find((c) => c.slug === selectedSlug) || SANCTUARY_COHORTS[0];
+    cohortCards.find((c) => c.slug === selectedSlug) || cohortCards[0] || FALLBACK_COHORTS[0];
+
+  useEffect(() => {
+    fetchRoommateMatches(selectedSlug)
+      .then((res) => {
+        setSoloGuests(res.solo_guests || []);
+        setSuggestedPairs(res.suggested_pairs || []);
+      })
+      .catch(() => {
+        setSoloGuests([]);
+        setSuggestedPairs([]);
+      });
+  }, [selectedSlug, trips.length]);
+
+  const handleCreateCohortSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCohortTitle.trim() || !newCohortDestination.trim() || !newCohortDates.trim()) return;
+    setBusyAction("create_cohort");
+    try {
+      const slug =
+        newCohortSlug.trim() ||
+        `${newCohortDestination.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${new Date().getFullYear() + 1}`;
+      const res = await createCrmCohort({
+        slug,
+        title: newCohortTitle.trim(),
+        destination: newCohortDestination.trim(),
+        country: newCohortCountry.trim() || "Mexico",
+        resort_name: newCohortResort.trim() || newCohortDestination.trim(),
+        gateway_airport: newCohortAirport.trim().toUpperCase() || "PVR",
+        dates: newCohortDates.trim(),
+        capacity_limit: Number(newCohortCap) || 14,
+        investment_starting: newCohortPrice.trim() || "$2,650",
+        supplier_deposit_cutoff: newCohortSupplierCutoff || undefined,
+        rooming_list_cutoff: newCohortRoomingCutoff || undefined,
+      });
+      onNotify(`Created new retreat cohort "${res.cohort.title}" (${res.cohort.slug}).`);
+      setSelectedSlug(res.cohort.slug);
+      setShowNewCohortModal(false);
+      setNewCohortTitle("");
+      setNewCohortSlug("");
+      setNewCohortDestination("");
+      setNewCohortResort("");
+      setNewCohortDates("");
+      onCohortsChanged?.();
+      onRefresh();
+    } catch (err) {
+      onNotify(`Notice: ${err instanceof Error ? err.message : "Could not create cohort"}`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handlePromoteWaitlist = async (tripId?: string) => {
+    setBusyAction("promote_waitlist");
+    try {
+      const res = await promoteWaitlistGuest(selectedSlug, { trip_id: tripId, hold_hours: 48 });
+      notifyDraftUpdate(
+        `Promoted ${res.guest_name} from Waitlist (${res.spots_remaining} spots left). 48h Hold Invite staged (Draft #${res.draft_id}).`
+      );
+      onCohortsChanged?.();
+      onRefresh();
+    } catch (err) {
+      onNotify(`Notice: ${err instanceof Error ? err.message : "Could not promote waitlisted guest"}`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handlePairRoommates = async (tripA: string, tripB: string) => {
+    if (!tripA || !tripB || tripA === tripB) {
+      onNotify("Select two different solo guests to pair as roommates.");
+      return;
+    }
+    setBusyAction("pair_roommates");
+    try {
+      const res = await pairCohortRoommates(selectedSlug, {
+        primary_trip_id: tripA,
+        secondary_trip_id: tripB,
+        shared_room_tier: "Shared Double-Occupancy Oceanfront Suite",
+        split_folio_evenly: rmSplitEvenly,
+      });
+      notifyDraftUpdate(
+        `Paired ${res.paired.join(" & ")} in ${res.room_tier}${res.split_folio_evenly ? " (Folio split 50/50)" : ""} — Intro Draft #${res.draft_id} staged.`
+      );
+      setRmGuestA("");
+      setRmGuestB("");
+      onRefresh();
+    } catch (err) {
+      onNotify(`Notice: ${err instanceof Error ? err.message : "Could not pair roommates"}`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   // Bodywork scheduler inputs (Idiot-proofed: auto-binds to first guest or selected guest)
   const [selectedGuestId, setSelectedGuestId] = useState<string>("");
@@ -437,9 +563,130 @@ export default function CohortCommandTab({
 
   return (
     <div className="space-y-6">
-      {/* 1. Cohort Selector Cards */}
+      {/* 1. Cohort Selector Cards + Dynamic "+ New Retreat Cohort" Button */}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-[#5C6B5E]">
+          Active Retreat Cohorts ({cohortCards.length}) — synced live with database
+        </span>
+        <button
+          type="button"
+          onClick={() => setShowNewCohortModal((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] text-[#FAF7F2] text-xs font-bold transition-colors cursor-pointer"
+        >
+          <span>{showNewCohortModal ? "Close Cohort Form" : "+ New Retreat Cohort"}</span>
+        </button>
+      </div>
+
+      {showNewCohortModal && (
+        <form
+          onSubmit={handleCreateCohortSubmit}
+          className="bg-white p-5 rounded-xl border border-[#2D3E35]/30 shadow-sm space-y-3 text-xs animate-in fade-in"
+        >
+          <div className="font-serif font-bold text-sm text-[#2D3E35]">
+            Launch New Retreat Cohort (2027 / 2028+)
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <input
+              type="text"
+              required
+              value={newCohortTitle}
+              onChange={(e) => setNewCohortTitle(e.target.value)}
+              placeholder="Retreat Title (e.g. Cabo Autumn Reset)"
+              className="px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]"
+            />
+            <input
+              type="text"
+              required
+              value={newCohortDestination}
+              onChange={(e) => setNewCohortDestination(e.target.value)}
+              placeholder="Destination (e.g. Los Cabos, BCS)"
+              className="px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]"
+            />
+            <input
+              type="text"
+              required
+              value={newCohortDates}
+              onChange={(e) => setNewCohortDates(e.target.value)}
+              placeholder="Dates (e.g. Nov 11–14, 2027)"
+              className="px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]"
+            />
+            <input
+              type="text"
+              value={newCohortResort}
+              onChange={(e) => setNewCohortResort(e.target.value)}
+              placeholder="Host Resort Name"
+              className="px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]"
+            />
+            <input
+              type="text"
+              value={newCohortSlug}
+              onChange={(e) => setNewCohortSlug(e.target.value)}
+              placeholder="URL Slug (auto if blank)"
+              className="px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] font-mono"
+            />
+            <input
+              type="text"
+              value={newCohortAirport}
+              onChange={(e) => setNewCohortAirport(e.target.value)}
+              placeholder="Airport Code (e.g. SJD)"
+              className="px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] font-mono uppercase"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                min={1}
+                max={60}
+                value={newCohortCap}
+                onChange={(e) => setNewCohortCap(Number(e.target.value))}
+                placeholder="Cap (14)"
+                className="px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]"
+              />
+              <input
+                type="text"
+                value={newCohortPrice}
+                onChange={(e) => setNewCohortPrice(e.target.value)}
+                placeholder="$2,650"
+                className="px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="date"
+                value={newCohortSupplierCutoff}
+                onChange={(e) => setNewCohortSupplierCutoff(e.target.value)}
+                title="Supplier Deposit Cutoff"
+                className="px-2 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]"
+              />
+              <input
+                type="date"
+                value={newCohortRoomingCutoff}
+                onChange={(e) => setNewCohortRoomingCutoff(e.target.value)}
+                title="Rooming List Cutoff"
+                className="px-2 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowNewCohortModal(false)}
+              className="px-3 py-1.5 rounded-lg border border-[#E5DDD0] text-[#5C6B5E] font-semibold cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busyAction === "create_cohort"}
+              className="px-4 py-1.5 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] text-white font-bold cursor-pointer disabled:opacity-50"
+            >
+              {busyAction === "create_cohort" ? "Creating..." : "Create Retreat Cohort"}
+            </button>
+          </div>
+        </form>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {SANCTUARY_COHORTS.map((cohort) => {
+        {cohortCards.map((cohort) => {
           const count = trips.filter(
             (t) => matchesCohortSlug(t.sanctuary_slug, cohort.slug) && isActiveCohortTrip(t)
           ).length;
@@ -495,10 +742,20 @@ export default function CohortCommandTab({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="hidden sm:inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-mono">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Sanctuary Synced</span>
-            </div>
+            {soloGuests.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowRoommatePanel((prev) => !prev)}
+                className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  showRoommatePanel
+                    ? "bg-[#2D3E35] text-white border-[#2D3E35]"
+                    : "bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border-[#E5DDD0]"
+                }`}
+              >
+                <BedDouble className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Roommates ({soloGuests.length})</span>
+              </button>
+            )}
             <button
               onClick={() => {
                 printCohortManifest({
@@ -523,7 +780,7 @@ export default function CohortCommandTab({
               title="Print rooming and guest manifest"
             >
               <Printer className="w-3.5 h-3.5 text-[#2D3E35]" />
-              <span>Print Rooming List</span>
+              <span>Rooming List</span>
             </button>
             <button
               onClick={handleLoadDietaryManifest}
@@ -531,10 +788,128 @@ export default function CohortCommandTab({
               className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] transition-colors cursor-pointer"
             >
               <Utensils className="w-3.5 h-3.5 text-[#C07D63]" />
-              <span>Chef Allergen Matrix</span>
+              <span>Chef Matrix</span>
             </button>
           </div>
         </div>
+
+        {/* Waitlist & Roommate Panels (Render ONLY when active/toggled to avoid empty bloat) */}
+        {(waitlistTrips.length > 0 || showRoommatePanel) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
+          {waitlistTrips.length > 0 && (
+          <div className="rounded-xl border border-[#E5DDD0] bg-[#FAF7F2] p-4 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-serif font-bold text-[#2D3E35] flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-[#C07D63]" />
+                <span>Waitlist Queue ({waitlistTrips.length})</span>
+              </div>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-[#E5DDD0] text-[#5C6B5E]">
+                {Math.max(0, currentCohortMeta.capacity - cohortTrips.length)} Spot(s) Open
+              </span>
+            </div>
+            <div className="space-y-2">
+              {waitlistTrips.map((wt) => (
+                <div
+                  key={wt.id}
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-white border border-[#E5DDD0]"
+                >
+                  <div>
+                    <div className="font-bold text-[#2D3E35]">{wt.client_name}</div>
+                    <div className="text-[10px] text-[#5C6B5E]">
+                      {wt.room_tier} · {wt.client_email}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyAction !== null || cohortTrips.length >= currentCohortMeta.capacity}
+                    onClick={() => handlePromoteWaitlist(wt.id)}
+                    className="px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                  >
+                    Promote (48h Hold)
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+          )}
+
+          {showRoommatePanel && (
+          <div className="rounded-xl border border-[#E5DDD0] bg-[#FAF7F2] p-4 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-serif font-bold text-[#2D3E35] flex items-center gap-1.5">
+                <BedDouble className="w-4 h-4 text-emerald-700" />
+                <span>Solo Roommate Matcher ({soloGuests.length})</span>
+              </div>
+              <label className="inline-flex items-center gap-1 text-[10px] text-[#5C6B5E] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={rmSplitEvenly}
+                  onChange={(e) => setRmSplitEvenly(e.target.checked)}
+                  className="rounded border-[#E5DDD0]"
+                />
+                Split 50/50
+              </label>
+            </div>
+            {suggestedPairs.length > 0 && (
+              <div className="space-y-1.5">
+                {suggestedPairs.map((pair, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between gap-2 p-2 rounded-lg bg-emerald-50 border border-emerald-200"
+                  >
+                    <div className="text-[11px] text-emerald-950">
+                      <strong>{pair.guest_a.client_name}</strong> + <strong>{pair.guest_b.client_name}</strong>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={() => handlePairRoommates(pair.guest_a.trip_id, pair.guest_b.trip_id)}
+                      className="px-2.5 py-1 rounded-md bg-emerald-800 hover:bg-emerald-900 text-white text-[10px] font-bold cursor-pointer shrink-0"
+                    >
+                      Pair
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <select
+                value={rmGuestA}
+                onChange={(e) => setRmGuestA(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white text-[11px]"
+              >
+                <option value="">Guest A…</option>
+                {soloGuests.map((g) => (
+                  <option key={g.trip_id} value={g.trip_id}>
+                    {g.seeking_roommate ? "★ " : ""}{g.client_name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={rmGuestB}
+                onChange={(e) => setRmGuestB(e.target.value)}
+                className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white text-[11px]"
+              >
+                <option value="">Guest B…</option>
+                {soloGuests.filter((g) => g.trip_id !== rmGuestA).map((g) => (
+                  <option key={g.trip_id} value={g.trip_id}>
+                    {g.seeking_roommate ? "★ " : ""}{g.client_name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={busyAction !== null || !rmGuestA || !rmGuestB}
+                onClick={() => handlePairRoommates(rmGuestA, rmGuestB)}
+                className="px-3 py-1.5 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+              >
+                Pair
+              </button>
+            </div>
+          </div>
+          )}
+        </div>
+        )}
 
         {/* 3. Confirmed Cohort Guest Roster & Visual Suite Pairing Board */}
         <div>
@@ -774,150 +1149,20 @@ export default function CohortCommandTab({
 
                   <div className="pt-2 border-t border-[#E5DDD0]/70 flex items-center justify-between">
                     <span className="text-[10px] font-mono text-[#5C6B5E]">
-                      Paid: ${(trip.paid_amount || 0).toLocaleString()} / ${trip.total_investment.toLocaleString()}
+                      ${(trip.paid_amount || 0).toLocaleString()} / ${trip.total_investment.toLocaleString()}
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      {onInspectGuest && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (trip.client_id) {
-                              onInspectGuest(trip.client_id);
-                            } else {
-                              const matched = clients.find(
-                                (c) =>
-                                  c.email.toLowerCase() === trip.client_email.toLowerCase() ||
-                                  c.full_name.toLowerCase() === trip.client_name.toLowerCase()
-                              );
-                              if (matched) onInspectGuest(matched.id);
-                            }
-                          }}
-                          className="px-2 py-1 rounded text-[11px] font-semibold bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 transition-colors cursor-pointer flex items-center space-x-1"
-                          title="Open Guest Dossier"
-                        >
-                          <User className="w-3 h-3 text-emerald-700" />
-                          <span>Dossier</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleQuickBookGuest(trip)}
-                        className="px-2.5 py-1 rounded text-[11px] font-semibold bg-white hover:bg-[#2D3E35] text-[#2D3E35] hover:text-[#FAF7F2] border border-[#E5DDD0] transition-colors cursor-pointer flex items-center space-x-1"
-                        title="Schedule 1:1 Somatic Bodywork"
-                      >
-                        <Calendar className="w-3 h-3 text-[#C07D63]" />
-                        <span>Book 1:1</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickBookGuest(trip)}
+                      className="px-2 py-0.5 rounded text-[11px] font-semibold bg-white hover:bg-[#2D3E35] text-[#2D3E35] hover:text-[#FAF7F2] border border-[#E5DDD0] transition-colors cursor-pointer flex items-center space-x-1"
+                      title="Schedule 1:1 Bodywork"
+                    >
+                      <Calendar className="w-3 h-3 text-[#C07D63]" />
+                      <span>Book 1:1</span>
+                    </button>
                   </div>
                 </div>
               ))}
-            </div>
-          )}
-        </div>
-
-        {/* 4. Streamlined Operations & Group Logistics (Clean, 3-Pillar Architecture) */}
-        <div className="border-t border-[#E5DDD0] pt-4">
-          <div className="flex items-center justify-between mb-3">
-            <div className="text-xs font-bold uppercase tracking-wider text-[#2D3E35] flex items-center space-x-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-[#C07D63]" />
-              <span>Sanctuary Operations &amp; Group Contingency Protocols</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowOperationsDrawer(!showOperationsDrawer)}
-              className="text-xs text-[#5C6B5E] hover:text-[#2D3E35] flex items-center space-x-1 font-semibold cursor-pointer"
-            >
-              <span>{showOperationsDrawer ? "Collapse Protocols" : "Expand Protocols"}</span>
-              {showOperationsDrawer ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
-          </div>
-
-          {showOperationsDrawer && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 animate-in fade-in">
-              {/* Pillar A: Logistics & Weather */}
-              <div className="p-3.5 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] space-y-3 flex flex-col justify-between">
-                <div>
-                  <div className="font-serif font-bold text-xs text-[#2D3E35] flex items-center space-x-1.5">
-                    <CloudRain className="w-4 h-4 text-blue-700" />
-                    <span>Weather &amp; Aviation Logistics</span>
-                  </div>
-                  <p className="text-[11px] text-[#5C6B5E] mt-1 leading-relaxed">
-                    Automated group pivots for rainfall squalls and luxury chauffeur re-sequencing for delayed flights.
-                  </p>
-                </div>
-                <div className="space-y-2 pt-2">
-                  <button
-                    onClick={handleWeatherPivot}
-                    disabled={busyAction !== null}
-                    className="w-full py-1.5 px-2.5 rounded-md bg-[#2D3E35] hover:bg-[#1f2c25] text-[#FAF7F2] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {busyAction === "weather" ? "Moving Indoors..." : "Move Activities Indoors (Rain)"}
-                  </button>
-                  <button
-                    onClick={handleBatchFlightResequence}
-                    disabled={busyAction !== null}
-                    className="w-full py-1.5 px-2.5 rounded-md bg-white hover:bg-slate-50 text-[#2D3E35] border border-[#E5DDD0] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {busyAction === "fleet" ? "Re-Sequencing Cars..." : "Group Delayed Airport Pickups"}
-                  </button>
-                </div>
-              </div>
-
-              {/* Pillar B: Accommodations & Food Safety */}
-              <div className="p-3.5 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] space-y-3 flex flex-col justify-between">
-                <div>
-                  <div className="font-serif font-bold text-xs text-[#2D3E35] flex items-center space-x-1.5">
-                    <ShieldAlert className="w-4 h-4 text-amber-700" />
-                    <span>Safety &amp; Villa Arbitration</span>
-                  </div>
-                  <p className="text-[11px] text-[#5C6B5E] mt-1 leading-relaxed">
-                    Instantly quarantine allergen-contaminated ingredients and arbitrate double-booked suites by lifetime spend.
-                  </p>
-                </div>
-                <div className="space-y-2 pt-2">
-                  <button
-                    onClick={handleResolveRoomConflict}
-                    disabled={busyAction !== null}
-                    className="w-full py-1.5 px-2.5 rounded-md bg-[#2D3E35] hover:bg-[#1f2c25] text-[#FAF7F2] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {busyAction === "conflict" ? "Resolving Overlap..." : "Arbitrate Suite Overlap"}
-                  </button>
-                  <button
-                    onClick={handleAllergenQuarantine}
-                    disabled={busyAction !== null}
-                    className="w-full py-1.5 px-2.5 rounded-md bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {busyAction === "allergen" ? "Quarantining..." : "Trigger Allergen Quarantine"}
-                  </button>
-                </div>
-              </div>
-
-              {/* Pillar C: Force Majeure Contingency */}
-              <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 space-y-3 flex flex-col justify-between">
-                <div>
-                  <div className="font-serif font-bold text-xs text-rose-950 flex items-center space-x-1.5">
-                    <AlertTriangle className="w-4 h-4 text-rose-700" />
-                    <span>Contingency &amp; Force Majeure</span>
-                  </div>
-                  <p className="text-[11px] text-rose-900/80 mt-1 leading-relaxed">
-                    Protects the entire cohort with 100% transferable 18-month retreat credits in severe weather or civil stop events.
-                  </p>
-                </div>
-                <div className="pt-2">
-                  <button
-                    onClick={handleForceMajeure}
-                    disabled={busyAction !== null}
-                    className="w-full py-2 px-2.5 rounded-md bg-rose-800 hover:bg-rose-900 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {busyAction === "forcemajeure" ? "Issuing Credits..." : "Issue 100% Transferable Credits"}
-                  </button>
-                </div>
-              </div>
             </div>
           )}
         </div>

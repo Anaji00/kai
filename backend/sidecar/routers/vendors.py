@@ -62,6 +62,8 @@ def add_vendor(
     try:
         new_vendor = create_vendor(db=db, data=req.model_dump())
         return new_vendor
+    except ValueError as ve:
+        raise HTTPException(status_code=422, detail=str(ve))
     except Exception as e:
         logger.error(f"Error creating vendor: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to register supplier: {str(e)}")
@@ -76,7 +78,10 @@ def modify_vendor(
     """
     Updates vendor details, contract terms, or commission rates.
     """
-    updated = update_vendor(db=db, vendor_id=vendor_id, data=req.model_dump(exclude_unset=True))
+    try:
+        updated = update_vendor(db=db, vendor_id=vendor_id, data=req.model_dump(exclude_unset=True))
+    except ValueError as ve:
+        raise HTTPException(status_code=422, detail=str(ve))
     if not updated:
         raise HTTPException(status_code=404, detail="Vendor supplier record not found.")
     return updated

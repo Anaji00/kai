@@ -143,6 +143,16 @@ def _init_db_schema():
         "ground_transfer_records": [
             ("chauffeur_notes", _ddl(Text())),
         ],
+        "sanctuary_cohorts": [
+            ("resort_name", _ddl(String(160))),
+            ("gateway_airport", _ddl(String(16))),
+            ("room_tiers", f"{_ddl(JSON())} DEFAULT '[]'"),
+            ("deposit_due_date", _ddl(String(32))),
+            ("final_payment_due_date", _ddl(String(32))),
+            ("supplier_deposit_cutoff", _ddl(String(32))),
+            ("rooming_list_cutoff", _ddl(String(32))),
+            ("attrition_cutoff", _ddl(String(32))),
+        ],
         "crm_clients": [
             ("activity_log", f"{_ddl(JSON())} DEFAULT '[]'"),
             ("waiver_status", f"{_ddl(String(32))} DEFAULT 'PENDING'"),
@@ -150,6 +160,11 @@ def _init_db_schema():
             ("medical_clearance_status", f"{_ddl(String(32))} DEFAULT 'PENDING_REVIEW'"),
             ("companion_id", _ddl(String(36))),
             ("companion_name", _ddl(String(128))),
+            ("seeking_roommate", f"{_ddl(Boolean())} DEFAULT FALSE"),
+            ("roommate_preferences", _ddl(String(256))),
+            ("referred_by", _ddl(String(128))),
+            ("alumni_cohorts", f"{_ddl(JSON())} DEFAULT '[]'"),
+            ("uploaded_documents", f"{_ddl(JSON())} DEFAULT '[]'"),
         ],
         "crm_trips": [
             ("activity_timeline", f"{_ddl(JSON())} DEFAULT '[]'"),
@@ -288,15 +303,22 @@ def _init_db_schema():
             except Exception as e:
                 logger.warning(f"Index creation notice for {idx_name}: {e}")
 
-    # 4. Auto-seed sanctuary cohorts from retreats catalog if empty
+    # 4. Auto-seed sanctuary cohorts from the retreats catalog. Retreats added to the catalog
+    # later (e.g. Cozumel) are seeded into databases that already have cohorts.
+    # Cohort slugs use the retreat id, which is what bookings and CRM trips store as sanctuary_slug.
     try:
         from backend.models import SanctuaryCohort
         from backend.services.retreats_service import RETREATS_CATALOG
         with SessionLocal() as db:
-            if db.query(SanctuaryCohort).count() == 0:
-                for r in RETREATS_CATALOG:
+            existing_slugs = {(s or "").lower() for (s,) in db.query(SanctuaryCohort.slug).all()}
+            missing = [
+                r for r in RETREATS_CATALOG
+                if r["id"].lower() not in existing_slugs and r.get("slug", "").lower() not in existing_slugs
+            ]
+            if missing:
+                for r in missing:
                     cohort = SanctuaryCohort(
-                        slug=r.get("slug", r.get("id")),
+                        slug=r["id"],
                         title=r.get("title", ""),
                         destination=r.get("destination", ""),
                         country=r.get("country", ""),
@@ -314,7 +336,7 @@ def _init_db_schema():
                     )
                     db.add(cohort)
                 db.commit()
-                logger.info(f"Initialized database-backed sanctuary cohorts ({len(RETREATS_CATALOG)} cohorts seeded).")
+                logger.info(f"Seeded {len(missing)} database-backed sanctuary cohort(s) from the retreats catalog.")
     except Exception as e:
         logger.warning(f"SanctuaryCohort auto-seed notice: {e}")
 

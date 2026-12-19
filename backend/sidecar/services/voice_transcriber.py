@@ -25,35 +25,89 @@ ROOM_TIER_KEYWORDS = {
 
 CONTRAINDICATION_TRIGGERS = [
     "epilepsy", "seizure", "pregnant", "pregnancy", "trimester",
-    "cardiovascular", "aneurysm", "pacemaker", "uncontrolled hypertension"
+    "cardiovascular", "aneurysm", "pacemaker", "uncontrolled hypertension",
+    "anaphylaxis", "epipen", "blood thinner", "warfarin", "eliquis",
+    "peanut", "tree nut", "shellfish", "celiac",
 ]
 
+_AIRLINE_NAME_TO_CODE = {
+    "united": "UA",
+    "delta": "DL",
+    "american": "AA",
+    "southwest": "WN",
+    "alaska": "AS",
+    "jetblue": "B6",
+    "aeromexico": "AM",
+    "air canada": "AC",
+    "british airways": "BA",
+    "lufthansa": "LH",
+}
 
-def extract_entities_from_transcript(transcript: str) -> Dict[str, Any]:
+
+def _clean_transcript(raw: Optional[str]) -> str:
+    if not raw:
+        return ""
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", str(raw))
+    s = re.sub(r"<[a-zA-Z/!][^>]*>", "", s)
+    s = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", s).replace("\xa0", " ")
+    s = re.sub(r"[^\S\n]+", " ", s.replace("\r\n", "\n").replace("\r", "\n"))
+    return re.sub(r"\n{3,}", "\n\n", re.sub(r" *\n *", "\n", s)).strip()
+
+
+def _extract_dictated_email(text: str) -> Optional[str]:
+    direct = re.search(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text)
+    if direct:
+        return direct.group(0).lower()
+    # Spoken email like "elena dot rostova at gmail dot com"
+    spoken = re.search(
+        r"\b([a-zA-Z0-9_-]+(?:\s+dot\s+[a-zA-Z0-9_-]+)*)\s+at\s+([a-zA-Z0-9_-]+(?:\s+dot\s+[a-zA-Z0-9_-]+)+)\b",
+        text,
+        re.IGNORECASE,
+    )
+    if spoken:
+        local = re.sub(r"\s+dot\s+", ".", spoken.group(1), flags=re.IGNORECASE).strip(".").lower()
+        domain = re.sub(r"\s+dot\s+", ".", spoken.group(2), flags=re.IGNORECASE).strip(".").lower()
+        if "." in domain and local:
+            return f"{local}@{domain}"
+    return None
+
+
+def extract_entities_from_transcript(transcript: Optional[str]) -> Dict[str, Any]:
     """
     Parses natural language consultation dictation from Founder Kareena Islam.
     Extracts guest name, travel coordinates, room tier, wellness intention,
     and elevated clinical safety flags if acute contraindications are noted.
     """
-    text = transcript.strip()
+    text = _clean_transcript(transcript)
     text_lower = text.lower()
 
-    # 1. Guest Name Extraction (supports Dr., Prof., Mr., Ms., Mrs. honorifics)
+    # 1. Guest Name Extraction (supports Dr., Prof., Mr., Ms., Mrs. honorifics + Latin diacritics)
     client_name = "Prospective Guest"
-    name_match = re.search(r'(?:with|for|spoke with|consultation with|call with|guest)\s+((?:(?:Dr\.|Dr|Prof\.|Prof|Mr\.|Mr|Ms\.|Ms|Mrs\.|Mrs)\s+)?[A-Z][a-zA-Z\'-]+(?:\s+[A-Z][a-zA-Z\'-]+)+)', text)
+    name_match = re.search(
+        r'(?:with|for|spoke with|consultation with|call with|guest)\s+((?:(?:Dr\.|Dr|Prof\.|Prof|Mr\.|Mr|Ms\.|Ms|Mrs\.|Mrs)\s+)?[A-Z\u00C0-\u024F][a-zA-Z\u00C0-\u024F\'-]+(?:\s+[A-Z\u00C0-\u024F][a-zA-Z\u00C0-\u024F\'-]+)+)',
+        text,
+    )
     if name_match:
         client_name = name_match.group(1).strip()
     else:
         # Fallback regex without strict capitalization
-        name_match_soft = re.search(r'(?:with|for|guest)\s+((?:(?:Dr\.|Dr|Prof\.|Prof|Mr\.|Mr|Ms\.|Ms|Mrs\.|Mrs)\s+)?[a-zA-Z\'-]+(?:\s+[a-zA-Z\'-]+))', text, re.IGNORECASE)
+        name_match_soft = re.search(
+            r'(?:with|for|guest)\s+((?:(?:Dr\.|Dr|Prof\.|Prof|Mr\.|Mr|Ms\.|Ms|Mrs\.|Mrs)\s+)?[a-zA-Z\u00C0-\u024F\'-]+(?:\s+[a-zA-Z\u00C0-\u024F\'-]+))',
+            text,
+            re.IGNORECASE,
+        )
         if name_match_soft:
             cand = name_match_soft.group(1).strip()
             if cand.lower() not in ["our", "the", "a", "an", "this", "that", "nosara", "amalfi", "bali"]:
                 client_name = cand.title()
 
-    # 2. Email Derivation
-    sanitized_name = re.sub(r'[^a-zA-Z0-9]+', '.', client_name.lower()).strip('.')
-    email = f"{sanitized_name}@vip.kai"
+    # 2. Email Extraction (prefer actual or spoken dictated email; fallback to @vip.kai)
+    dictated_email = _extract_dictated_email(text)
+    if dictated_email:
+        email = dictated_email
+    else:
+        sanitized_name = re.sub(r'[^a-zA-Z0-9]+', '.', client_name.lower()).strip('.') or "guest"
+        email = f"{sanitized_name}@vip.kai"
 
     # 3. Sanctuary Selection
     sanctuary_slug = "puerto-vallarta-2027"
@@ -83,8 +137,16 @@ def extract_entities_from_transcript(transcript: str) -> Dict[str, Any]:
     elif "houston" in text_lower or "iah" in text_lower:
         departure_airport = "IAH"
 
-    flight_num_match = re.search(r'\b([A-Z]{2}\s*\d{2,4})\b', text)
-    flight_number = flight_num_match.group(1).replace(" ", "") if flight_num_match else None
+    flight_number = None
+    airline_alt = "|".join(re.escape(k) for k in sorted(_AIRLINE_NAME_TO_CODE.keys(), key=len, reverse=True))
+    spoken_flight_match = re.search(rf'\b({airline_alt})\s+(?:flight\s+)?(\d{{2,4}})\b', text, re.IGNORECASE)
+    if spoken_flight_match:
+        code = _AIRLINE_NAME_TO_CODE[spoken_flight_match.group(1).lower()]
+        flight_number = f"{code} {spoken_flight_match.group(2)}"
+    else:
+        flight_num_match = re.search(r'\b([A-Z]{2})[-\s]*(\d{2,4})\b', text)
+        if flight_num_match:
+            flight_number = f"{flight_num_match.group(1)} {flight_num_match.group(2)}"
 
     # 6. Wellness & Restorative Profile (Primary Base Case)
     primary_focus = "Nervous system decompression and unbroken circadian sleep"
@@ -185,9 +247,10 @@ Extract the GUEST details (the guest being consulted, NOT the founder Kareena Is
         nutrition_preferences = ", ".join(str(x) for x in nutrition_preferences)
     nutrition_preferences = str(nutrition_preferences)
 
-    # Re-derive email based on final client_name
-    sanitized_name = re.sub(r'[^a-zA-Z0-9]+', '.', client_name.lower()).strip('.')
-    email = f"{sanitized_name}@vip.kai"
+    # Re-derive fallback email based on final client_name ONLY if no real email was dictated
+    if not dictated_email:
+        sanitized_name = re.sub(r'[^a-zA-Z0-9]+', '.', client_name.lower()).strip('.') or "guest"
+        email = f"{sanitized_name}@vip.kai"
 
     # Build welcome note for Action Draft
     welcome_content = (

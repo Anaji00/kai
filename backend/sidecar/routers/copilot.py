@@ -33,6 +33,11 @@ from pydantic import BaseModel
 from typing import List, Dict, Any
 
 from backend.dependencies.auth import get_current_admin
+from backend.services.auth_service import AdminPrincipal
+from backend.sidecar.services.copilot_toolkit import (
+    UNIVERSAL_TOOLKIT,
+    normalize_voice_transcript,
+)
 
 logger = logging.getLogger("kai_copilot_router")
 
@@ -46,7 +51,8 @@ router = APIRouter(
 @router.post("/chat", response_model=CopilotChatResponse)
 def chat_with_copilot(
     req: CopilotChatRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
 ):
     """
     All-encompassing AI Chief of Staff & Clinical Copilot for Founder Kareena Islam, BSN, RN.
@@ -65,13 +71,15 @@ def chat_with_copilot(
             sanctuary_slug=req.sanctuary_slug,
             current_page=req.current_page,
             conversation_history=req.conversation_history,
-            db=db
+            db=db,
+            auto_run_low_risk=req.auto_run_low_risk,
+            admin=admin,
         )
         elapsed_ms = int((time.time() - t0) * 1000)
         try:
             conv_log = AICopilotConversationLog(
-                session_id="portal_default_session",
-                operator_name="Kareena Islam, BSN, RN",
+                session_id=admin.session_id or "portal_default_session",
+                operator_name=admin.full_name or "Kareena Islam, BSN, RN",
                 mode=res["mode"],
                 sanctuary_slug=res.get("sanctuary_slug") or req.sanctuary_slug,
                 user_message=req.message[:4000],
@@ -104,19 +112,26 @@ def chat_with_copilot(
     except LLMServiceError as ose:
         logger.warning(f"Groq LLM error: {ose.message}. Falling back to deterministic clinical synthesis.")
         elapsed_ms = int((time.time() - t0) * 1000)
+        fallback_mode = req.mode or "omniscient"
+        fallback_text = (
+            f"KAI Sanctuary Briefing ({req.sanctuary_slug or 'Sanctuary'}): Operations active. "
+            "All retreat groups maintain a 12–14 guest maximum, 30% deposit / 70% balance schedule, "
+            "and coordinated VAX VacationAccess / Amstar transfers."
+        )
+        fallback_model = "Deterministic-Hospitality-Synthesis-v1"
         try:
             conv_log = AICopilotConversationLog(
-                session_id="portal_default_session",
-                operator_name="Kareena Islam, BSN, RN",
-                mode=res["mode"],
-                sanctuary_slug=res.get("sanctuary_slug") or req.sanctuary_slug,
+                session_id=admin.session_id or "portal_default_session",
+                operator_name=admin.full_name or "Kareena Islam, BSN, RN",
+                mode=fallback_mode,
+                sanctuary_slug=req.sanctuary_slug,
                 user_message=req.message[:4000],
-                assistant_response=str(res["response_text"])[:8000],
-                safety_level=res.get("safety_level") or "CLEAR",
-                citations_json=res.get("citations", []),
-                tool_calls_json=res.get("tool_calls", []),
+                assistant_response=fallback_text[:8000],
+                safety_level="CLEAR",
+                citations_json=[],
+                tool_calls_json=[],
                 latency_ms=elapsed_ms,
-                model_used=res.get("model_used") or "KAI-Copilot",
+                model_used=fallback_model,
             )
             db.add(conv_log)
             db.commit()
@@ -125,15 +140,15 @@ def chat_with_copilot(
             logger.warning(f"Non-blocking copilot conversation log error: {log_err}")
 
         return CopilotChatResponse(
-            response_text=f"KAI Sanctuary Briefing ({req.sanctuary_slug or 'Sanctuary'}): Operations active. All retreat groups maintain a 12–14 guest maximum, 30% deposit / 70% balance schedule, and coordinated VAX VacationAccess / Amstar transfers.",
-            mode=req.mode or "omniscient",
+            response_text=fallback_text,
+            mode=fallback_mode,
             safety_level="CLEAR",
             safety_screened=True,
             tool_calls=[],
             citations=[],
             suggested_followups=["Check 12–14 guest capacity", "Import VAX reservation #38492014", "Build chef dietary sheet"],
             latency_ms=elapsed_ms,
-            model_used="Deterministic-Hospitality-Synthesis-v1"
+            model_used=fallback_model
         )
     except Exception as e:
         logger.error(f"Error processing copilot chat: {str(e)}", exc_info=True)
@@ -143,7 +158,8 @@ def chat_with_copilot(
 @router.post("/chat/stream")
 def chat_with_copilot_stream(
     req: CopilotChatRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
 ):
     """
     Server-Sent Events streaming endpoint for the Clinical Copilot.
@@ -161,7 +177,9 @@ def chat_with_copilot_stream(
                 current_page=req.current_page,
                 conversation_history=req.conversation_history,
                 db=db,
-                stream=True
+                stream=True,
+                auto_run_low_risk=req.auto_run_low_risk,
+                admin=admin,
             )
 
             # Emit pre-computed metadata (tool calls, safety, followups) before streaming
@@ -232,6 +250,8 @@ async def upload_document_to_copilot(
                 )
             chunks.append(chunk)
         raw_bytes = b"".join(chunks)
+        if not raw_bytes:
+            raise HTTPException(status_code=422, detail="Uploaded file is empty (0 bytes).")
 
         cleaned_filename = sanitize_filename(file.filename or "uploaded_document")
         parsed = parse_document_content(
@@ -1078,17 +1098,70 @@ class CopilotExecuteActionRequest(BaseModel):
     sanctuary_slug: Optional[str] = "nosara"
     fields: Dict[str, Any] = {}
     payload: Optional[Dict[str, Any]] = None
+    steps: Optional[List[Dict[str, Any]]] = None
+
+
+@router.get("/tools")
+def list_copilot_universal_tools():
+    """Returns the declarative catalog of all universal CRM & portal tools."""
+    tools = UNIVERSAL_TOOLKIT.list_tools()
+    return {"count": len(tools), "tools": tools}
+
+
+@router.post("/transcribe")
+async def transcribe_copilot_voice(
+    audio: UploadFile = File(...),
+    language: Optional[str] = Form("en"),
+):
+    """
+    Transcribes recorded voice audio via Whisper (`llm_service.transcribe_audio`)
+    and applies voice-friendly normalization (currency, flight numbers, relative dates).
+    """
+    from backend.sidecar.services.llm_service import transcribe_audio
+
+    max_audio_bytes = 15 * 1024 * 1024
+    chunk_size = 1024 * 1024
+    chunks = []
+    total_read = 0
+    while True:
+        chunk = await audio.read(chunk_size)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > max_audio_bytes:
+            raise HTTPException(status_code=413, detail="Audio clip exceeds 15MB limit.")
+        chunks.append(chunk)
+    raw_bytes = b"".join(chunks)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio upload.")
+
+    filename = sanitize_filename(audio.filename or "copilot_voice.webm")
+    try:
+        raw_transcript = transcribe_audio(
+            audio_bytes=raw_bytes,
+            filename=filename,
+            language=language or "en",
+            prompt="KAI Wellness Retreats CRM command: Kareena, Armaan, Puerto Vallarta, Nosara, Amalfi, Bali, Riviera Maya, VAX, waiver, roommate, cohort, chaser.",
+        )
+    except LLMServiceError as exc:
+        raise HTTPException(status_code=503, detail=f"{exc.message} {exc.diagnostic_hint}")
+
+    normalized_transcript = normalize_voice_transcript(raw_transcript)
+    return {
+        "raw_transcript": raw_transcript,
+        "normalized_transcript": normalized_transcript,
+    }
 
 
 @router.post("/execute-action")
 def execute_copilot_crm_action(
     req: CopilotExecuteActionRequest,
     db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
 ):
     """
-    Directly executes a CRM record mutation or creation from the AI Assistant widget
-    (e.g. touching client profiles, trip room tiers, payments, dietary/health notes,
-    cohort status, vendors, dining spots, calendar events, or approving drafts).
+    Executes a single universal tool action, a multi-step action chain, or a legacy CRM record mutation.
+    Writes every mutation to AuditEvent under the authenticated AdminPrincipal.
     """
     try:
         merged_fields = dict(req.payload or {})
@@ -1102,8 +1175,9 @@ def execute_copilot_crm_action(
             "target_id": req.target_id or merged_fields.get("target_id"),
             "fields": merged_fields,
             "payload": merged_fields,
+            "steps": req.steps,
         }
-        result = clinical_copilot.execute_crm_action(proposal_dict, db=db)
+        result = clinical_copilot.execute_crm_action(proposal_dict, db=db, admin=admin)
         return result
     except Exception as e:
         db.rollback()
@@ -1129,11 +1203,20 @@ def get_copilot_crm_snapshot(
         ActionDraft,
     )
 
+    from backend.sidecar.routers.crm_enhancements import _compute_trip_paid
+
     clients = db.query(CRMClient).order_by(CRMClient.updated_at.desc()).limit(30).all()
     trips_q = db.query(CRMTrip)
     if sanctuary_slug:
         trips_q = trips_q.filter(CRMTrip.sanctuary_slug.ilike(f"%{sanctuary_slug}%"))
     trips = trips_q.order_by(CRMTrip.updated_at.desc()).limit(30).all()
+
+    trip_client_ids = {t.client_id for t in trips if t.client_id}
+    clients_by_id = {c.id: c for c in clients}
+    missing_ids = [cid for cid in trip_client_ids if cid not in clients_by_id]
+    if missing_ids:
+        for extra_c in db.query(CRMClient).filter(CRMClient.id.in_(missing_ids)).all():
+            clients_by_id[extra_c.id] = extra_c
 
     cohorts = db.query(SanctuaryCohort).order_by(SanctuaryCohort.id.asc()).limit(15).all()
     vendors = db.query(VendorSupplierRecord).limit(20).all()
@@ -1175,11 +1258,15 @@ def get_copilot_crm_snapshot(
                 "room_tier": t.room_tier,
                 "status": t.status,
                 "total_investment": float(t.total_investment or 0.0),
-                "amount_paid": round(max(0.0, float(t.total_investment or 0.0) - float(t.final_balance or 0.0)), 2) if t.deposit_status == "PAID" else float(t.deposit_amount or 0.0),
+                "amount_paid": _compute_trip_paid(t),
                 "balance_due": float(t.final_balance or 0.0),
                 "flight_airline": (t.smart_flight or {}).get("airline", "") if isinstance(t.smart_flight, dict) else "",
                 "flight_number": (t.smart_flight or {}).get("flight_number", "") if isinstance(t.smart_flight, dict) else "",
-                "clinical_clearance_status": "CLEARED",
+                "clinical_clearance_status": (
+                    (clients_by_id[t.client_id].medical_clearance_status or "PENDING_REVIEW")
+                    if t.client_id in clients_by_id
+                    else "PENDING_REVIEW"
+                ),
             }
             for t in trips
         ],

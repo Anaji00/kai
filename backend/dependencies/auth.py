@@ -97,6 +97,14 @@ def get_current_admin(request: Request, db: Session = Depends(get_db)) -> AdminP
     return principal_for(user, session.session_id)
 
 
+def get_optional_admin(request: Request, db: Session = Depends(get_db)) -> Optional[AdminPrincipal]:
+    """Returns the signed-in admin operator, or None when no valid admin session is present."""
+    try:
+        return get_current_admin(request, db)
+    except HTTPException:
+        return None
+
+
 def get_optional_guest(request: Request, db: Session = Depends(get_db)) -> Optional[GuestPrincipal]:
     """Returns the signed-in guest, or None when there is no valid guest session."""
     bearer = _bearer_token(request)

@@ -62,7 +62,7 @@ function RetreatDetailTabs({ retreat }: { retreat: Retreat }) {
 
   const tabs: { id: PanelTab; label: string }[] = [
     { id: "overview", label: "Overview" },
-    { id: "rhythm", label: "Daily Rhythm" },
+    ...(retreat.schedule.length > 0 ? [{ id: "rhythm" as const, label: "Daily Rhythm" }] : []),
     { id: "included", label: "What's Included" },
     ...(retreat.weatherProfile ? [{ id: "weather" as const, label: "Weather & Packing" }] : []),
   ];
@@ -236,7 +236,7 @@ export default function RetreatCard({ retreat, priority = false, isExpanded, ano
     ? "Join Waitlist"
     : "Reserve";
 
-  const reserveHref = isCompleted ? "/testimonials" : `/book?retreat=${retreat.id}`;
+  const reserveHref = isCompleted ? `/retreats/${retreat.slug}` : `/book?retreat=${retreat.id}`;
 
   // The opened card moves to span its row, so bring it into view and hand keyboard focus to its content.
   // On close, focus returns to the control that opened it, unless the user has moved on to another card.

@@ -30,6 +30,8 @@ def parse_document_content(
     ext = os.path.splitext(filename)[1].lower()
     file_size = len(raw_bytes)
 
+    if file_size == 0:
+        raise ValueError("Uploaded file is empty (0 bytes).")
     if file_size > MAX_FILE_SIZE_BYTES:
         raise ValueError(f"File size exceeds 10MB limit ({round(file_size / (1024 * 1024), 2)} MB).")
 
@@ -82,13 +84,21 @@ def parse_document_content(
         "pregnancy": "Pregnancy noted - Gentle modifications for deep heat and breath retention.",
         "hypertension": "Elevated blood pressure mentioned - Emphasizing parasympathetic slow breathing and avoiding intense thermal shock.",
         "cardiac": "Cardiovascular history - Clearance noted for gentle restorative movement only.",
+        "pacemaker": "Implanted pacemaker - Avoid electromagnetic/intense contrast thermal therapy; RN clearance required.",
+        "blood thinner": "Anticoagulant / blood thinner use noted - Gentle bodywork & RN safety review required.",
+        "warfarin": "Anticoagulant (Warfarin) noted - RN safety review and gentle bodywork modifications.",
+        "eliquis": "Anticoagulant (Eliquis) noted - RN safety review and gentle bodywork modifications.",
         "surgery": "Recent surgical procedure - Gentle pacing and restorative props prioritized.",
         "asthma": "Respiratory sensitivity - Humid ocean air and eucalyptus mist prepared.",
+        "celiac": "Celiac disease - Strict zero-cross-contamination gluten-free kitchen protocol.",
         "gluten": "Gluten sensitivity - 100% dedicated gluten-free meal prep coordinated with chef.",
         "dairy": "Dairy sensitivity - Coconut and almond plant elixirs prepared.",
         "seizure": "Neurological history - Gentle soothing sound baths with no rapid flashing lighting.",
+        "anaphylaxis": "History of anaphylaxis - Emergency EpiPen protocol & strict allergen-free dining verified with RN.",
+        "epipen": "Guest carries EpiPen - Allergen emergency action plan logged with on-site RN.",
         "peanut": "Severe nut allergy - Strictly allergen-free dining kitchen notified.",
-        "shellfish": "Shellfish allergy - Coastal catch menus customized with private chef."
+        "tree nut": "Tree nut allergy - Strictly allergen-free dining kitchen notified.",
+        "shellfish": "Shellfish allergy - Coastal catch menus customized with private chef.",
     }
 
     lower_text = text_content.lower()
@@ -102,7 +112,7 @@ def parse_document_content(
     if flight_matches:
         travel_details.append(f"Detected flight itinerary: {', '.join(set(flight_matches[:3]))}")
 
-    airport_matches = re.findall(r"\b(LIR|SJO|NAP|FCO|DPS|CUN)\b", text_content)
+    airport_matches = re.findall(r"\b(PVR|SJD|LIR|SJO|NAP|FCO|DPS|CUN|MBJ|PUJ)\b", text_content)
     if airport_matches:
         travel_details.append(f"Arrival airport detected: {', '.join(set(airport_matches))}")
 

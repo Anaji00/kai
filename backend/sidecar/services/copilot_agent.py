@@ -1906,13 +1906,28 @@ class ClinicalCopilotAgent:
 
         return proposal
 
-    def execute_crm_action(self, proposal: Dict[str, Any], db: Any) -> Dict[str, Any]:
+    def execute_crm_action(self, proposal: Dict[str, Any], db: Any, admin: Optional[Any] = None) -> Dict[str, Any]:
         """
         Omnipotent KAI Wellness & CRM Execution Engine.
-        Touches, creates, updates, or deletes records across CRMClient, CRMTrip, StagingIntake,
-        SanctuaryCohort, VendorSupplierRecord, CuratedDiningSpot, DestinationReview, StagedLead,
-        CalendarEvent, GroundTransferRecord, SmsDispatch, and ActionDraft.
+        Delegates universal toolkit actions and multi-step chains cleanly to `copilot_toolkit`,
+        and preserves legacy VAX / Smart Paste / Intake handlers below.
         """
+        from backend.sidecar.services.copilot_toolkit import (
+            UNIVERSAL_TOOLKIT,
+            execute_action_chain,
+            execute_universal_action,
+        )
+
+        # Route multi-step chains and any tool registered in the abstract Universal Toolkit
+        if isinstance(proposal.get("steps"), list) and proposal["steps"]:
+            return execute_action_chain(proposal["steps"], db=db, admin=admin)
+
+        candidate_action = str(proposal.get("action_type") or proposal.get("form_type") or "").strip().lower()
+        if UNIVERSAL_TOOLKIT.has(candidate_action):
+            fields_in = dict(proposal.get("payload") or {})
+            fields_in.update(proposal.get("fields") or {})
+            return execute_universal_action(candidate_action, fields_in, db=db, admin=admin)
+
         import uuid
         from datetime import datetime, timezone, timedelta
         from backend.sidecar.models import (
@@ -2440,7 +2455,22 @@ class ClinicalCopilotAgent:
                     for t in trips:
                         if (t.status or "").upper() in ("CANCELLED", "MEDICAL_FREEZE"):
                             continue
-                        if float(t.final_balance or 0) > 0:
+                        rem_bal = round(float(t.final_balance or 0), 2)
+                        if rem_bal > 0:
+                            hist = list(t.payment_history or [])
+                            current_paid = round(sum(float(p.get("amount", p.get("amount_usd", 0.0))) for p in hist), 2)
+                            delta = round(float(t.total_investment or 0) - current_paid, 2)
+                            if delta > 0:
+                                hist.append({
+                                    "id": f"pay_{uuid.uuid4().hex[:6]}",
+                                    "amount": delta,
+                                    "amount_usd": delta,
+                                    "currency": "USD",
+                                    "method": "Batch Balance Settlement",
+                                    "recorded_at": now_utc.isoformat(),
+                                    "recorded_by": "Advisor Portal",
+                                })
+                                t.payment_history = hist
                             t.deposit_amount = float(t.total_investment or 0)
                             t.deposit_status = "PAID"
                             t.final_balance = 0.0
@@ -2797,13 +2827,28 @@ class ClinicalCopilotAgent:
                 "changes": {"event": ev.title, "guest": guest_name, "category": ev.category, "sanctuary": sanctuary_slug},
             }
 
-        # Default: Find or create the target CRMClient & CRMTrip and apply all field modifications
+        # Default: Match directly by exact target_id / record_id FIRST so inline renames
+        # never duplicate clients or modify the wrong trip on multi-trip guests.
         explicit_name = str(fields.get("target_name") or fields.get("client_name") or fields.get("full_name") or fields.get("name") or "").strip()
         if explicit_name and "target_name" not in fields:
             fields["target_name"] = explicit_name
 
-        search_target = str(fields.get("target_name") or fields.get("record_id") or fields.get("email") or raw_instruction)
-        client, trip, intake = self._find_matching_crm_entities(search_target, db)
+        client = None
+        trip = None
+        intake = None
+        direct_id = str(fields.get("target_id") or fields.get("record_id") or "").strip()
+        if direct_id:
+            trip = db.query(CRMTrip).filter((CRMTrip.id == direct_id) | (CRMTrip.crm_trip_id == direct_id)).first()
+            if trip:
+                client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
+            else:
+                client = db.query(CRMClient).filter((CRMClient.id == direct_id) | (CRMClient.crm_contact_id == direct_id)).first()
+                if client:
+                    trip = db.query(CRMTrip).filter(CRMTrip.client_id == client.id).order_by(CRMTrip.updated_at.desc()).first()
+
+        if not client and not trip:
+            search_target = str(fields.get("target_name") or fields.get("record_id") or fields.get("email") or raw_instruction)
+            client, trip, intake = self._find_matching_crm_entities(search_target, db)
 
         # Handle Delete / Remove Record (with financial audit trail protection)
         if action_subtype == "delete_crm_record" or form_type == "delete_crm_record":
@@ -3003,6 +3048,20 @@ class ClinicalCopilotAgent:
                     else (fields.get("deposit_amount") if fields.get("deposit_amount") is not None else fields.get("deposit_30"))
                 )
                 paid_val = _parse_money(raw_paid, float(trip.deposit_amount or 0.0))
+                hist = list(trip.payment_history or [])
+                current_hist_paid = round(sum(float(p.get("amount", p.get("amount_usd", 0.0))) for p in hist), 2)
+                delta = round(paid_val - current_hist_paid, 2)
+                if abs(delta) >= 0.01:
+                    hist.append({
+                        "id": f"pay_{uuid.uuid4().hex[:6]}",
+                        "amount": delta,
+                        "amount_usd": delta,
+                        "currency": "USD",
+                        "method": str(fields.get("payment_method") or "Roster Balance Adjustment"),
+                        "recorded_at": datetime.now(timezone.utc).isoformat(),
+                        "recorded_by": "Advisor Roster",
+                    })
+                    trip.payment_history = hist
                 trip.deposit_amount = paid_val
                 trip.deposit_status = "PAID" if paid_val > 0 else "PENDING_CLIENT_AUTHORIZATION"
                 trip.final_balance = max(0.0, round(float(trip.total_investment or 0.0) - paid_val, 2))
@@ -3017,7 +3076,9 @@ class ClinicalCopilotAgent:
                 history = list(trip.payment_history or [])
                 history.append({
                     "id": f"pay_{uuid.uuid4().hex[:6]}",
+                    "amount": pay_amt,
                     "amount_usd": pay_amt,
+                    "currency": "USD",
                     "method": fields.get("payment_method", "KAI Native Card Vault"),
                     "recorded_at": datetime.now(timezone.utc).isoformat(),
                     "recorded_by": "KAI AI Assistant",
@@ -3299,7 +3360,9 @@ class ClinicalCopilotAgent:
         current_page: Optional[str] = None,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         db: Optional[Any] = None,
-        stream: bool = False
+        stream: bool = False,
+        auto_run_low_risk: bool = False,
+        admin: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Dispatches incoming messages through the Groq-hosted LLM or Tier 3 Deterministic Engine.
@@ -3364,6 +3427,54 @@ class ClinicalCopilotAgent:
         # Determine Target Sanctuary & Domain Specifics
         target_sanctuary = self.resolve_sanctuary_slug(message, default=active_context.get("active_sanctuary") or sanctuary_slug)
         domain_context_snippets = []
+
+        # 3b. Abstract Universal Toolkit Router (Voice-normalized, multi-step, 3-tier safety)
+        if db is not None:
+            from backend.sidecar.services.copilot_toolkit import plan_universal_actions
+            merged_guest_ctx = dict(guest_context or {})
+            if active_context.get("active_guest_name") and not merged_guest_ctx.get("active_guest_name"):
+                merged_guest_ctx["active_guest_name"] = active_context["active_guest_name"]
+            universal_plan = plan_universal_actions(
+                message=message,
+                db=db,
+                guest_context=merged_guest_ctx or None,
+                sanctuary_slug=sanctuary_slug or active_context.get("active_sanctuary"),
+                auto_run_low_risk=auto_run_low_risk,
+                admin=admin,
+            )
+            if universal_plan and universal_plan.get("handled"):
+                planned_steps = universal_plan.get("steps") or []
+                for st in planned_steps:
+                    t_name = st.get("tool_name") if isinstance(st, dict) else None
+                    if t_name:
+                        tool_calls.append({
+                            "tool": t_name,
+                            "tool_name": t_name,
+                            "status": "executed" if universal_plan.get("executed") else "staged_preview",
+                            "safety_tier": universal_plan.get("safety_tier"),
+                            "summary": st.get("title", t_name),
+                        })
+                resp_str = str(universal_plan.get("response_text") or "Done.")
+                if stream:
+                    def _toolkit_stream():
+                        for chunk in resp_str.split(" "):
+                            yield chunk + " "
+                    resp_payload: Any = _toolkit_stream()
+                else:
+                    resp_payload = resp_str
+
+                return {
+                    "response_text": resp_payload,
+                    "mode": mode,
+                    "safety_level": safety_level,
+                    "safety_screened": safety_screened,
+                    "tool_calls": tool_calls,
+                    "citations": citations,
+                    "suggested_followups": [],
+                    "form_fill_proposal": universal_plan.get("form_fill_proposal"),
+                    "sanctuary_slug": target_sanctuary,
+                    "model_used": "KAI-Universal-Toolkit-v1",
+                }
 
         # Check for booking & stay calculation requests (e.g. Frank Lucas for Nosara, 3 nights, or shorthand "jordan pope, amalfi")
         booking_calc = self.parse_booking_request(

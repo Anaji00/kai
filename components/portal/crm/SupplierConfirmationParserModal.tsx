@@ -279,7 +279,7 @@ export default function SupplierConfirmationParserModal({
                 Smart Supplier Confirmation Parser
               </h3>
               <p className="text-xs text-[#5C6B5E]">
-                Tern CRM Parity: Paste airline emails or resort vouchers to auto-populate itinerary blocks
+                Paste airline emails or resort vouchers to automatically fill in itinerary blocks
               </p>
             </div>
           </div>

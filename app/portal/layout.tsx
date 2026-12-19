@@ -4,30 +4,23 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  ShieldCheck,
   Users,
   Send,
-  Scale,
   Mail,
-  RefreshCw,
   ExternalLink,
   Sparkles,
-    FileText,
   Calendar,
-  Globe2,
-  HelpCircle,
   Compass,
   Briefcase,
-  Mic,
   Database,
   Search,
   LogOut,
-  ChevronDown
+  Settings,
+  FileText,
 } from "lucide-react";
 import { authFetch } from "@/lib/auth-fetch";
-import { fetchCohortCapacities, SanctuaryCohortStatus, seedDemoIntakes, fetchDraftStats } from "@/lib/sidecar-api";
+import { fetchCohortCapacities, SanctuaryCohortStatus, fetchDraftStats } from "@/lib/sidecar-api";
 import NativeFormsModal from "@/components/portal/NativeFormsModal";
-import PortalHelpModal from "@/components/portal/PortalHelpModal";
 import ClinicalCopilotDrawer from "@/components/portal/ClinicalCopilotDrawer";
 import VoiceConsultationModal from "@/components/portal/VoiceConsultationModal";
 import GlobalCommandPaletteModal from "@/components/portal/GlobalCommandPaletteModal";
@@ -101,10 +94,7 @@ export default function PortalLayout({ children }: { children: React.ReactNode }
 function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [cohorts, setCohorts] = useState<SanctuaryCohortStatus[]>([]);
-  const [seeding, setSeeding] = useState(false);
-  const [seedSuccess, setSeedSuccess] = useState(false);
   const [isFormsOpen, setIsFormsOpen] = useState(false);
-  const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isCopilotOpen, setIsCopilotOpen] = useState(false);
   const [copilotInitialQuery, setCopilotInitialQuery] = useState<string | undefined>(undefined);
   const [copilotInitialMode, setCopilotInitialMode] = useState<any>(undefined);
@@ -112,7 +102,6 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
   const [isVoiceOpen, setIsVoiceOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isVaxModalOpen, setIsVaxModalOpen] = useState(false);
-  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [pendingDraftsCount, setPendingDraftsCount] = useState<number>(0);
 
   const loadDraftsCount = async () => {
@@ -175,14 +164,26 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
     const handleOpenVoice = () => setIsVoiceOpen(true);
     window.addEventListener("kai:voice:open", handleOpenVoice);
 
-    const handleOpenVax = () => setIsVaxModalOpen(true);
+    const handleOpenVax = () => {
+      if (window.location.pathname === "/portal/crm") {
+        window.dispatchEvent(new CustomEvent("kai:crm:command", { detail: { open_modal: "vax" } }));
+      } else {
+        setIsVaxModalOpen(true);
+      }
+    };
     window.addEventListener("kai:vax:open", handleOpenVax);
 
-    // Global Command Palette Shortcut (Cmd+K / Ctrl+K)
+    // Global Shortcuts: Cmd/Ctrl+K (Command Palette) & Cmd/Ctrl+Shift+V (Push-to-Talk Copilot)
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        setIsCopilotOpen(true);
+        setTimeout(() => {
+          window.dispatchEvent(new CustomEvent("kai:copilot:voice"));
+        }, 120);
       }
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
@@ -199,47 +200,66 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const handleSeedDemo = async () => {
-    setSeeding(true);
-    try {
-      await seedDemoIntakes();
-      setSeedSuccess(true);
-      await loadTelemetry();
-      await loadDraftsCount();
-      setTimeout(() => setSeedSuccess(false), 3000);
-      window.dispatchEvent(new Event("intakes-updated"));
-      window.dispatchEvent(new Event("drafts-updated"));
-    } catch (e) {
-      console.error("Seed error:", e);
-    } finally {
-      setSeeding(false);
-    }
-  };
-
+  // 5-Tab Plain-English Advisor Navigation (consolidated from 12 routes)
   const primaryNavItems = [
-    { href: "/portal", label: "Inquiries", icon: Users },
-    { href: "/portal/crm", label: "CRM & Bookings", icon: Database },
+    {
+      href: "/portal/crm",
+      label: "Guests & Bookings",
+      icon: Database,
+      matches: ["/portal/crm", "/portal", "/portal/reconciliation"],
+    },
     {
       href: "/portal/drafts",
-      label: "Review Queue",
+      label: "Inbox & Approvals",
       icon: Send,
       badge: pendingDraftsCount > 0 ? String(pendingDraftsCount) : undefined,
+      matches: ["/portal/drafts", "/portal/emails", "/portal/campaigns"],
     },
-    { href: "/portal/calendar", label: "Calendar", icon: Calendar },
-    { href: "/portal/travel-logistics", label: "Travel & Weather", icon: Compass },
-    { href: "/portal/vendors", label: "Vendors", icon: Briefcase },
-    { href: "/portal/emails", label: "Inbox", icon: Mail },
+    {
+      href: "/portal/calendar",
+      label: "Calendar",
+      icon: Calendar,
+      matches: ["/portal/calendar"],
+    },
+    {
+      href: "/portal/travel-logistics",
+      label: "Destinations & Vendors",
+      icon: Compass,
+      matches: ["/portal/travel-logistics", "/portal/vendors", "/portal/leads"],
+    },
+    {
+      href: "/portal/staff",
+      label: "Settings",
+      icon: Settings,
+      matches: ["/portal/staff", "/portal/webhooks"],
+    },
   ];
 
-  const secondaryNavItems = [
-    { href: "/portal/reconciliation", label: "Billing & Manifest", icon: Scale },
-    { href: "/portal/campaigns", label: "SMS Broadcasts", icon: Send },
-    { href: "/portal/leads", label: "Partnerships", icon: Sparkles },
-    { href: "/portal/webhooks", label: "Integrations", icon: Globe2 },
-    { href: "/portal/staff", label: "Team & Staff", icon: Users },
-  ];
-
-  const activeSecondaryItem = secondaryNavItems.find((item) => pathname === item.href);
+  // Contextual 0-hop sub-navigation pills inside each multi-page hub
+  const hubSubLinks: Array<{ href?: string; label: string; icon: React.ElementType; onClick?: () => void }> =
+    pathname === "/portal/crm" || pathname === "/portal" || pathname === "/portal/reconciliation"
+      ? [
+          { href: "/portal/crm", label: "CRM Roster & Folios", icon: Database },
+          { href: "/portal", label: "Incoming Inquiries", icon: Users },
+        ]
+      : pathname === "/portal/drafts" || pathname === "/portal/emails" || pathname === "/portal/campaigns"
+      ? [
+          { href: "/portal/drafts", label: "Review Queue", icon: Send },
+          { href: "/portal/emails", label: "Inbound Emails", icon: Mail },
+          { href: "/portal/campaigns", label: "Cohort Broadcasts", icon: Sparkles },
+        ]
+      : pathname === "/portal/travel-logistics" || pathname === "/portal/vendors" || pathname === "/portal/leads"
+      ? [
+          { href: "/portal/travel-logistics", label: "Weather, Maps & Dining", icon: Compass },
+          { href: "/portal/vendors", label: "Vendors & Suppliers", icon: Briefcase },
+          { href: "/portal/leads", label: "Partner Studios", icon: Sparkles },
+        ]
+      : pathname === "/portal/staff" || pathname === "/portal/webhooks"
+      ? [
+          { href: "/portal/staff", label: "Team & Staff", icon: Users },
+          { label: "Public Booking Forms", icon: FileText, onClick: () => setIsFormsOpen(true) },
+        ]
+      : [];
 
   return (
     <div className="-mt-20 min-h-screen bg-[#FAF7F2] text-[#2D3E35] flex flex-col font-sans selection:bg-[#5C6B5E] selection:text-[#FAF7F2]">
@@ -264,94 +284,43 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
               </Link>
             </div>
 
-            {/* Right: Clean Utility Bar */}
+            {/* Right: Minimal Utility Bar (VAX/Voice/Forms live inside CRM, Ask KAI & ⌘K) */}
             <div className="flex items-center space-x-1.5 whitespace-nowrap">
-              {/* 1-Click VAX VacationAccess Importer */}
-              <button
-                onClick={() => setIsVaxModalOpen(true)}
-                className="inline-flex items-center space-x-1.5 px-2.5 py-1 text-xs font-semibold text-emerald-950 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-md transition-all cursor-pointer"
-                title="Pull VAX VacationAccess Reservation Number (ALG Vacations)"
-              >
-                <Compass className="w-3.5 h-3.5 text-emerald-700" />
-                <span>VAX Import</span>
-              </button>
-
-              {/* Global Command Palette Trigger */}
               <button
                 onClick={() => setIsCommandPaletteOpen(true)}
                 className="inline-flex items-center space-x-1.5 px-2.5 py-1 text-xs text-[#5C6B5E] hover:text-[#2D3E35] bg-[#F2ECE4] hover:bg-[#EBE3D8] border border-[#E5DDD0] rounded-md transition-all cursor-pointer"
-                title="Search or Run Command (Cmd+K / Ctrl+K)"
+                title="Search or Run Command (⌘K / Ctrl+K)"
               >
                 <Search className="w-3.5 h-3.5 text-[#5C6B5E]" />
-                <span className="hidden xl:inline font-medium">Search</span>
-                <kbd className="hidden xl:inline-flex items-center px-1 text-[10px] font-mono bg-white/90 border border-[#E5DDD0] rounded text-[#5C6B5E]">
+                <span className="hidden sm:inline font-medium">Search</span>
+                <kbd className="hidden sm:inline-flex items-center px-1 text-[10px] font-mono bg-white/90 border border-[#E5DDD0] rounded text-[#5C6B5E]">
                   ⌘K
                 </kbd>
               </button>
 
-              <button
-                onClick={() => setIsVoiceOpen(true)}
-                className="inline-flex items-center space-x-1.5 px-2.5 py-1 text-xs font-semibold text-[#2D3E35] bg-amber-50 hover:bg-amber-100 border border-amber-300/80 rounded-md transition-all cursor-pointer"
-                title="Voice Memo to Guest Dossier"
-              >
-                <Mic className="w-3.5 h-3.5 text-amber-700" />
-                <span className="hidden sm:inline">Voice</span>
-              </button>
-
-              <button
-                onClick={() => setIsFormsOpen(true)}
-                className="hidden sm:inline-flex items-center space-x-1.5 px-2.5 py-1 text-xs font-medium text-[#2D3E35] bg-[#F2ECE4] hover:bg-[#EBE3D8] border border-[#E5DDD0] rounded-md transition-colors cursor-pointer"
-                title="Forms Hub"
-              >
-                <FileText className="w-3.5 h-3.5 text-[#C07D63]" />
-                <span className="hidden xl:inline">Forms</span>
-              </button>
-
-              <button
-                onClick={() => setIsHelpOpen(true)}
-                className="inline-flex items-center space-x-1 px-2 py-1 text-xs font-medium text-[#2D3E35] bg-[#F2ECE4] hover:bg-[#EBE3D8] border border-[#E5DDD0] rounded-md transition-colors cursor-pointer"
-                title="Help & Guide"
-              >
-                <HelpCircle className="w-3.5 h-3.5 text-amber-600" />
-                <span className="hidden xl:inline">Help</span>
-              </button>
-
-              {process.env.NODE_ENV !== "production" && (
-              <button
-                onClick={handleSeedDemo}
-                disabled={seeding}
-                className="hidden lg:inline-flex items-center space-x-1 px-2.5 py-1 text-xs font-medium text-[#2D3E35] bg-[#F2ECE4] hover:bg-[#EBE3D8] border border-[#E5DDD0] rounded-md transition-colors cursor-pointer"
-                title="Seed sample intakes"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${seeding ? "animate-spin" : ""}`} />
-                <span className="hidden 2xl:inline">{seedSuccess ? "Seeded!" : "Seed Demo"}</span>
-              </button>
-              )}
-
               <Link
                 href="/"
                 target="_blank"
-                className="inline-flex items-center space-x-1 px-2.5 py-1 text-xs text-[#5C6B5E] hover:text-[#2D3E35] border border-[#E5DDD0] rounded-md hover:bg-white/50 transition-colors"
+                title="Open Public Site"
+                className="inline-flex items-center space-x-1 px-2 py-1 text-xs text-[#5C6B5E] hover:text-[#2D3E35] border border-[#E5DDD0] rounded-md hover:bg-white/50 transition-colors"
               >
-                <span className="hidden xl:inline">Site</span>
-                <ExternalLink className="w-3 h-3" />
+                <ExternalLink className="w-3.5 h-3.5" />
               </Link>
               <OperatorSessionBadge />
             </div>
           </div>
 
-          {/* Clean Sub Navigation Bar */}
-          <nav className="flex items-center justify-between py-1.5 border-t border-[#E5DDD0]/60">
+          {/* Clean 5-Tab Navigation Bar */}
+          <nav className="flex items-center justify-between gap-3 py-1.5 border-t border-[#E5DDD0]/60">
             <div className="flex items-center space-x-1 overflow-x-auto scrollbar-none">
               {primaryNavItems.map((item) => {
-                const isActive = pathname === item.href;
+                const isActive = item.matches.includes(pathname);
                 const Icon = item.icon;
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
-                    onClick={() => setIsMoreMenuOpen(false)}
-                    className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-all ${
+                    className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-all ${
                       isActive
                         ? "bg-[#2D3E35] text-[#FAF7F2] shadow-2xs"
                         : "text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#F2ECE4]/70"
@@ -373,52 +342,49 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
                   </Link>
                 );
               })}
-
-              {/* Secondary Tools Dropdown (K.I.S.S.) */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setIsMoreMenuOpen((prev) => !prev)}
-                  className={`flex items-center space-x-1 px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
-                    activeSecondaryItem
-                      ? "bg-[#2D3E35] text-[#FAF7F2] shadow-2xs"
-                      : "text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#F2ECE4]/70"
-                  }`}
-                >
-                  <span>{activeSecondaryItem ? activeSecondaryItem.label : "More Tools"}</span>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-
-                {isMoreMenuOpen && (
-                  <div className="absolute left-0 mt-1.5 w-48 rounded-xl bg-white border border-[#E5DDD0] shadow-lg py-1.5 z-50">
-                    {secondaryNavItems.map((item) => {
-                      const isActive = pathname === item.href;
-                      const Icon = item.icon;
-                      return (
-                        <Link
-                          key={item.href}
-                          href={item.href}
-                          onClick={() => setIsMoreMenuOpen(false)}
-                          className={`flex items-center space-x-2 px-3 py-2 text-xs font-medium transition-colors ${
-                            isActive
-                              ? "bg-[#F2ECE4] text-[#2D3E35] font-semibold"
-                              : "text-[#5C6B5E] hover:bg-[#FAF7F2] hover:text-[#2D3E35]"
-                          }`}
-                        >
-                          <Icon className="w-3.5 h-3.5 text-[#C07D63]" />
-                          <span>{item.label}</span>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
             </div>
+
+            {hubSubLinks.length > 0 && (
+              <div className="hidden md:flex items-center gap-1 bg-[#F2ECE4]/80 p-0.5 rounded-lg border border-[#E5DDD0]">
+                {hubSubLinks.map((sub) => {
+                  const SubIcon = sub.icon;
+                  if (sub.onClick) {
+                    return (
+                      <button
+                        key={sub.label}
+                        type="button"
+                        onClick={sub.onClick}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-white/80 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <SubIcon className="w-3 h-3 text-[#C07D63]" />
+                        <span>{sub.label}</span>
+                      </button>
+                    );
+                  }
+                  const subActive = pathname === sub.href;
+                  return (
+                    <Link
+                      key={sub.href}
+                      href={sub.href!}
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        subActive
+                          ? "bg-white text-[#2D3E35] shadow-2xs"
+                          : "text-[#5C6B5E] hover:text-[#2D3E35]"
+                      }`}
+                    >
+                      <SubIcon className="w-3 h-3 text-[#C07D63]" />
+                      <span>{sub.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
           </nav>
         </div>
       </header>
 
-      {/* Compact Cohort Strip */}
+      {/* Compact Cohort Strip (Hidden on CRM where live cohorts & metrics already sit inline) */}
+      {pathname !== "/portal/crm" && cohorts.length > 0 && (
       <section className="bg-[#F2ECE4] border-b border-[#E5DDD0] px-4 py-1.5 text-xs">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center space-x-2 font-medium text-[#2D3E35]">
@@ -462,30 +428,31 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       </section>
+      )}
 
       {/* Main Content Workspace */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
         {children}
       </main>
 
-      {/* Floating AI Copilot Trigger (Minimalist ChatGPT Pill) */}
+      {/* Floating KAI Assistant Trigger (Warm Forest Sage Theme) */}
       {!isCopilotOpen && (
         <div className="fixed bottom-6 right-6 z-40">
           <button
             onClick={() => setIsCopilotOpen(true)}
-            className="flex items-center gap-2.5 pl-3 pr-4 py-2.5 rounded-full bg-[#0D0D0D] hover:bg-[#171717] text-white border border-white/[0.12] shadow-[0_12px_36px_rgba(0,0,0,0.5)] transition-all duration-200 hover:scale-[1.03] active:scale-[0.98] cursor-pointer group"
-            title="Open KAI AI Assistant (ChatGPT Workspace & Live CRM)"
+            className="flex items-center gap-2.5 pl-3 pr-4 py-2.5 rounded-full bg-[#2D3E35] hover:bg-[#1F2C25] text-[#FAF7F2] border border-[#E5DDD0]/25 shadow-[0_12px_32px_rgba(45,62,53,0.28)] transition-all duration-200 hover:scale-[1.03] active:scale-[0.98] cursor-pointer group"
+            title="Open KAI Concierge Assistant"
           >
-            <div className="relative flex items-center justify-center w-7 h-7 rounded-full bg-white/[0.08] border border-white/[0.12]">
-              <Sparkles className="w-3.5 h-3.5 text-white" />
-              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#0D0D0D]" />
+            <div className="relative flex items-center justify-center w-7 h-7 rounded-full bg-[#FAF7F2]/10 border border-[#FAF7F2]/20">
+              <Sparkles className="w-3.5 h-3.5 text-[#D9967E]" />
+              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#2D3E35]" />
             </div>
             <div className="text-left leading-tight">
-              <span className="text-xs font-medium text-white tracking-tight block">
+              <span className="text-xs font-semibold text-[#FAF7F2] tracking-tight block">
                 Ask KAI
               </span>
-              <span className="text-[10px] text-neutral-400 block">
-                CRM &amp; VAX Assistant
+              <span className="text-[10px] text-[#FAF7F2]/70 block">
+                Advisor Assistant
               </span>
             </div>
           </button>
@@ -521,7 +488,6 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
         }}
       />
       <NativeFormsModal isOpen={isFormsOpen} onClose={() => setIsFormsOpen(false)} />
-      <PortalHelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
       <ClinicalCopilotDrawer 
         isOpen={isCopilotOpen} 
         onClose={() => {

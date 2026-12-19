@@ -1,3 +1,4 @@
+import re
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from backend.database import get_db
@@ -8,16 +9,27 @@ from backend.dependencies.auth import get_current_admin
 router = APIRouter(prefix="/newsletter", tags=["Private Priority Circle"])
 
 
+def _clean_source(raw: str | None) -> str:
+    if not raw:
+        return "footer"
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", "", str(raw))
+    s = re.sub(r"<[a-zA-Z/!][^>]*>", "", s)
+    s = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", s).replace("\xa0", " ")
+    cleaned = re.sub(r"\s+", " ", s).strip()[:64]
+    return cleaned or "footer"
+
+
 @router.post("/subscribe", response_model=NewsletterResponse, status_code=201)
 def subscribe_to_circle(data: NewsletterSubscribe, db: Session = Depends(get_db)):
     """Add email to the private priority circle for confidential retreat cohort releases."""
     email_clean = str(data.email).strip().lower()
+    source_clean = _clean_source(data.source)
     existing = db.query(NewsletterSubscriber).filter(NewsletterSubscriber.email == email_clean).first()
-    
+
     if not existing:
         new_sub = NewsletterSubscriber(
             email=email_clean,
-            source=data.source or "footer",
+            source=source_clean,
             is_active=True
         )
         db.add(new_sub)
@@ -29,7 +41,7 @@ def subscribe_to_circle(data: NewsletterSubscribe, db: Session = Depends(get_db)
             guest_name=email_clean,
             content=(
                 f"Private Priority Circle Welcome: {email_clean}\n"
-                f"Source: {data.source or 'website_footer'}\n\n"
+                f"Source: {source_clean}\n\n"
                 f"Draft Message:\n"
                 f"Dear Friend,\n\n"
                 f"Thank you for entering the KAI Private Priority Circle. As our intimate cohorts are strictly "

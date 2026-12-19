@@ -8,7 +8,6 @@ import { ArrowRight, Sparkles, Wind, ShieldCheck, Compass, Award, Globe, Plane, 
 import { RETREATS } from "@/lib/retreats";
 import RetreatGrid from "@/components/RetreatGrid";
 import SoundAndBreathModal from "@/components/SoundAndBreathModal";
-import TestimonialsSection from "@/components/TestimonialsSection";
 import FAQSection from "@/components/FAQSection";
 
 export default function HomePage() {
@@ -76,7 +75,7 @@ export default function HomePage() {
             transition={{ duration: 0.8, delay: 0.2 }}
             className="mx-auto mt-6 max-w-2xl text-base sm:text-lg text-sage/80 leading-relaxed font-light"
           >
-            <em>Kai</em> represents renewal and restoration — a return to balance, to presence, and to yourself. Thoughtfully curated retreats with restorative movement, acoustic sound healing, nourishing culinary design, and deep cultural immersion.
+            <em>Kai</em> represents renewal and restoration — a return to balance, to presence, and to yourself. Thoughtfully curated retreats with restorative movement, sound baths, nourishing culinary design, and deep cultural immersion.
           </motion.p>
 
           {/* CTAs */}
@@ -110,10 +109,16 @@ export default function HomePage() {
             transition={{ duration: 0.8, delay: 0.4 }}
             className="mt-12 flex items-center justify-center"
           >
-            <div className="inline-flex items-center gap-2 rounded-full border border-sand-border bg-sand/60 px-5 py-2 text-xs text-sage/85 shadow-2xs">
+            <a
+              href="https://grandtravelcruise.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Visit Grand Travel & Cruise"
+              className="inline-flex items-center gap-2 rounded-full border border-sand-border bg-sand/60 px-5 py-2 text-xs text-sage/85 shadow-2xs hover:border-terracotta/50 hover:bg-sand transition-all"
+            >
               <Compass className="h-4 w-4 text-terracotta" />
               <span className="tracking-[0.18em] uppercase text-[11px] font-medium text-sage">Powered by Grand Travel</span>
-            </div>
+            </a>
           </motion.div>
         </div>
       </section>
@@ -129,7 +134,7 @@ export default function HomePage() {
               Featured Sanctuaries
             </h2>
             <p className="text-sm text-sage/75 mt-2 max-w-xl">
-              Explore our upcoming 2027 flagship retreat at Marival Armony and discover reflections from our previously completed sanctuary at El Dorado Seaside Palms.
+              Explore our next retreat at Dreams Cape Cozumel, see what is coming soon at Marival Harmony, and look back at our completed sanctuary at El Dorado Seaside Palms.
             </p>
           </div>
 
@@ -155,15 +160,15 @@ export default function HomePage() {
               Past Retreat • El Dorado Seaside Palms, Riviera Maya
             </h3>
             <p className="text-xs text-sage/75 max-w-2xl">
-              Our inaugural adult sanctuary at El Dorado Seaside Palms brought guests together for restorative oceanfront vinyasa, crystal singing bowls, and nervous-system renewal. Explore attendee reflections and testimonials.
+              Our inaugural adult sanctuary at El Dorado Seaside Palms brought guests together for restorative oceanfront vinyasa, crystal singing bowls, and nervous-system renewal.
             </p>
           </div>
 
           <Link
-            href="/testimonials"
+            href="/retreats/riviera-maya-mexico-2026"
             className="shrink-0 rounded-full bg-sage px-6 py-3 text-xs uppercase tracking-widest text-linen hover:bg-sage-dark transition-all font-medium shadow"
           >
-            View Guest Stories
+            View Past Retreat
           </Link>
         </div>
       </section>
@@ -228,29 +233,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Pillar 3: Authentic Cultural Experiences */}
-          <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow">
-            <div className="space-y-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sand text-sage border border-sand-border">
-                <Globe className="h-6 w-6" />
-              </div>
-              <h3 className="font-serif text-xl text-sage font-normal">
-                Authentic Cultural Experiences
-              </h3>
-              <p className="text-xs text-olive font-medium">
-                Explore Beyond the Ordinary
-              </p>
-              <p className="text-xs text-sage/80 leading-relaxed">
-                Every destination has a story worth discovering. From local traditions and cultural encounters to breathtaking natural wonders, we thoughtfully blend wellness with authentic travel experiences that inspire curiosity, appreciation, and unforgettable memories.
-              </p>
-            </div>
-            <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center gap-1.5">
-              <CheckCircle className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
-              <span>Explore Beyond the Ordinary</span>
-            </div>
-          </div>
-
-          {/* Pillar 4: Travel Expertise With a Personal Touch */}
+          {/* Pillar 3: Travel Expertise With a Personal Touch */}
           <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow">
             <div className="space-y-3">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sand text-terracotta border border-sand-border">
@@ -269,6 +252,28 @@ export default function HomePage() {
             <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center gap-1.5">
               <CheckCircle className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
               <span>Decades of Experience. A Lifetime of Care.</span>
+            </div>
+          </div>
+
+          {/* Pillar 4: Authentic Cultural Experiences */}
+          <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow">
+            <div className="space-y-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sand text-sage border border-sand-border">
+                <Globe className="h-6 w-6" />
+              </div>
+              <h3 className="font-serif text-xl text-sage font-normal">
+                Authentic Cultural Experiences
+              </h3>
+              <p className="text-xs text-olive font-medium">
+                Explore Beyond the Ordinary
+              </p>
+              <p className="text-xs text-sage/80 leading-relaxed">
+                Every destination has a story worth discovering. From local traditions and cultural encounters to breathtaking natural wonders, we thoughtfully blend wellness with authentic travel experiences that inspire curiosity, appreciation, and unforgettable memories.
+              </p>
+            </div>
+            <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center gap-1.5">
+              <CheckCircle className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
+              <span>Explore Beyond the Ordinary</span>
             </div>
           </div>
         </div>
@@ -294,11 +299,6 @@ export default function HomePage() {
             Meet The Hearts Behind KAI
           </Link>
         </div>
-      </section>
-
-      {/* 4. GUEST EXPERIENCES & TESTIMONIALS */}
-      <section className="py-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-sand-border/80">
-        <TestimonialsSection />
       </section>
 
       {/* 7. FREQUENTLY ASKED QUESTIONS */}

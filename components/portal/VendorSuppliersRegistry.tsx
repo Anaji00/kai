@@ -221,30 +221,6 @@ export default function VendorSuppliersRegistry() {
           </div>
         </div>
 
-        {/* Native CRM Architecture Highlights */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6 pt-6 border-t border-[#eee9e0] text-xs">
-          <div className="flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-[#829e86] shrink-0 mt-0.5" />
-            <div>
-              <span className="font-semibold text-[#1e2922] block">Dual-Storage Architecture</span>
-              <span className="text-[#6b6255]">Stored locally in SQLite for sub-millisecond Copilot RAG, unified with Sanctuary CRM Back Office.</span>
-            </div>
-          </div>
-          <div className="flex items-start gap-2.5">
-            <Clock className="w-4 h-4 text-[#c5a880] shrink-0 mt-0.5" />
-            <div>
-              <span className="font-semibold text-[#1e2922] block">10-Min In-Memory TTL Cache</span>
-              <span className="text-[#6b6255]">Instant chatbot queries without hitting external rate limits; auto-invalidates on write.</span>
-            </div>
-          </div>
-          <div className="flex items-start gap-2.5">
-            <Sparkles className="w-4 h-4 text-[#829e86] shrink-0 mt-0.5" />
-            <div>
-              <span className="font-semibold text-[#1e2922] block">Guest Nervous System Screening</span>
-              <span className="text-[#6b6255]">Founder Kareena's rationale ensuring quietude, somatic safety, and frictionless transit.</span>
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Filter & Search Bar */}
