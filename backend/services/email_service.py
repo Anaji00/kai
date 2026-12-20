@@ -191,7 +191,7 @@ def send_email_with_smtp_fallback(
         from_email
         or settings.RESEND_CONCIERGE_FROM_EMAIL
         or settings.RESEND_FROM_EMAIL
-        or "KAI Concierge Desk <concierge@kaiwellnessretreats.com>"
+        or "KAI Concierge Desk <concierge@grandtravelcruise.com>"
     )
 
     resend_error: Optional[str] = None
@@ -324,11 +324,11 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
         )
     )
 
-    from_admin = settings.RESEND_FROM_EMAIL or "KAI Sanctuary Reservations <inquiries@kaiwellnessretreats.com>"
+    from_admin = settings.RESEND_FROM_EMAIL or "KAI Sanctuary Reservations <reservations@grandtravelcruise.com>"
     from_concierge = (
         settings.RESEND_CONCIERGE_FROM_EMAIL
         or settings.RESEND_FROM_EMAIL
-        or "KAI Concierge Desk <concierge@kaiwellnessretreats.com>"
+        or "KAI Concierge Desk <concierge@grandtravelcruise.com>"
     )
 
     # -------------------------------------------------------------
@@ -453,12 +453,12 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
             if not success_guest and founder_recipients and settings.ENVIRONMENT != "production" and settings.RESEND_API_KEY:
                 try:
                     mirror_payload = {
-                        "from": "KAI Concierge Desk <onboarding@resend.dev>",
+                        "from": from_concierge,
                         "to": founder_recipients,
                         "subject": f"[CUSTOMER CONFIRMATION: {guest_email}] Your KAI Reservation for {retreat_title} [Ref: {ref}]",
                         "html": f'''
                             <div style="background-color: #FFF3CD; border: 1px solid #FFEEBA; color: #856404; padding: 14px 18px; border-radius: 8px; margin-bottom: 24px; font-family: sans-serif; font-size: 13px; line-height: 1.5;">
-                                <strong>Customer Delivery Notice:</strong> In production with your verified domain (<code>kaiwellnessretreats.com</code>), this confirmation is delivered directly to the customer (<code>{guest_email}</code>). In testing sandbox mode, Resend delivers this customer copy here to <code>{founder_recipients[0]}</code> so you can review the exact layout and reference code.
+                                <strong>Customer Delivery Notice:</strong> In production with your verified domain (<code>grandtravelcruise.com</code>), this confirmation is delivered directly to the customer (<code>{guest_email}</code>). In testing sandbox mode, Resend delivers this customer copy here to <code>{founder_recipients[0]}</code> so you can review the exact layout and reference code.
                             </div>
                         ''' + guest_html,
                     }
@@ -556,7 +556,7 @@ def send_flight_request_alert(request_data: dict) -> bool:
     from_concierge = (
         settings.RESEND_CONCIERGE_FROM_EMAIL
         or settings.RESEND_FROM_EMAIL
-        or "Grand Travel Flight Desk <concierge@kaiwellnessretreats.com>"
+        or "Grand Travel Flight Desk <concierge@grandtravelcruise.com>"
     )
 
     # Internal Flight Desk Alert HTML

@@ -489,7 +489,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
                 import httpx
                 headers = {"Authorization": f"Bearer {settings.RESEND_API_KEY}", "Content-Type": "application/json"}
                 payload_flight = {
-                    "from": "KAI Flight Logistics <concierge@kaiwellnessretreats.com>",
+                    "from": settings.RESEND_CONCIERGE_FROM_EMAIL or "KAI Flight Logistics <concierge@grandtravelcruise.com>",
                     "to": [settings.FLIGHT_CONCIERGE_EMAIL],
                     "subject": f"[Grand Travel Air Desk Alert] Flight Update: {draft.guest_name}",
                     "text": draft.content,
