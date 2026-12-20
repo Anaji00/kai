@@ -174,11 +174,11 @@ export async function submitBookingInquiry(
   const retreatDates = retreat ? retreat.dates : "January 28 – 31, 2027";
   const resendApiKey = process.env.RESEND_API_KEY;
   const fromEmailAdmin =
-    process.env.RESEND_FROM_EMAIL || "KAI Sanctuary Reservations <inquiries@kaiwellnessretreats.com>";
+    process.env.RESEND_FROM_EMAIL || "KAI Sanctuary Reservations <reservations@grandtravelcruise.com>";
   const fromEmailConcierge =
     process.env.RESEND_CONCIERGE_FROM_EMAIL ||
     process.env.RESEND_FROM_EMAIL ||
-    "KAI Concierge Desk <concierge@kaiwellnessretreats.com>";
+    "KAI Concierge Desk <concierge@grandtravelcruise.com>";
 
   const resend = resendApiKey ? new Resend(resendApiKey) : null;
   const founderSubject = `[New KAI Inquiry] ${retreatTitle} - ${safeGuestName} (${bookingReference})`;
@@ -343,7 +343,10 @@ export async function subscribeNewsletter(
     if (resendApiKey) {
       const resend = new Resend(resendApiKey);
       await resend.emails.send({
-        from: "KAI Wellness Circle <concierge@kaiwellnessretreats.com>",
+        from:
+          process.env.RESEND_CONCIERGE_FROM_EMAIL ||
+          process.env.RESEND_FROM_EMAIL ||
+          "KAI Wellness Circle <concierge@grandtravelcruise.com>",
         to: FOUNDER_EMAILS,
         subject: `New Private Circle Subscriber: ${validation.data.email}`,
         html: `
