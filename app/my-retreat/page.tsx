@@ -1022,7 +1022,7 @@ function MyRetreatContent() {
               <div className="space-y-1">
                 <h4 className="font-serif text-lg text-sage">Grand Travel &amp; Cruise Host Agency Guarantee</h4>
                 <p className="text-xs text-sage/70 leading-relaxed">
-                  25-year premier host agency legacy (Funjet 500 Club / ALG Vacations). No card is charged on this page—once you sign your proposal and share arrival details, Grand Travel &amp; Cruise processes your 30% deposit directly via VAX VacationAccess or bank wire.
+                  35+ year premier host agency legacy (Funjet 500 Club / ALG Vacations). No card is charged on this page—once you sign your proposal and share arrival details, Grand Travel &amp; Cruise processes your 30% deposit directly via VAX VacationAccess or bank wire.
                 </p>
               </div>
             </div>

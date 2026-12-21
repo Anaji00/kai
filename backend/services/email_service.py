@@ -463,10 +463,6 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
             Over the next 24 to 48 hours, Kareena and Armaan will personally review your dietary requirements, movement preferences, and personal intentions to coordinate your suite placement and discuss your restorative itinerary.
         </p>
 
-        <div style="background-color: #FAF7F2; padding: 16px; border-left: 3px solid #C07D63; border-radius: 4px; margin: 20px 0; font-size: 13px; color: #5C6B5E;">
-            <strong>Grand Travel &amp; Cruise Flight Desk:</strong> Need preferred group air rates, lie-flat seating, or private airport chauffeur coordination? Our dedicated luxury travel concierge is available to assist you without any third-party ticketing markups.
-        </div>
-
         <p style="font-size: 14px; margin: 20px 0 0 0; color: #2D3E35;">
             If you have any immediate questions, reply directly to this email or reach us at <a href="mailto:kareena@grandtravelcruise.com" style="color: #C07D63;">kareena@grandtravelcruise.com</a> &amp; <a href="mailto:armaan@grandtravelcruise.com" style="color: #C07D63;">armaan@grandtravelcruise.com</a>.
         </p>
