@@ -101,6 +101,8 @@ export function BillingFolioTab({
       email: string;
       percentage_share: number;
       share_amount_usd: number;
+      paid_usd: number;
+      balance_due_usd: number;
       payment_method: string;
       reference: string;
     }>;
@@ -1045,7 +1047,10 @@ export function BillingFolioTab({
                     ${s.share_amount_usd.toLocaleString(undefined, { minimumFractionDigits: 2 })} USD
                   </div>
                   <div className="text-[11px] text-[#5C6B5E]">
-                    {s.payment_method} &middot; <span className="font-mono">{s.reference}</span>
+                    Paid ${s.paid_usd.toLocaleString(undefined, { minimumFractionDigits: 2 })} &middot;{" "}
+                    <span className="font-semibold">
+                      Balance due ${s.balance_due_usd.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    </span>
                   </div>
                 </div>
               ))}

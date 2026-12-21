@@ -1445,6 +1445,7 @@ def _handle_pair_roommates(fields: Dict[str, Any], db: Session, admin: AdminPrin
 
 def _handle_record_payment(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
     from backend.sidecar.routers.crm_enhancements import get_live_fx_rates, _compute_trip_paid
+    from backend.sidecar.services.crm_ledger import refresh_client_totals
 
     client, trip = _find_client_and_trip(fields, db)
     if not client or not trip:
@@ -1503,7 +1504,7 @@ def _handle_record_payment(fields: Dict[str, Any], db: Session, admin: AdminPrin
         if current_status in ("INQUIRY", "PROPOSED_ITINERARY"):
             trip.status = "DEPOSIT_PAID"
 
-    client.total_lifetime_spend = round(float(client.total_lifetime_spend or 0.0) + amount_usd, 2)
+    refresh_client_totals(db, client)
 
     db.flush()
     _audit_copilot(

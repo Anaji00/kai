@@ -728,7 +728,8 @@ class ExecutePlaybookRequest(BaseModel):
 def execute_ai_automation_playbook(
     playbook_code: str,
     payload: Optional[ExecutePlaybookRequest] = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
 ):
     """
     Executes a specific AI Assistant Playbook against the live database using our
@@ -738,7 +739,7 @@ def execute_ai_automation_playbook(
     t0 = time.time()
     req = payload or ExecutePlaybookRequest()
     sanctuary_slug = req.sanctuary_slug or "puerto-vallarta-2027"
-    operator_name = req.operator_name or "Kareena Islam, BSN, RN"
+    operator_name = admin.full_name if isinstance(admin, AdminPrincipal) else (req.operator_name or "Kareena Islam, BSN, RN")
 
     _ensure_playbooks_seeded(db)
     pb = db.query(AIAutomationPlaybook).filter(AIAutomationPlaybook.playbook_code == playbook_code).first()
@@ -801,7 +802,7 @@ def execute_ai_automation_playbook(
     target_label = f"Cohort: {sanctuary_slug}"
 
     if playbook_code == "SCENARIO_07_CLINICAL_TRIAGE":
-        result_data = crm_router.triage_client_clinical_profile(client_id=sample_client.id, db=db)
+        result_data = crm_router.triage_client_clinical_profile(client_id=sample_client.id, db=db, admin=admin)
         target_label = f"Guest: {sample_client.full_name}"
     elif playbook_code == "SCENARIO_13_MEDICAL_FREEZE":
         result_data = crm_router.freeze_trip_medical_emergency(
@@ -810,6 +811,7 @@ def execute_ai_automation_playbook(
             attending_clinician=operator_name,
             local_facility="Hospital Joya Marina Vallarta (Level-3 Cardiac Unit)",
             db=db,
+            admin=admin,
         )
         staged_drafts = [result_data["draft_id"]]
         target_label = f"Trip: {sample_trip.crm_trip_id} ({sample_trip.client_name})"
@@ -820,6 +822,7 @@ def execute_ai_automation_playbook(
             rebooking_window_months=18,
             operator_name=operator_name,
             db=db,
+            admin=admin,
         )
         staged_drafts = result_data.get("draft_ids", [])
     elif playbook_code == "SCENARIO_20_MULTICURRENCY_FX":
@@ -834,6 +837,7 @@ def execute_ai_automation_playbook(
             fx_amount=3200.0,
             operator_name=operator_name,
             db=db,
+            admin=admin,
         )
         staged_drafts = [result_data["draft_id"]]
         target_label = f"Trip: {sample_trip.crm_trip_id} ({sample_trip.client_name})"
@@ -850,6 +854,7 @@ def execute_ai_automation_playbook(
                 operator_name=operator_name,
             ),
             db=db,
+            admin=admin,
         )
         if result_data.get("draft_id"):
             staged_drafts = [result_data["draft_id"]]
@@ -883,6 +888,7 @@ def execute_ai_automation_playbook(
                 operator_name=operator_name,
             ),
             db=db,
+            admin=admin,
         )
         staged_drafts = [result_data["draft_id"]]
     elif playbook_code == "SCENARIO_25_ALLERGEN_QUARANTINE":
@@ -895,6 +901,7 @@ def execute_ai_automation_playbook(
                 operator_name=operator_name,
             ),
             db=db,
+            admin=admin,
         )
         staged_drafts = [result_data["draft_id"]]
     elif playbook_code == "SCENARIO_26_PRIVATE_JET_PART135":
@@ -914,6 +921,7 @@ def execute_ai_automation_playbook(
                 operator_name=operator_name,
             ),
             db=db,
+            admin=admin,
         )
         staged_drafts = [result_data["draft_id"]]
         target_label = f"Jet Charter: N650KA ({sample_trip.client_name})"
@@ -927,6 +935,7 @@ def execute_ai_automation_playbook(
                 operator_name=operator_name,
             ),
             db=db,
+            admin=admin,
         )
         if result_data.get("draft_id"):
             staged_drafts = [result_data["draft_id"]]
@@ -942,6 +951,7 @@ def execute_ai_automation_playbook(
                 operator_name=operator_name,
             ),
             db=db,
+            admin=admin,
         )
         staged_drafts = [result_data["draft_id"]]
     elif playbook_code == "SCENARIO_29_SENTIMENT_RED_ALERT":
@@ -956,6 +966,7 @@ def execute_ai_automation_playbook(
                 review_text="Adjacent villa construction noise disrupted morning nidra and Day 3 felt rushed.",
             ),
             db=db,
+            admin=admin,
         )
         staged_drafts = [result_data["draft_id"]]
         target_label = f"Guest Survey: {sample_client.full_name}"
@@ -973,6 +984,7 @@ def execute_ai_automation_playbook(
                 operator_name=operator_name,
             ),
             db=db,
+            admin=admin,
         )
         staged_drafts = [result_data["draft_id"]]
         target_label = f"Trip: {sample_trip.crm_trip_id} ({sample_trip.client_name})"
@@ -991,6 +1003,7 @@ def execute_ai_automation_playbook(
                 operator_name=operator_name,
             ),
             db=db,
+            admin=admin,
         )
         staged_drafts = [result_data["draft_id"]]
         target_label = f"Guest: {sample_client.full_name}"
@@ -1026,6 +1039,7 @@ def execute_ai_automation_playbook(
                 operator_name=operator_name,
             ),
             db=db,
+            admin=admin,
         )
         staged_drafts = result_data.get("draft_ids", [])
     elif playbook_code == "SCENARIO_34_PASSPORT_180D_GATE":
@@ -1040,6 +1054,7 @@ def execute_ai_automation_playbook(
                 operator_name=operator_name,
             ),
             db=db,
+            admin=admin,
         )
         staged_drafts = [result_data["draft_id"]]
         target_label = f"Guest: {sample_trip.client_name}"

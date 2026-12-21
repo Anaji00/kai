@@ -34,6 +34,36 @@ logger = logging.getLogger("kai_action_drafts")
 
 router = APIRouter(prefix="/drafts", tags=["Action Drafts"])
 
+# Letters written to a guest about their own booking, with their email subject. They hold names, prices or travel
+# documents, so they go only to the address staged with the draft and are never matched to a guest by name.
+GUEST_LETTER_SUBJECTS = {
+    "split_payment_receipt": "Your KAI payment receipt",
+    "split_folio_co_occupant_receipt": "Your share of the suite",
+    "trip_cancellation_insurance_packet": "Your KAI cancellation statement",
+    "crisis_rebooking_liaison": "Your KAI retreat has been postponed",
+    "waitlist_notification": "You are on the KAI waitlist",
+    "passport_expedited_renewal_liaison": "Action needed: your passport",
+    "passport_clearance_confirmation": "Your passport is valid for this trip",
+    "vip_room_reallocation_letter": "Your complimentary suite upgrade",
+    "packing_dossier": "What to pack for your KAI retreat",
+    "post_retreat_continuity_gratitude": "Thank you from KAI",
+    "bodywork_session_confirmation": "Your bodywork session is confirmed",
+    "bodywork_slot_collision_notice": "A new time for your bodywork session",
+}
+
+EMAIL_DRAFT_TYPES = frozenset({
+    "email_reply",
+    "outreach",
+    "post_retreat_integration",
+    "priority_circle_welcome",
+    "guest_email_confirmation",
+    "pre_departure_chaser",
+    "waitlist_promotion_invite",
+    "roommate_pair_confirmation",
+    "bulk_cohort_update",
+    *GUEST_LETTER_SUBJECTS,
+})
+
 
 class ActionDraftUpdate(BaseModel):
     status: str
@@ -76,17 +106,7 @@ def get_channel_metadata(draft_type: str) -> Dict[str, str]:
             "channel_badge": "sms",
             "icon": "message-square"
         }
-    elif draft_type in (
-        "email_reply",
-        "outreach",
-        "post_retreat_integration",
-        "priority_circle_welcome",
-        "guest_email_confirmation",
-        "pre_departure_chaser",
-        "waitlist_promotion_invite",
-        "roommate_pair_confirmation",
-        "bulk_cohort_update",
-    ):
+    elif draft_type in EMAIL_DRAFT_TYPES:
         return {
             "channel_target": "Resend / SMTP Concierge Desk",
             "channel_badge": "email",
@@ -305,25 +325,17 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
         }
 
     # 2. Email Dispatches (Resend primary with automatic SMTP fallback)
-    elif draft.type in (
-        "email_reply",
-        "outreach",
-        "post_retreat_integration",
-        "priority_circle_welcome",
-        "guest_email_confirmation",
-        "pre_departure_chaser",
-        "waitlist_promotion_invite",
-        "roommate_pair_confirmation",
-        "bulk_cohort_update",
-    ):
+    elif draft.type in EMAIL_DRAFT_TYPES:
         dispatch_results["channel"] = "RESEND_SMTP_EMAIL"
-        subject = f"KAI Sanctuary - {draft.type.replace('_', ' ').title()}"
+        subject = GUEST_LETTER_SUBJECTS.get(draft.type) or f"KAI Sanctuary - {draft.type.replace('_', ' ').title()}"
         first_line = (draft.content or "").strip().splitlines()[0] if (draft.content or "").strip() else ""
         if first_line.lower().startswith("subject:"):
             subject = first_line.split(":", 1)[1].strip() or subject
 
         # An explicitly staged recipient always wins; otherwise resolve by exact guest name only.
         recipient_email = draft.recipient_email
+        if draft.type in GUEST_LETTER_SUBJECTS and not recipient_email:
+            raise RuntimeError(f"No email address on this draft for {draft.guest_name}, so nothing was sent.")
         matched_lead = None
         if not recipient_email:
             crm_match = db.query(CRMClient).filter(_name_is(CRMClient.full_name, draft.guest_name)).first()
@@ -367,6 +379,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
                 from_email=settings.RESEND_CONCIERGE_FROM_EMAIL,
                 display_name="KAI Concierge Desk",
                 force_live=True,
+                reply_to=settings.RESEND_REPLY_TO_EMAIL,
             )
             if not email_res.get("delivered"):
                 raise RuntimeError(email_res.get("error") or f"Email delivery failed to {recipient_email}")
@@ -391,7 +404,11 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
             f"[EMAIL DISPATCH] '{draft.type}' to {recipient_email} "
             f"(Authorized by {operator_name}) Provider={provider_used} Fallback={fallback_used}"
         )
-        dispatch_results["action_taken"] = f"Dispatched email to {recipient_email} via {provider_used.upper()}"
+        dispatch_results["action_taken"] = (
+            f"Dispatched email to {recipient_email} via {provider_used.upper()}"
+            if is_live_email
+            else f"Approved, but no email was sent to {recipient_email}: live email is switched off"
+        )
         dispatch_results["details"] = {
             "recipient_email": recipient_email,
             "provider": provider_used,
@@ -598,9 +615,10 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
         dispatch_results["details"] = {"guest_name": draft.guest_name, "authorized_by": operator_name, "status": "ASSIGNED"}
 
     else:
+        # Staff briefings (medical, kitchen, transport): approval records them, and must not read as a message sent.
         dispatch_results["channel"] = "FOUNDER_ACTION_LOG"
-        dispatch_results["action_taken"] = f"Executed concierge action: {draft.type}"
-        dispatch_results["details"] = {"type": draft.type, "authorized_by": operator_name}
+        dispatch_results["action_taken"] = "Approved and logged for staff. Nothing was sent, so contact the people involved directly"
+        dispatch_results["details"] = {"type": draft.type, "authorized_by": operator_name, "live_dispatched": False}
 
     return dispatch_results
 

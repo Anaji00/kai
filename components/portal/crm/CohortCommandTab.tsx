@@ -141,6 +141,7 @@ export default function CohortCommandTab({
       guest_name: string;
       room_tier: string;
       dietary_notes: string;
+      allergy_source_notes?: string | null;
       clinical_flags: string[];
       chef_kitchen_protocol: string[];
     }>;
@@ -766,7 +767,7 @@ export default function CohortCommandTab({
                   guests: cohortTrips.map((t) => ({
                     guest_name: t.client_name,
                     room_tier: t.room_tier || "Sanctuary Master Villa",
-                    dietary_notes: t.dietary_notes || "Standard Anti-inflammatory",
+                    dietary_notes: t.dietary_notes || "None recorded",
                     clinical_flags: t.clinical_flags || [],
                     flight: t.flight_details || "Arriving Private/Commercial PVR",
                     arrival: "Scheduled",
@@ -1199,6 +1200,9 @@ export default function CohortCommandTab({
                     <span className="text-[10px] font-mono text-[#5C6B5E]">{item.room_tier}</span>
                   </div>
                   <div className="text-[#5C6B5E] text-[11px]">{item.dietary_notes}</div>
+                  {item.allergy_source_notes && (
+                    <div className="text-rose-800 text-[11px]">Health notes: {item.allergy_source_notes}</div>
+                  )}
                   <div className="flex flex-wrap gap-1 pt-1">
                     {item.chef_kitchen_protocol.map((p, i) => (
                       <span

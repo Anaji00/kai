@@ -5055,7 +5055,13 @@ export async function updateCrmClient(
     }
     if (!ALLOW_LOCAL_CRM_FALLBACK) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || `Failed to update client (${res.status})`);
+      // A rejected value comes back as a list of field errors rather than one message.
+      const detail = Array.isArray(err.detail)
+        ? err.detail
+            .map((e: { loc?: unknown[]; msg?: string }) => `${e.loc?.at(-1) ?? "field"}: ${e.msg ?? "invalid"}`)
+            .join("; ")
+        : err.detail;
+      throw new Error(detail || `Failed to update client (${res.status})`);
     }
   } catch (err) {
     if (!ALLOW_LOCAL_CRM_FALLBACK) {
@@ -5242,15 +5248,37 @@ export async function updateCrmTripItinerary(
   return { success: true, trip_id: tripId, status: payload.status || "CONFIRMED" };
 }
 
+const CRM_PAGE_SIZE = 500;
+
+/**
+ * Loads every page of a CRM list. The backend returns 50 rows unless asked for more, which silently hid the rest.
+ * Rows are deduplicated by id, because an edit between two requests can move a row onto the next page.
+ */
+async function fetchAllCrmPages<T extends { id: string }>(
+  path: string,
+  params: URLSearchParams
+): Promise<{ ok: true; rows: T[] } | { ok: false; status: number }> {
+  const rows = new Map<string, T>();
+  for (let offset = 0; ; offset += CRM_PAGE_SIZE) {
+    const pageParams = new URLSearchParams(params);
+    pageParams.set("limit", String(CRM_PAGE_SIZE));
+    pageParams.set("offset", String(offset));
+    const res = await sidecarFetch(`${path}?${pageParams.toString()}`);
+    if (!res.ok) return { ok: false, status: res.status };
+    const page: T[] = await res.json();
+    page.forEach((row) => rows.set(row.id, row));
+    if (page.length < CRM_PAGE_SIZE) return { ok: true, rows: [...rows.values()] };
+  }
+}
+
 export async function fetchCrmClients(q?: string, tag?: string): Promise<CRMClientItem[]> {
   try {
     const params = new URLSearchParams();
     if (q) params.set("q", q);
     if (tag) params.set("tag", tag);
-    const qs = params.toString() ? `?${params.toString()}` : "";
-    const res = await sidecarFetch(`/crm/clients${qs}`);
+    const res = await fetchAllCrmPages<CRMClientItem>("/crm/clients", params);
     if (res.ok) {
-      const remoteClients: CRMClientItem[] = await res.json();
+      const remoteClients = res.rows;
       if (!ALLOW_LOCAL_CRM_FALLBACK) return remoteClients;
       const localClients = getLocalCrmClients();
       if (localClients.length === 0) return remoteClients;
@@ -5326,10 +5354,9 @@ export async function fetchCrmTrips(sanctuary?: string, status?: string): Promis
     const params = new URLSearchParams();
     if (sanctuary) params.set("sanctuary", sanctuary);
     if (status) params.set("status", status);
-    const qs = params.toString() ? `?${params.toString()}` : "";
-    const res = await sidecarFetch(`/crm/trips${qs}`);
+    const res = await fetchAllCrmPages<CRMTripItem>("/crm/trips", params);
     if (res.ok) {
-      const remoteTrips: CRMTripItem[] = await res.json();
+      const remoteTrips = res.rows;
       if (!ALLOW_LOCAL_CRM_FALLBACK) return remoteTrips;
       const localTrips = getLocalCrmTrips();
       if (localTrips.length === 0) return remoteTrips;
@@ -5668,6 +5695,7 @@ export async function fetchSanctuaryDietaryManifest(
     guest_name: string;
     room_tier: string;
     dietary_notes: string;
+    allergy_source_notes?: string | null;
     clinical_flags: string[];
     chef_kitchen_protocol: string[];
   }>;
@@ -6149,6 +6177,8 @@ export async function settleMultiGuestSplitFolio(
       payment_method: string;
       transaction_reference: string;
       notes?: string;
+      /** Set only when this guest's whole share has arrived. A split alone is not a payment. */
+      payment_received?: boolean;
     }>;
     operator_name?: string;
   }
@@ -6164,6 +6194,8 @@ export async function settleMultiGuestSplitFolio(
     email: string;
     percentage_share: number;
     share_amount_usd: number;
+    paid_usd: number;
+    balance_due_usd: number;
     payment_method: string;
     reference: string;
     trip_id: string;

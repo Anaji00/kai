@@ -70,6 +70,7 @@ export interface AttendeeRow {
   flightStatus: "Flight Booked & Chauffeur Set" | "Awaiting Flight Details" | "Airport Pickup Only" | "Self-Arranged";
   flightDetails: string;
   dietaryNotes: string;
+  clinicalFlags?: string[];
   wellnessClearance?: "Confirmed" | "Awaiting Notes" | "Special Preference";
   waiverStatus?: "Pending" | "Signed" | "Exempt";
   medicalClearance?: "Cleared" | "Pending Review" | "Action Required";
@@ -718,6 +719,7 @@ export default function AttendeeSpreadsheetTab({
           : "Awaiting Flight Details",
         flightDetails: formattedFlight,
         dietaryNotes: dietStr,
+        clinicalFlags: trip.clinical_flags || [],
         wellnessClearance: "Confirmed",
         waiverStatus: computedWaiver,
         medicalClearance: computedMed,
@@ -1325,7 +1327,11 @@ export default function AttendeeSpreadsheetTab({
                         guest_name: r.name,
                         room_tier: r.roomTier,
                         dietary_notes: r.dietaryNotes || "No restrictions",
-                        clinical_flags: r.dietaryNotes && !r.dietaryNotes.toLowerCase().includes("no restrictions") ? ["SPECIAL_DIET"] : [],
+                        // Allergies written in the health notes are not in dietaryNotes, so the backend's flags come first.
+                        clinical_flags: [
+                          ...(r.clinicalFlags || []).filter((flag) => !flag.startsWith("MEDICAL_")),
+                          ...(r.dietaryNotes && !r.dietaryNotes.toLowerCase().includes("no restrictions") ? ["SPECIAL_DIET"] : []),
+                        ],
                         flight: r.flightDetails,
                         arrival: r.checkInDate,
                       })),

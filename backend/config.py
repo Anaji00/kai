@@ -14,7 +14,8 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str = os.getenv("ADMIN_EMAIL", "admin@kaiwellnessretreats.com")
     ADMIN_FULL_NAME: str = os.getenv("ADMIN_FULL_NAME", "KAI Administrator")
     ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "kai_admin_2026")
-    ENABLE_DEMO_AUTH: bool = os.getenv("ENABLE_DEMO_AUTH", "true").lower() in ("true", "1", "yes")
+    # Passwordless admin sign-in. Off unless switched on, and always off on a Vercel production deployment.
+    ENABLE_DEMO_AUTH: bool = os.getenv("ENABLE_DEMO_AUTH", "false").lower() in ("true", "1", "yes")
     
     # Database
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./kai_sanctuary.db")
@@ -39,6 +40,19 @@ class Settings(BaseSettings):
     RESEND_REPLY_TO_EMAIL: str = os.getenv("RESEND_REPLY_TO_EMAIL", "kareena@grandtravelcruise.com")
     KAREENA_ROUTING_EMAIL: str = os.getenv("KAREENA_ROUTING_EMAIL", "kareena@grandtravelcruise.com")
     ARMAAN_ROUTING_EMAIL: str = os.getenv("ARMAAN_ROUTING_EMAIL", "armaan@grandtravelcruise.com")
+
+    @property
+    def is_public_deployment(self) -> bool:
+        """ENVIRONMENT is set by hand and is easily left on "development" live, so the host's own marker counts too."""
+        return self.ENVIRONMENT == "production" or os.getenv("VERCEL_ENV") == "production"
+
+    @property
+    def demo_auth_allowed(self) -> bool:
+        return self.ENABLE_DEMO_AUTH and not self.is_public_deployment
+
+    def is_published_password(self, password: str) -> bool:
+        """True for the default password on a live site: it is in the public repository, so it proves nothing."""
+        return self.is_public_deployment and password == _DEV_DEFAULT_SECRETS["ADMIN_PASSWORD"]
 
     @property
     def FOUNDER_INQUIRY_EMAILS(self) -> List[str]:

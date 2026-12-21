@@ -14,6 +14,7 @@ from backend.sidecar.services.dining_service import search_dining_spots, seed_de
 from backend.sidecar.services.reviews_service import get_sanctuary_reviews, seed_default_reviews_if_empty
 from backend.sidecar.services.destination_service import get_destination_guide, seed_default_destination_guides_if_empty
 from backend.sidecar.services.sales_agent import sales_agent
+from backend.sidecar.services.crm_ledger import refresh_client_totals
 from backend.models import ActionDraft
 logger = logging.getLogger("kai_copilot_agent")
 
@@ -3068,7 +3069,7 @@ class ClinicalCopilotAgent:
                 if trip.final_balance == 0 and paid_val > 0:
                     trip.final_balance_status = "PAID"
                 if client:
-                    client.total_lifetime_spend = max(float(client.total_lifetime_spend or 0.0), paid_val)
+                    refresh_client_totals(db, client)
                 applied_changes["amount_paid"] = f"${paid_val:,.2f}"
                 applied_changes["remaining_balance"] = f"${trip.final_balance:,.2f}"
             if fields.get("payment_amount") is not None:
@@ -3092,7 +3093,7 @@ class ClinicalCopilotAgent:
                 elif trip.status == "PROPOSED_ITINERARY":
                     trip.status = "DEPOSIT_PAID"
                 if client:
-                    client.total_lifetime_spend = round((client.total_lifetime_spend or 0.0) + pay_amt, 2)
+                    refresh_client_totals(db, client)
                 applied_changes["payment_recorded"] = f"${pay_amt:,.2f}"
                 applied_changes["remaining_balance"] = f"${trip.final_balance:,.2f}"
                 applied_changes["status"] = trip.status

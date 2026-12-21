@@ -134,18 +134,16 @@ export default function NativeTravelCRMPage() {
       setIsRefreshing(true);
     }
     try {
-      const [clientsData, tripsData, cohortsData, tasksData, dupData] = await Promise.all([
+      const [clientsData, tripsData, cohortsData, tasksData] = await Promise.all([
         fetchCrmClients(searchQuery.trim() || undefined),
         fetchCrmTrips(),
         fetchCrmCohorts().catch(() => []),
         fetchCrmTasks({ status: "OPEN" }).catch(() => []),
-        fetchDuplicateClients().catch(() => ({ count: 0, pairs: [] })),
       ]);
       setClients(clientsData);
       setTrips(tripsData);
       setCohorts(cohortsData);
       setOpenTasks(tasksData);
-      setDuplicatePairs(dupData.pairs || []);
       setSyncError(null);
       dataLoadedRef.current = true;
     } catch (err) {
@@ -160,6 +158,18 @@ export default function NativeTravelCRMPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Compares guests across the whole CRM, so it runs on opening the page and after a merge, not on every refresh.
+  const loadDuplicates = useCallback(async () => {
+    const res = await fetchDuplicateClients().catch(() => null);
+    if (res) setDuplicatePairs(res.pairs || []);
+  }, []);
+
+  useEffect(() => {
+    fetchDuplicateClients()
+      .then((res) => setDuplicatePairs(res.pairs || []))
+      .catch(() => null);
+  }, []);
 
   useEffect(() => {
     const handleCrmUpdated = () => {
@@ -499,7 +509,7 @@ export default function NativeTravelCRMPage() {
         <div className="rounded-xl border border-rose-300 bg-rose-50/60 p-4 shadow-xs space-y-3 text-xs animate-in fade-in">
           <div className="flex items-center justify-between border-b border-rose-200 pb-2">
             <div className="font-bold text-[#2D3E35]">
-              Duplicate Guest Detection &amp; 1-Click Merge ({duplicatePairs.length} candidate pair{duplicatePairs.length === 1 ? "" : "s"})
+              Possible Duplicate Guests ({duplicatePairs.length} candidate pair{duplicatePairs.length === 1 ? "" : "s"})
             </div>
             <button
               type="button"
@@ -532,7 +542,7 @@ export default function NativeTravelCRMPage() {
                         </div>
                       </div>
                       <div className="p-2.5 rounded-lg bg-amber-50/60 border border-amber-200">
-                        <span className="text-[10px] font-mono font-bold uppercase text-amber-800">Merge &amp; Archive</span>
+                        <span className="text-[10px] font-mono font-bold uppercase text-amber-800">Merge &amp; Delete</span>
                         <div className="font-bold text-[#2D3E35]">{pair.duplicate.full_name}</div>
                         <div className="text-[11px] text-[#5C6B5E]">{pair.duplicate.email} · {pair.duplicate.phone || "No phone"}</div>
                         <div className="text-[10px] text-amber-800 mt-0.5">
@@ -544,13 +554,18 @@ export default function NativeTravelCRMPage() {
                       type="button"
                       disabled={mergingPairKey === key}
                       onClick={async () => {
+                        const confirmed = window.confirm(
+                          `Merge ${pair.duplicate.full_name} (${pair.duplicate.email}) into ${pair.primary.full_name} (${pair.primary.email})?\n\n` +
+                            `Trips, tasks, notes and documents move to ${pair.primary.email}. The ${pair.duplicate.email} profile is deleted, and this cannot be undone.`
+                        );
+                        if (!confirmed) return;
                         setMergingPairKey(key);
                         try {
                           const res = await mergeDuplicateClients(pair.primary.id, pair.duplicate.id);
                           setAutomationFeedback(
                             `Merged ${res.merged_email} into ${pair.primary.full_name} (${res.moved_trips} trip(s) & ${res.moved_tasks} task(s) preserved).`
                           );
-                          await loadData(true);
+                          await Promise.all([loadData(true), loadDuplicates()]);
                         } catch (err) {
                           setAutomationFeedback(`Notice: ${err instanceof Error ? err.message : "Merge failed"}`);
                         } finally {
@@ -559,7 +574,7 @@ export default function NativeTravelCRMPage() {
                       }}
                       className="px-3.5 py-2 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] disabled:opacity-50 text-white font-bold cursor-pointer shrink-0"
                     >
-                      {mergingPairKey === key ? "Merging..." : "1-Click Merge"}
+                      {mergingPairKey === key ? "Merging..." : "Merge"}
                     </button>
                   </div>
                 );

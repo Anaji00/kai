@@ -220,7 +220,7 @@ export function printCohortManifest(data: CohortPrintData): void {
         <td>${escHtml(g.room_tier || "Standard Ocean Pavilion")}</td>
         <td>${g.flight ? `${escHtml(g.flight)} (${escHtml(g.arrival || "TBD")})` : "TBD"}</td>
         <td>${escHtml(g.dietary_notes || "None")}</td>
-        <td>${escHtml((g.clinical_flags || []).join(", ") || "Cleared")}</td>
+        <td>${escHtml((g.clinical_flags || []).join(", ") || "None recorded")}</td>
       </tr>`
     )
     .join("");

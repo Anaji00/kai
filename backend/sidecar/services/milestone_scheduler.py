@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from backend.models import ActionDraft, SanctuaryCohort
 from backend.services.auth_service import AdminPrincipal, record_audit
 from backend.sidecar.models import CRMClient, CRMTrip
+from backend.sidecar.services.guest_links import guest_portal_link
 
 logger = logging.getLogger("kai_milestone_scheduler")
 
@@ -225,7 +226,7 @@ def run_milestone_sweep(
                 f"We are just {days_until} days away from welcoming you to {cohort.title}!\n"
                 f"To make your arrival and private airport transfer seamless, please complete the following remaining items:\n"
                 f"{bullet_lines}\n\n"
-                f"You can submit your flight details, sign your e-waiver, and upload your travel documents directly in your KAI Guest Companion (/my-retreat), or simply reply to this email.\n\n"
+                f"You can submit your flight details, sign your e-waiver, and upload your travel documents directly in your KAI Guest Companion ({guest_portal_link(trip)}), or simply reply to this email.\n\n"
                 f"Warmly,\n"
                 f"Kareena Islam & Armaan | KAI Wellness Retreats & Grand Travel & Cruise"
             )

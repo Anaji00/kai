@@ -233,7 +233,8 @@ class DeterministicClinicalEngine:
     ANTICOAGULANT_MEDS = {
         "warfarin", "coumadin", "jantoven", "apixaban", "eliquis", "rivaroxaban",
         "xarelto", "edoxaban", "savaysa", "dabigatran", "pradaxa", "heparin",
-        "enoxaparin", "lovenox", "clopidogrel", "plavix", "ticagrelor", "brilinta"
+        "enoxaparin", "lovenox", "clopidogrel", "plavix", "ticagrelor", "brilinta",
+        "blood thinner", "anticoagulant"
     }
 
     ANAPHYLACTIC_ALLERGENS = {
@@ -361,7 +362,7 @@ class DeterministicClinicalEngine:
 
         has_cardio = _mentions_any([
             "hypertension", "high blood pressure", "arrhythmia", "atrial fibrillation",
-            "heart condition", "stent", "pacemaker", "angina", "myocardial", "cardiovascular"
+            "heart condition", "heart attack", "heart disease", "heart failure", "heart surgery", "stent", "pacemaker", "angina", "myocardial", "cardiovascular"
         ], text_corpus)
 
         if is_stage_2_htn or (has_cardio and _mentions_any(["severe", "uncontrolled", "stage 2", "stage ii"], text_corpus)):

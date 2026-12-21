@@ -699,6 +699,39 @@ def _mask_email(email: Optional[str]) -> str:
     return f"{masked_local}@{domain}"
 
 
+# Anyone holding a proposal link can read this feed, and the stored timeline also carries staff notes and clinical
+# entries. Only these events are shown, with fixed wording, so nothing typed by staff can reach the page.
+_GUEST_TIMELINE_TITLES = {
+    "PROPOSAL_CREATED": "Your proposal was prepared",
+    "TRIP_CREATED": "Your booking was created",
+    "PROPOSAL_VIEWED": "Proposal opened",
+    "SUITE_SELECTED": "Suite selected",
+    "PROPOSAL_SIGNED": "Proposal signed",
+    "PAYMENT_RECORDED": "Payment received",
+    "SUITE_UPGRADE": "Suite updated",
+    "FLIGHT_DELAY": "Arrival time updated",
+    "GUEST_CHECKIN_SYNC": "Check-in details received",
+    "WAITLIST_PROMOTED": "A place opened for you",
+}
+_GUEST_FLIGHT_FIELDS = (
+    "airline", "flight_number", "departure_airport", "arrival_airport", "departure_time", "arrival_time",
+    "cabin_class", "live_status", "delay_minutes", "new_eta",
+)
+
+
+def _guest_timeline(timeline: Any) -> List[Dict[str, Any]]:
+    events = timeline if isinstance(timeline, list) else []
+    return [
+        {
+            "event": ev["event"],
+            "title": _GUEST_TIMELINE_TITLES[ev["event"]],
+            "timestamp": ev.get("timestamp"),
+        }
+        for ev in events
+        if isinstance(ev, dict) and ev.get("event") in _GUEST_TIMELINE_TITLES
+    ]
+
+
 @router.get("/proposal")
 def get_guest_proposal(
     ref: str = Query(..., description="Sanctuary trip reference ID (kai_trp_... or id)"),
@@ -721,7 +754,7 @@ def get_guest_proposal(
         )
 
     deposit = trip.deposit_amount or round(trip.total_investment * 0.3, 2)
-    balance = trip.final_balance or round(trip.total_investment - deposit, 2)
+    balance = trip.final_balance if trip.final_balance is not None else round(trip.total_investment - deposit, 2)
 
     # Tern CRM Parity: Log proposal view milestone to the trip's living timeline
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -770,10 +803,9 @@ def get_guest_proposal(
             "currency": trip.currency or "USD",
             "payment_terms": trip.payment_terms or "30% non-refundable deposit upon proposal approval to secure suite. 70% remaining balance charged 45 days prior to arrival.",
             "itinerary_blocks": trip.itinerary_blocks or [],
-            "smart_flight": trip.smart_flight or {},
+            "smart_flight": {k: v for k, v in (trip.smart_flight or {}).items() if k in _GUEST_FLIGHT_FIELDS},
             "ground_transfer": trip.ground_transfer or {},
-            "activity_timeline": trip.activity_timeline or [],
-            "created_by": trip.created_by,
+            "activity_timeline": _guest_timeline(trip.activity_timeline),
             "created_at": trip.created_at.isoformat() if trip.created_at else None,
         }
     }
@@ -815,7 +847,11 @@ def approve_guest_proposal(
         raise HTTPException(status_code=404, detail="Sanctuary trip proposal not found.")
 
     # Verify guest ownership by matching the email address on the reservation
+    attempt_key = f"proposal-approve:{trip.id}"
+    if attempts_exceeded(db, attempt_key, 10):
+        raise HTTPException(status_code=429, detail="Too many attempts. Please wait a few minutes and try again.")
     if normalize_email(str(payload.guest_email)) != normalize_email(trip.client_email or ""):
+        record_attempt(db, attempt_key)
         raise HTTPException(
             status_code=403,
             detail="The email address entered does not match the guest email on this reservation."
@@ -919,7 +955,7 @@ def approve_guest_proposal(
                 client_rec.dietary_requirements = new_note
 
     # Do NOT mark deposit PAID online — advisor confirms once VAX/wire settles
-    if trip.deposit_status != "PAID":
+    if (trip.deposit_status or "").upper() not in ("PAID", "DEPOSIT_PAID", "PARTIALLY_PAID"):
         trip.deposit_status = "AWAITING_OFFLINE_SETTLEMENT"
     if trip.status in ("INQUIRY", "PROPOSED_ITINERARY"):
         trip.status = "PROPOSAL_SIGNED"

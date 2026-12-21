@@ -121,6 +121,11 @@ def operator_login(payload: OperatorLoginRequest, request: Request, response: Re
         burn_password_check(payload.password)
         record_attempt(db, ip_key)
         raise HTTPException(status_code=429, detail="Too many sign-in attempts. Please wait a few minutes and try again.")
+    if settings.is_published_password(payload.password):
+        burn_password_check(payload.password)
+        record_attempt(db, ip_key)
+        logger.error("Refused a sign-in with the default password published in the repository. Set ADMIN_PASSWORD.")
+        raise HTTPException(status_code=401, detail=INVALID_LOGIN_MESSAGE)
     if not user.is_active or not verify_password(payload.password, user.password_hash):
         register_failed_login(db, user)
         record_attempt(db, ip_key)
@@ -137,8 +142,8 @@ def operator_login(payload: OperatorLoginRequest, request: Request, response: Re
 
 @router.post("/operator/demo-login")
 def operator_demo_login(request: Request, response: Response, db: Session = Depends(get_db)):
-    """One-click sign-in for local development and previews. Does not exist in production."""
-    if settings.ENVIRONMENT == "production" or not settings.ENABLE_DEMO_AUTH:
+    """One-click sign-in for local development. Off by default, and does not exist in production."""
+    if not settings.demo_auth_allowed:
         raise HTTPException(status_code=404, detail="Not found.")
     ensure_bootstrap_operator(db)
     user = db.query(OperatorUser).filter(OperatorUser.email == normalize_email(settings.ADMIN_EMAIL)).first()

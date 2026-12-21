@@ -307,6 +307,9 @@ def ensure_bootstrap_operator(db: Session) -> Optional[OperatorUser]:
     """Creates the first admin from ADMIN_EMAIL / ADMIN_PASSWORD when no operator exists yet."""
     if db.query(OperatorUser).first() or not settings.ADMIN_PASSWORD:
         return None
+    if settings.is_published_password(settings.ADMIN_PASSWORD):
+        logger.error("No operator created: ADMIN_PASSWORD is still the default published in the repository. Set it and redeploy.")
+        return None
     logger.info(f"Creating bootstrap operator {settings.ADMIN_EMAIL}")
     return create_operator(db, settings.ADMIN_EMAIL, settings.ADMIN_PASSWORD, settings.ADMIN_FULL_NAME)
 

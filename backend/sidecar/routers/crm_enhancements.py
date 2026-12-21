@@ -12,6 +12,7 @@ Covers:
 
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
+from itertools import combinations
 from typing import Any, Dict, List, Optional
 import json
 import logging
@@ -22,7 +23,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 import hmac
 
@@ -31,6 +32,8 @@ from backend.database import get_db
 from backend.dependencies.auth import get_current_admin, get_optional_admin
 from backend.models import ActionDraft, AuditEvent, SanctuaryCohort
 from backend.services.auth_service import AdminPrincipal, record_audit
+from backend.sidecar.services.crm_ledger import compute_trip_paid, refresh_client_totals, slug_equals
+from backend.sidecar.services.guest_links import guest_portal_link
 from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
 from backend.sidecar.models import (
     CRMAdvisorTask,
@@ -47,30 +50,17 @@ cron_router = APIRouter(prefix="/crm", tags=["KAI Sanctuary Travel CRM Automatio
 
 # ──── Shared Helpers ────
 
-def _compute_trip_paid(t: CRMTrip) -> float:
-    hist = t.payment_history if isinstance(t.payment_history, list) else []
-    if hist:
-        total = 0.0
-        for p in hist:
-            if not isinstance(p, dict):
-                continue
-            raw = p.get("amount")
-            if raw is None:
-                raw = p.get("amount_usd")  # legacy copilot payment entries
-            try:
-                val = float(raw or 0.0)
-                if val == val:  # guard NaN
-                    total += val
-            except (TypeError, ValueError):
-                continue
-        return round(total, 2)
-    fin_st = (t.final_balance_status or "").upper()
-    dep_st = (t.deposit_status or "").upper()
-    if fin_st in ("PAID", "PAID_IN_FULL", "SETTLED_IN_FULL"):
-        return round(float(t.total_investment or 0.0), 2)
-    if dep_st in ("PAID", "DEPOSIT_PAID", "PARTIALLY_PAID"):
-        return round(max(0.0, float(t.total_investment or 0.0) - float(t.final_balance or 0.0)), 2)
-    return 0.0
+_compute_trip_paid = compute_trip_paid  # name used by the copilot modules
+
+
+def _cohort_trips(db: Session, slug: str) -> List[CRMTrip]:
+    """Trips in one cohort, oldest first."""
+    return db.query(CRMTrip).filter(slug_equals(CRMTrip.sanctuary_slug, slug)).order_by(CRMTrip.created_at.asc()).all()
+
+
+def _clients_by_id(db: Session, trips: List[CRMTrip]) -> Dict[str, CRMClient]:
+    ids = {t.client_id for t in trips if t.client_id}
+    return {c.id: c for c in db.query(CRMClient).filter(CRMClient.id.in_(ids))} if ids else {}
 
 
 def compute_trip_readiness(trip: CRMTrip, client: Optional[CRMClient]) -> Dict[str, Any]:
@@ -244,8 +234,8 @@ class CohortUpdateRequest(BaseModel):
     status: Optional[str] = None
 
 
-def _serialize_cohort(cohort: SanctuaryCohort, trips: List[CRMTrip], clients_by_id: Dict[str, CRMClient]) -> Dict[str, Any]:
-    matching = [t for t in trips if _slug_matches(t.sanctuary_slug, cohort.slug)]
+def _serialize_cohort(cohort: SanctuaryCohort, matching: List[CRMTrip], clients_by_id: Dict[str, CRMClient]) -> Dict[str, Any]:
+    """`matching` holds this cohort's trips only."""
     active = [t for t in matching if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES]
     waitlisted = [t for t in matching if (t.status or "").upper() in ("WAITLIST", "WAITLIST_PRIORITY")]
 
@@ -300,10 +290,12 @@ def _serialize_cohort(cohort: SanctuaryCohort, trips: List[CRMTrip], clients_by_
 def list_crm_cohorts(db: Session = Depends(get_db)):
     """Returns all database-backed sanctuary cohorts enriched with live occupancy, revenue, and readiness."""
     cohorts = db.query(SanctuaryCohort).order_by(SanctuaryCohort.year.desc(), SanctuaryCohort.id.asc()).all()
-    trips = db.query(CRMTrip).all()
-    clients = db.query(CRMClient).all()
-    clients_by_id = {c.id: c for c in clients}
-    return [_serialize_cohort(c, trips, clients_by_id) for c in cohorts]
+    slugs = {(c.slug or "").strip().lower() for c in cohorts}
+    trips_by_slug: Dict[str, List[CRMTrip]] = {}
+    for t in db.query(CRMTrip).filter(func.lower(func.trim(CRMTrip.sanctuary_slug)).in_(slugs)):
+        trips_by_slug.setdefault((t.sanctuary_slug or "").strip().lower(), []).append(t)
+    clients_by_id = _clients_by_id(db, [t for group in trips_by_slug.values() for t in group])
+    return [_serialize_cohort(c, trips_by_slug.get((c.slug or "").strip().lower(), []), clients_by_id) for c in cohorts]
 
 
 @router.post("/cohorts")
@@ -376,8 +368,8 @@ def update_crm_cohort(
     db.commit()
     db.refresh(cohort)
 
-    trips = db.query(CRMTrip).all()
-    clients_by_id = {c.id: c for c in db.query(CRMClient).all()}
+    trips = _cohort_trips(db, cohort.slug)
+    clients_by_id = _clients_by_id(db, trips)
     return {"success": True, "cohort": _serialize_cohort(cohort, trips, clients_by_id)}
 
 
@@ -397,11 +389,10 @@ class ChaserBatchRequest(BaseModel):
 def get_cohort_readiness(sanctuary_slug: str, db: Session = Depends(get_db)):
     """Returns per-guest and cohort-wide pre-departure readiness metrics."""
     trips = [
-        t for t in db.query(CRMTrip).all()
-        if _slug_matches(t.sanctuary_slug, sanctuary_slug)
-        and (t.status or "").upper() not in ("CANCELLED", "MEDICAL_FREEZE")
+        t for t in _cohort_trips(db, sanctuary_slug)
+        if (t.status or "").upper() not in ("CANCELLED", "MEDICAL_FREEZE")
     ]
-    clients_by_id = {c.id: c for c in db.query(CRMClient).all()}
+    clients_by_id = _clients_by_id(db, trips)
     rows = []
     for t in trips:
         c = clients_by_id.get(t.client_id)
@@ -436,15 +427,14 @@ def stage_cohort_chaser_batch(
     Stages individualized pre-departure reminder ActionDrafts ONLY for guests who have missing items.
     Strictly routes through ActionDraft human review queue (zero autonomous sends).
     """
-    all_trips = db.query(CRMTrip).all()
     if payload.trip_ids:
-        id_set = set(payload.trip_ids)
-        target_trips = [t for t in all_trips if t.id in id_set or t.crm_trip_id in id_set]
+        target_trips = db.query(CRMTrip).filter(
+            or_(CRMTrip.id.in_(payload.trip_ids), CRMTrip.crm_trip_id.in_(payload.trip_ids))
+        ).all()
     else:
         target_trips = [
-            t for t in all_trips
-            if _slug_matches(t.sanctuary_slug, sanctuary_slug)
-            and (t.status or "").upper() not in (
+            t for t in _cohort_trips(db, sanctuary_slug)
+            if (t.status or "").upper() not in (
                 "CANCELLED",
                 "CANCELLED_WITH_REFUND",
                 "CANCELLED_FORFEITED",
@@ -454,7 +444,7 @@ def stage_cohort_chaser_batch(
             )
         ]
 
-    clients_by_id = {c.id: c for c in db.query(CRMClient).all()}
+    clients_by_id = _clients_by_id(db, target_trips)
     filter_kws = [k.strip().lower() for k in (payload.filter_missing or []) if k.strip()]
 
     staged_drafts: List[Dict[str, Any]] = []
@@ -473,7 +463,7 @@ def stage_cohort_chaser_batch(
         milestone = payload.milestone.strip().upper()
         bullets = "\n".join(f"  • {item}" for item in missing)
         extra = f"\n\nAdvisor Note: {payload.custom_note.strip()}" if payload.custom_note else ""
-        portal_link = trip.proposal_url or f"/my-retreat?ref={trip.crm_trip_id}"
+        portal_link = guest_portal_link(trip)
         content = (
             f"[{milestone} PRE-DEPARTURE CHECKLIST — {trip.title}]\n"
             f"Hi {_safe_first_name(trip.client_name)},\n\n"
@@ -731,7 +721,7 @@ def promote_waitlist_guest(
     recalculates spots remaining, and stages a 48-hour hold invitation draft.
     """
     cohort = db.query(SanctuaryCohort).filter(SanctuaryCohort.slug == sanctuary_slug).first()
-    all_trips = [t for t in db.query(CRMTrip).order_by(CRMTrip.created_at.asc()).all() if _slug_matches(t.sanctuary_slug, sanctuary_slug)]
+    all_trips = _cohort_trips(db, sanctuary_slug)
     active_trips = [
         t for t in all_trips
         if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES
@@ -767,7 +757,7 @@ def promote_waitlist_guest(
     if cohort:
         cohort.spots_remaining = max(0, cap - (len(active_trips) + 1))
 
-    portal_link = target.proposal_url or f"/my-retreat?ref={target.crm_trip_id}"
+    portal_link = guest_portal_link(target)
     draft = ActionDraft(
         type="waitlist_promotion_invite",
         guest_name=target.client_name,
@@ -808,12 +798,11 @@ def promote_waitlist_guest(
 def get_cohort_roommate_matches(sanctuary_slug: str, db: Session = Depends(get_db)):
     """Lists unpaired solo guests in a cohort, prioritizing those who flagged seeking_roommate."""
     trips = [
-        t for t in db.query(CRMTrip).all()
-        if _slug_matches(t.sanctuary_slug, sanctuary_slug)
-        and (t.status or "").upper() not in ("CANCELLED", "MEDICAL_FREEZE")
+        t for t in _cohort_trips(db, sanctuary_slug)
+        if (t.status or "").upper() not in ("CANCELLED", "MEDICAL_FREEZE")
         and not getattr(t, "companion_trip_id", None)
     ]
-    clients_by_id = {c.id: c for c in db.query(CRMClient).all()}
+    clients_by_id = _clients_by_id(db, trips)
 
     solo_pool = []
     for t in trips:
@@ -1205,65 +1194,83 @@ def _digits(phone: Optional[str]) -> str:
     return re.sub(r"\D+", "", phone or "")[-10:]
 
 
+# Written onto every split-folio guest by an earlier version, so a match on it means nothing.
+_PLACEHOLDER_PHONE_DIGITS = frozenset({"5559876543"})
+_NAME_SIMILARITY = 0.84
+
+
+def _similarity(a: str, b: str) -> float:
+    """Similarity ratio, or 0 when a cheap upper bound already rules the pair out."""
+    matcher = SequenceMatcher(None, a, b)
+    if matcher.real_quick_ratio() < _NAME_SIMILARITY or matcher.quick_ratio() < _NAME_SIMILARITY:
+        return 0.0
+    ratio = matcher.ratio()
+    return ratio if ratio >= _NAME_SIMILARITY else 0.0
+
+
+def _candidate_pairs(keys_per_client: List[set]) -> set:
+    """Index pairs of clients that share at least one key, in creation order."""
+    groups: Dict[str, List[int]] = {}
+    for index, keys in enumerate(keys_per_client):
+        for key in keys:
+            groups.setdefault(key, []).append(index)
+    return {pair for members in groups.values() for pair in combinations(members, 2)}
+
+
 @router.get("/clients/duplicates")
 def detect_duplicate_clients(db: Session = Depends(get_db)):
     """Detects likely duplicate CRMClient records via phone digits, fuzzy name similarity, or email handles."""
-    clients = db.query(CRMClient).order_by(CRMClient.created_at.asc()).all()
+    clients = db.query(
+        CRMClient.id, CRMClient.full_name, CRMClient.email, CRMClient.phone,
+        CRMClient.total_trips_count, CRMClient.total_lifetime_spend, CRMClient.tags,
+    ).order_by(CRMClient.created_at.asc(), CRMClient.id).all()
+
+    phones = [_digits(c.phone) for c in clients]
+    names = [" ".join((c.full_name or "").lower().split()) for c in clients]
+    handles = [(c.email or "").split("@")[0].lower() for c in clients]
+    usable_phones = [p if len(p) >= 7 and p not in _PLACEHOLDER_PHONE_DIGITS else "" for p in phones]
+    usable_handles = [h if len(h) >= 5 else "" for h in handles]
+
+    # Only pairs with a shared phone, handle or name-part prefix are compared, not every guest with every other.
+    pairs = _candidate_pairs([
+        ({f"p:{phone}"} if phone else set())
+        | ({f"h:{handle}"} if handle else set())
+        | {f"n:{part[:3]}" for part in name.split()}
+        for phone, handle, name in zip(usable_phones, usable_handles, names)
+    ])
+
+    def _summary(c) -> Dict[str, Any]:
+        return {
+            "id": c.id,
+            "full_name": c.full_name,
+            "email": c.email,
+            "phone": c.phone,
+            "total_trips_count": c.total_trips_count,
+            "total_lifetime_spend": c.total_lifetime_spend,
+            "tags": c.tags or [],
+        }
+
     duplicates: List[Dict[str, Any]] = []
-    seen_pairs = set()
-
-    for i in range(len(clients)):
-        for j in range(i + 1, len(clients)):
-            a, b = clients[i], clients[j]
-            reasons: List[str] = []
-            score = 0.0
-
-            pa, pb = _digits(a.phone), _digits(b.phone)
-            if pa and len(pa) >= 7 and pa == pb:
-                reasons.append("Exact Phone Match")
-                score = max(score, 0.98)
-
-            na = (a.full_name or "").strip().lower()
-            nb = (b.full_name or "").strip().lower()
-            if na and nb:
-                sim = SequenceMatcher(None, na, nb).ratio()
-                if sim >= 0.84:
-                    reasons.append(f"Name Similarity ({int(sim * 100)}%)")
-                    score = max(score, sim)
-
-            ea_local = (a.email or "").split("@")[0].lower()
-            eb_local = (b.email or "").split("@")[0].lower()
-            if ea_local and eb_local and len(ea_local) >= 5 and ea_local == eb_local:
-                reasons.append("Same Email Handle")
-                score = max(score, 0.92)
-
-            if reasons:
-                pair_key = tuple(sorted([a.id, b.id]))
-                if pair_key in seen_pairs:
-                    continue
-                seen_pairs.add(pair_key)
-                duplicates.append({
-                    "confidence": round(score * 100),
-                    "reasons": reasons,
-                    "primary": {
-                        "id": a.id,
-                        "full_name": a.full_name,
-                        "email": a.email,
-                        "phone": a.phone,
-                        "total_trips_count": a.total_trips_count,
-                        "total_lifetime_spend": a.total_lifetime_spend,
-                        "tags": a.tags or [],
-                    },
-                    "duplicate": {
-                        "id": b.id,
-                        "full_name": b.full_name,
-                        "email": b.email,
-                        "phone": b.phone,
-                        "total_trips_count": b.total_trips_count,
-                        "total_lifetime_spend": b.total_lifetime_spend,
-                        "tags": b.tags or [],
-                    },
-                })
+    for i, j in sorted(pairs):
+        reasons: List[str] = []
+        score = 0.0
+        if usable_phones[i] and usable_phones[i] == usable_phones[j]:
+            reasons.append("Exact Phone Match")
+            score = 0.98
+        similarity = _similarity(names[i], names[j]) if names[i] and names[j] else 0.0
+        if similarity:
+            reasons.append(f"Name Similarity ({int(similarity * 100)}%)")
+            score = max(score, similarity)
+        if usable_handles[i] and usable_handles[i] == usable_handles[j]:
+            reasons.append("Same Email Handle")
+            score = max(score, 0.92)
+        if reasons:
+            duplicates.append({
+                "confidence": round(score * 100),
+                "reasons": reasons,
+                "primary": _summary(clients[i]),
+                "duplicate": _summary(clients[j]),
+            })
 
     duplicates.sort(key=lambda d: d["confidence"], reverse=True)
     return {"count": len(duplicates), "pairs": duplicates}
@@ -1335,7 +1342,7 @@ def merge_duplicate_clients(
         if doc_key:
             seen_doc_ids.add(doc_key)
         merged_docs.append(doc)
-    primary.uploaded_documents = merged_docs[:25]
+    primary.uploaded_documents = merged_docs
     # Re-point durable uploaded document blobs to primary client
     from backend.sidecar.models import GuestDocumentBlob
     db.query(GuestDocumentBlob).filter(GuestDocumentBlob.client_id == dup.id).update(
@@ -1346,7 +1353,10 @@ def merge_duplicate_clients(
         "id": f"act_{uuid.uuid4().hex[:8]}",
         "category": "MERGE",
         "summary": f"Merged duplicate profile ({dup.full_name} · {dup.email})",
-        "details": f"Re-linked {len(moved_trips)} trip(s) and {len(moved_tasks)} task(s).",
+        "details": (
+            f"Re-linked {len(moved_trips)} trip(s) and {len(moved_tasks)} task(s). "
+            f"Merged profile's phone: {dup.phone or 'none'}."
+        ),
         "operator_name": admin.full_name,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     })
@@ -1370,9 +1380,14 @@ def merge_duplicate_clients(
         synchronize_session=False,
     )
 
-    primary.total_lifetime_spend = round(float(primary.total_lifetime_spend or 0.0) + float(dup.total_lifetime_spend or 0.0), 2)
-    all_primary_trips = db.query(CRMTrip).filter(CRMTrip.client_id == primary.id).count()
-    primary.total_trips_count = max(all_primary_trips, (primary.total_trips_count or 0) + (dup.total_trips_count or 0))
+    # Imported spend on a profile without trips has no ledger behind it, so it is added rather than recomputed.
+    db.flush()
+    remaining_trips = db.query(CRMTrip).filter(CRMTrip.client_id == primary.id).count()
+    if remaining_trips:
+        refresh_client_totals(db, primary)
+    else:
+        primary.total_lifetime_spend = round(float(primary.total_lifetime_spend or 0.0) + float(dup.total_lifetime_spend or 0.0), 2)
+        primary.total_trips_count = (primary.total_trips_count or 0) + (dup.total_trips_count or 0)
 
     dup_snapshot = {"duplicate_id": dup.id, "duplicate_email": dup.email, "duplicate_name": dup.full_name, "moved_trips": len(moved_trips)}
     db.delete(dup)
