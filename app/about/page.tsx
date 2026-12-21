@@ -441,9 +441,9 @@ export default function AboutPage() {
                     href="https://www.travelagewest.com/Industry-Insight/Business-Features/future-leaders-in-travel-watch-list-2026"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="group rounded-2xl border border-sand-border bg-sand/40 hover:bg-sand hover:border-terracotta/60 p-3.5 transition-all flex flex-col justify-between gap-1.5"
+                    className="group rounded-2xl border border-sand-border bg-sand/40 hover:bg-sand hover:border-terracotta/60 p-3.5 transition-all flex flex-col justify-between text-center gap-1.5"
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-center gap-2">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-terracotta">
                         TravelAge West
                       </span>
@@ -458,9 +458,9 @@ export default function AboutPage() {
                     href="https://www.travelagewest.com/Events/future-leaders-in-travel-2026-2"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="group rounded-2xl border border-sand-border bg-sand/40 hover:bg-sand hover:border-terracotta/60 p-3.5 transition-all flex flex-col justify-between gap-1.5"
+                    className="group rounded-2xl border border-sand-border bg-sand/40 hover:bg-sand hover:border-terracotta/60 p-3.5 transition-all flex flex-col justify-between text-center gap-1.5"
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-center gap-2">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-terracotta">
                         TravelAge West
                       </span>
@@ -475,9 +475,9 @@ export default function AboutPage() {
                     href="https://www.click2houston.com/news/local/2026/11/14/faa-ground-stop-can-you-get-a-refund-if-your-flight-is-canceled-heres-what-to-know/"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="group rounded-2xl border border-sand-border bg-sand/40 hover:bg-sand hover:border-terracotta/60 p-3.5 transition-all flex flex-col justify-between gap-1.5"
+                    className="group rounded-2xl border border-sand-border bg-sand/40 hover:bg-sand hover:border-terracotta/60 p-3.5 transition-all flex flex-col justify-between text-center gap-1.5"
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-center gap-2">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-olive">
                         Click2Houston (KPRC 2)
                       </span>
@@ -492,9 +492,9 @@ export default function AboutPage() {
                     href="https://www.travelweekly.com/News-at-TW/Future-Leaders-in-Travel-opens-application-for-2026-event"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="group rounded-2xl border border-sand-border bg-sand/40 hover:bg-sand hover:border-terracotta/60 p-3.5 transition-all flex flex-col justify-between gap-1.5"
+                    className="group rounded-2xl border border-sand-border bg-sand/40 hover:bg-sand hover:border-terracotta/60 p-3.5 transition-all flex flex-col justify-between text-center gap-1.5"
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-center gap-2">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-olive">
                         Travel Weekly
                       </span>
@@ -612,7 +612,7 @@ export default function AboutPage() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {/* Sanctuary 1: Dreams Cape Cozumel (Next Retreat, April 2027) */}
-          <div className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-3 flex flex-col justify-between shadow-sm">
+          <div className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-3 flex flex-col justify-between shadow-sm text-center">
             <div className="space-y-3">
               <span className="rounded-full bg-terracotta/15 text-terracotta border border-terracotta/30 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-wider inline-block">
                 Next Retreat • April 1–5, 2027
@@ -630,7 +630,7 @@ export default function AboutPage() {
           </div>
 
           {/* Sanctuary 2: Marival Armony (Coming Soon) */}
-          <div className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-3 flex flex-col justify-between shadow-sm">
+          <div className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-3 flex flex-col justify-between shadow-sm text-center">
             <div className="space-y-3">
               <span className="rounded-full bg-terracotta/15 text-terracotta border border-terracotta/30 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-wider inline-block">
                 Coming Soon • Puerto Vallarta
@@ -648,7 +648,7 @@ export default function AboutPage() {
           </div>
 
           {/* Sanctuary 3: Riviera Maya (Previously Completed Retreat) */}
-          <div className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-3 flex flex-col justify-between shadow-sm">
+          <div className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-3 flex flex-col justify-between shadow-sm text-center">
             <div className="space-y-3">
               <span className="rounded-full bg-olive/15 text-olive border border-olive/30 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-wider inline-block">
                 Completed Retreat
@@ -732,7 +732,6 @@ export default function AboutPage() {
               <Compass className="h-5 w-5 text-olive shrink-0" />
               <div>
                 <span className="font-semibold text-sage block">grandtravelcruise.com</span>
-                <span className="text-[11px] text-sage/70">Luxury Host Agency &amp; Global Consortia</span>
               </div>
             </a>
           </div>

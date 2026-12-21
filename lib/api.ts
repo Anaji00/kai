@@ -37,28 +37,6 @@ export interface ApiBookingResponse {
   createdAt: string;
 }
 
-export interface ApiFlightRequestPayload {
-  guestName: string;
-  email: string;
-  phone: string;
-  bookingReference?: string;
-  retreatId?: string;
-  departureAirport: string;
-  cabinClass: "economy" | "premium-economy" | "business" | "first";
-  preferredAirline?: string;
-  travelDatesFlexible?: boolean;
-  specialRequests?: string;
-}
-
-export interface ApiFlightRequestResponse {
-  success: boolean;
-  message: string;
-  requestId: number;
-  departureAirport: string;
-  cabinClass: string;
-  status: string;
-}
-
 export interface ApiCustomGroupPayload {
   organizerName: string;
   email: string;
@@ -140,21 +118,6 @@ export async function fetchRetreatAvailability(slugOrId: string): Promise<ApiRet
   } catch {
     return null;
   }
-}
-
-export async function submitFlightConciergeRequest(
-  payload: ApiFlightRequestPayload
-): Promise<ApiFlightRequestResponse> {
-  const res = await authFetch(`${getBaseUrl()}/concierge/flight-request`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to submit flight request");
-  }
-  return await res.json();
 }
 
 export async function submitCustomGroupInquiry(

@@ -169,9 +169,9 @@ export default function HomePage() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           {/* Pillar 1: Wellness With Heart */}
-          <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow">
+          <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between text-center shadow-sm hover:shadow-md transition-shadow">
             <div className="space-y-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-terracotta-soft text-terracotta border border-terracotta/20">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-terracotta-soft text-terracotta border border-terracotta/20">
                 <Heart className="h-6 w-6" />
               </div>
               <h3 className="font-serif text-xl text-sage font-normal">
@@ -184,16 +184,16 @@ export default function HomePage() {
                 Wellness is personal, and every journey is unique. We create a welcoming space where you can relax, recharge, and rediscover your inner balance.
               </p>
             </div>
-            <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center gap-1.5">
+            <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center justify-center gap-1.5">
               <CheckCircle className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
               <span>Yoga, breathwork &amp; sound baths for every level</span>
             </div>
           </div>
 
           {/* Pillar 2: Meaningful Connections */}
-          <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow">
+          <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between text-center shadow-sm hover:shadow-md transition-shadow">
             <div className="space-y-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-olive-soft text-olive border border-olive/20">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-olive-soft text-olive border border-olive/20">
                 <Users className="h-6 w-6" />
               </div>
               <h3 className="font-serif text-xl text-sage font-normal">
@@ -206,16 +206,16 @@ export default function HomePage() {
                 The heart of KAI is human connection. We believe shared experiences, genuine conversations, laughter, and kindness create lasting friendships. Our intimate retreats bring people together in an environment where everyone feels welcomed, valued, and cared for.
               </p>
             </div>
-            <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center gap-1.5">
+            <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center justify-center gap-1.5">
               <CheckCircle className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
               <span>Small groups, and solo travelers fit right in</span>
             </div>
           </div>
 
           {/* Pillar 3: Travel Expertise With a Personal Touch */}
-          <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow">
+          <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between text-center shadow-sm hover:shadow-md transition-shadow">
             <div className="space-y-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sand text-terracotta border border-sand-border">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-sand text-terracotta border border-sand-border">
                 <Compass className="h-6 w-6 text-terracotta" />
               </div>
               <h3 className="font-serif text-xl text-sage font-normal">
@@ -225,19 +225,19 @@ export default function HomePage() {
                 Decades of Experience. A Lifetime of Care.
               </p>
               <p className="text-xs text-sage/80 leading-relaxed">
-                Supported by Grand Travel &amp; Cruise and more than 30 years of trusted travel industry relationships, KAI brings together exceptional destinations, thoughtful planning, and unreasonable hospitality. Our family takes pride in caring for the details so you can fully embrace the experience.
+                Supported by Grand Travel &amp; Cruise and 35+ years of trusted travel industry relationships, KAI brings together exceptional destinations, thoughtful planning, and unreasonable hospitality. Our family takes pride in caring for the details so you can fully embrace the experience.
               </p>
             </div>
-            <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center gap-1.5">
+            <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center justify-center gap-1.5">
               <CheckCircle className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
               <span>Flights, rooms &amp; transfers handled for you</span>
             </div>
           </div>
 
           {/* Pillar 4: Authentic Cultural Experiences */}
-          <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow">
+          <div className="rounded-3xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between text-center shadow-sm hover:shadow-md transition-shadow">
             <div className="space-y-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sand text-sage border border-sand-border">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-sand text-sage border border-sand-border">
                 <Globe className="h-6 w-6" />
               </div>
               <h3 className="font-serif text-xl text-sage font-normal">
@@ -250,7 +250,7 @@ export default function HomePage() {
                 Every destination has a story worth discovering. From local traditions and cultural encounters to breathtaking natural wonders, we blend wellness with real travel experiences that inspire curiosity, appreciation, and unforgettable memories.
               </p>
             </div>
-            <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center gap-1.5">
+            <div className="pt-3 border-t border-sand-border/60 text-[11px] text-sage/70 font-medium flex items-center justify-center gap-1.5">
               <CheckCircle className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
               <span>Local food, history &amp; time outdoors</span>
             </div>

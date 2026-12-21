@@ -211,7 +211,7 @@ export default function BeyondTheRetreatsPage() {
 
       {/* 2. KAREENA'S ARTICLES & PRESS FEATURES */}
       <section id="kareena-press" className="space-y-10 scroll-mt-28">
-        <div className="max-w-2xl space-y-2">
+        <div className="max-w-2xl mx-auto text-center space-y-2">
           <span className="text-xs uppercase tracking-[0.2em] text-terracotta font-semibold block">
             In the Press
           </span>
@@ -234,7 +234,7 @@ export default function BeyondTheRetreatsPage() {
                 className="object-cover object-[center_30%]"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-sage-dark/80 via-sage-dark/20 to-transparent" />
-              <div className="absolute bottom-5 left-6 right-6 text-linen">
+              <div className="absolute bottom-5 left-6 right-6 text-center text-linen">
                 <span className="text-[11px] uppercase tracking-widest text-sand-muted block">
                   {featuredArticle.publication} • {featuredArticle.date}
                 </span>
@@ -244,7 +244,7 @@ export default function BeyondTheRetreatsPage() {
               </div>
             </div>
 
-            <div className="lg:col-span-7 p-6 sm:p-10 flex flex-col justify-between space-y-6">
+            <div className="lg:col-span-7 p-6 sm:p-10 flex flex-col justify-between text-center space-y-6">
               <div className="space-y-4">
                 <p className="text-sm sm:text-base text-sage/85 leading-relaxed font-light">
                   {featuredArticle.summary}
@@ -262,7 +262,7 @@ export default function BeyondTheRetreatsPage() {
                 )}
               </div>
 
-              <div className="pt-4 border-t border-sand-border/80 flex flex-wrap items-center justify-between gap-4">
+              <div className="pt-4 border-t border-sand-border/80 flex flex-wrap items-center justify-center gap-4">
                 <a
                   href={featuredArticle.url}
                   target="_blank"
@@ -291,10 +291,10 @@ export default function BeyondTheRetreatsPage() {
           {otherArticles.map((article) => (
             <article
               key={article.id}
-              className="rounded-2xl border border-sand-border bg-linen p-6 shadow-2xs flex flex-col justify-between space-y-5"
+              className="rounded-2xl border border-sand-border bg-linen p-6 shadow-2xs flex flex-col justify-between text-center space-y-5"
             >
               <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs">
                   <span className="font-semibold uppercase tracking-wider text-terracotta">
                     {article.publication}
                   </span>
@@ -334,7 +334,7 @@ export default function BeyondTheRetreatsPage() {
 
       {/* 3. NOTES FROM KAREENA & ARMAAN */}
       <section className="rounded-3xl border border-sand-border bg-sand/40 p-6 sm:p-12 space-y-8">
-        <div className="max-w-2xl space-y-2">
+        <div className="max-w-2xl mx-auto text-center space-y-2">
           <span className="text-xs uppercase tracking-[0.2em] text-olive font-semibold block">
             From Our Journal
           </span>
@@ -353,10 +353,10 @@ export default function BeyondTheRetreatsPage() {
               className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-4 flex flex-col justify-between"
             >
               <div className="space-y-3">
-                <span className="text-[11px] uppercase tracking-widest font-semibold text-terracotta block">
+                <span className="text-[11px] uppercase tracking-widest font-semibold text-terracotta text-center block">
                   {note.label}
                 </span>
-                <h3 className="font-serif text-2xl text-sage font-normal leading-snug">
+                <h3 className="font-serif text-2xl text-sage font-normal leading-snug text-center">
                   {note.title}
                 </h3>
                 <div className="space-y-3 text-xs sm:text-sm text-sage/85 leading-relaxed font-light">

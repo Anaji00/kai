@@ -15,7 +15,7 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
         "season": "Spring",
         "duration": "5 Days / 4 Nights",
         "spotsTotal": 14,
-        "investmentStarting": "$2,450",
+        "investmentStarting": "$2,500",
         "tagline": "Five days on Cozumel: reef-clear water, slow mornings, and a group that feels like old friends by the second dinner.",
         "description": "Cozumel sits twelve miles off the Yucatán coast, ringed by the Mesoamerican Reef, the largest reef system in the Western Hemisphere. The Maya called it Cuzamil, the island of swallows, and women once crossed the channel by canoe to honor Ixchel, goddess of the moon and fertility. From April 1 – 5, 2027, it’s our home base. Mornings start with yoga facing the Caribbean. Days belong to the water: the starfish shallows of El Cielo, a long swim, or an afternoon nap in your ocean view suite. Evenings close with a sound bath at sunset and dinner with the group. Kareena and Armaan host the whole way through, so coming solo is easy. Full day-by-day itinerary coming soon.",
         "clinicalFocus": [

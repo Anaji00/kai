@@ -281,16 +281,16 @@ export default async function RetreatDetailPage({ params }: PageProps) {
 
         {/* Quick Highlights Bar */}
         <section className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-1 text-center sm:text-left">
-            <div className="flex items-center justify-center sm:justify-start gap-2 text-olive text-xs font-medium">
+          <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-1 text-center">
+            <div className="flex items-center justify-center gap-2 text-olive text-xs font-medium">
               <Calendar className="h-4 w-4" />
               <span>Dates</span>
             </div>
             <p className="font-serif text-lg text-sage font-normal">{retreat.dates}</p>
           </div>
 
-          <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-1 text-center sm:text-left">
-            <div className="flex items-center justify-center sm:justify-start gap-2 text-olive text-xs font-medium">
+          <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-1 text-center">
+            <div className="flex items-center justify-center gap-2 text-olive text-xs font-medium">
               <Users className="h-4 w-4" />
               <span>Group Capacity</span>
             </div>
@@ -299,16 +299,16 @@ export default async function RetreatDetailPage({ params }: PageProps) {
             </p>
           </div>
 
-          <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-1 text-center sm:text-left">
-            <div className="flex items-center justify-center sm:justify-start gap-2 text-olive text-xs font-medium">
+          <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-1 text-center">
+            <div className="flex items-center justify-center gap-2 text-olive text-xs font-medium">
               <Sparkles className="h-4 w-4 text-terracotta" />
               <span>Founding Leads</span>
             </div>
             <p className="font-serif text-lg text-sage font-normal">Kareena & Armaan Islam</p>
           </div>
 
-          <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-1 text-center sm:text-left">
-            <div className="flex items-center justify-center sm:justify-start gap-2 text-olive text-xs font-medium">
+          <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-1 text-center">
+            <div className="flex items-center justify-center gap-2 text-olive text-xs font-medium">
               <ShieldCheck className="h-4 w-4" />
               <span>Starting From</span>
             </div>
@@ -400,9 +400,9 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                 {retreat.somaticPractices.map((practice, idx) => (
                   <div
                     key={idx}
-                    className="rounded-2xl border border-sand-border bg-linen p-5 space-y-2"
+                    className="rounded-2xl border border-sand-border bg-linen p-5 space-y-2 text-center"
                   >
-                    <div className="flex items-center gap-2 text-xs font-semibold text-olive uppercase tracking-wider">
+                    <div className="flex items-center justify-center gap-2 text-xs font-semibold text-olive uppercase tracking-wider">
                       <Waves className="h-4 w-4 text-terracotta" />
                       <span>Practice {idx + 1}</span>
                     </div>

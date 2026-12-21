@@ -14,13 +14,11 @@ import {
   Compass,
   FileSignature,
   CloudSun,
-  Plane,
 } from "lucide-react";
 import confetti from "canvas-confetti";
 import { submitBookingInquiry } from "@/app/actions/booking";
 import { RETREATS, getRetreatById } from "@/lib/retreats";
 import { BookingFormState } from "@/lib/types";
-import FlightConciergeModal from "@/components/FlightConciergeModal";
 
 const initialState: BookingFormState = {
   success: false,
@@ -35,7 +33,6 @@ export default function BookingForm() {
   const [prevParam, setPrevParam] = useState<string>(preselectedRetreatParam);
   const [typedSignature, setTypedSignature] = useState<string>("");
   const [waiverChecked, setWaiverChecked] = useState<boolean>(false);
-  const [isFlightModalOpen, setIsFlightModalOpen] = useState<boolean>(false);
 
   if (preselectedRetreatParam !== prevParam) {
     setPrevParam(preselectedRetreatParam);
@@ -200,33 +197,6 @@ export default function BookingForm() {
           </blockquote>
           <figcaption className="text-[11px] text-sage/60">&mdash; Jennifer Jean-Jacques</figcaption>
         </figure>
-
-        {/* Grand Travel & Cruise Flight Concierge Launcher Card */}
-        <div className="rounded-2xl border border-sand-border bg-linen p-5 space-y-3 shadow-2xs text-center">
-          <div className="flex flex-col items-center justify-center gap-2">
-            <div className="flex items-center justify-center gap-2 font-medium text-sage text-xs">
-              <Plane className="h-4 w-4 text-terracotta shrink-0" />
-              <span className="uppercase tracking-wider text-[11px] font-semibold text-olive">
-                Grand Travel &amp; Cruise Flight Desk
-              </span>
-            </div>
-            <span className="rounded-full bg-sand px-2.5 py-0.5 text-[10px] font-medium text-olive border border-sand-border">
-              Our Travel Agency
-            </span>
-          </div>
-          <p className="text-[11px] leading-relaxed text-sage/80">
-            Need help with flights or airport transfers to{" "}
-            <strong>{selectedRetreat ? selectedRetreat.destination : "your retreat"}</strong>? Our travel team can book them for you.
-          </p>
-          <button
-            type="button"
-            onClick={() => setIsFlightModalOpen(true)}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-sand-border bg-sand hover:bg-sand-muted px-4 py-2.5 text-xs font-medium uppercase tracking-wider text-sage transition-all"
-          >
-            <Plane className="h-3.5 w-3.5 text-terracotta" />
-            <span>Get Help With Flights</span>
-          </button>
-        </div>
       </div>
 
       {/* RIGHT: Reservation Form or Confirmation Screen */}
@@ -593,17 +563,6 @@ export default function BookingForm() {
           )}
         </AnimatePresence>
       </div>
-
-      {/* Flight Concierge Modal (Moved exclusively to Booking Page) */}
-      <FlightConciergeModal
-        isOpen={isFlightModalOpen}
-        onClose={() => setIsFlightModalOpen(false)}
-        defaultRetreatId={
-          selectedRetreatId && selectedRetreatId !== "custom"
-            ? selectedRetreatId
-            : "cozumel-2027"
-        }
-      />
     </div>
   );
 }
