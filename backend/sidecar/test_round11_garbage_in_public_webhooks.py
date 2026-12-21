@@ -160,7 +160,7 @@ def test_whatsapp_simulate_reply_never_writes_literal_none_into_health_notes(r11
 def test_concierge_flight_request_normalizes_and_links_existing_intake_without_duplicate(r11_env):
     """Messy airport/name/email/ref + <script> specialRequests normalizes cleanly and links to existing StagingIntake."""
     client, db, _ = r11_env
-    with patch("backend.routers.concierge.send_flight_request_alert"):
+    with patch("backend.routers.concierge.send_flight_request_alert") as flight_alert:
         resp = client.post(
             "/api/v1/concierge/flight-request",
             json={
@@ -176,6 +176,7 @@ def test_concierge_flight_request_normalizes_and_links_existing_intake_without_d
                 "specialRequests": "<script>alert(1)</script>Lie-flat window seat",
             },
         )
+    flight_alert.assert_called_once()  # founders are alerted; the guest gets no email
     assert resp.status_code == 201, resp.text
     body = resp.json()
     assert body["departureAirport"] == "ORD"

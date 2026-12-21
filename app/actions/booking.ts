@@ -20,6 +20,7 @@ async function sendEmailViaSmtp(options: {
   subject: string;
   html: string;
   senderName: string;
+  replyTo?: string;
 }): Promise<boolean> {
   const host = process.env.SMTP_HOST;
   const user = process.env.SMTP_USER;
@@ -48,6 +49,7 @@ async function sendEmailViaSmtp(options: {
       to: options.to.join(", "),
       subject: options.subject,
       html: options.html,
+      ...(options.replyTo ? { replyTo: options.replyTo } : {}),
     });
     console.log(`[SMTP Live] Dispatched email to ${options.to.join(", ")} via ${host} (From: ${fromHeader})`);
     return true;
@@ -59,6 +61,9 @@ async function sendEmailViaSmtp(options: {
 import { BookingFormState } from "@/lib/types";
 import { getRetreatById } from "@/lib/retreats";
 import { backendOrigin } from "@/lib/backend-origin";
+
+// Guest-facing emails send from the verified kaiwellnessretreats.com domain; replies route to Kareena.
+const GUEST_REPLY_TO_EMAIL = process.env.RESEND_REPLY_TO_EMAIL || "kareena@grandtravelcruise.com";
 
 const FOUNDER_EMAILS = Array.from(
   new Set([
@@ -174,11 +179,11 @@ export async function submitBookingInquiry(
   const retreatDates = retreat ? retreat.dates : "January 28 – 31, 2027";
   const resendApiKey = process.env.RESEND_API_KEY;
   const fromEmailAdmin =
-    process.env.RESEND_FROM_EMAIL || "KAI Sanctuary Reservations <reservations@grandtravelcruise.com>";
+    process.env.RESEND_FROM_EMAIL || "KAI Sanctuary Reservations <reservations@kaiwellnessretreats.com>";
   const fromEmailConcierge =
     process.env.RESEND_CONCIERGE_FROM_EMAIL ||
     process.env.RESEND_FROM_EMAIL ||
-    "KAI Concierge Desk <concierge@grandtravelcruise.com>";
+    "KAI Concierge Desk <concierge@kaiwellnessretreats.com>";
 
   const resend = resendApiKey ? new Resend(resendApiKey) : null;
   const founderSubject = `[New KAI Inquiry] ${retreatTitle} - ${safeGuestName} (${bookingReference})`;
@@ -186,6 +191,7 @@ export async function submitBookingInquiry(
 
   const adminHtml = `
       <div style="font-family: 'Georgia', serif; color: #2D3E35; max-width: 640px; margin: 0 auto; padding: 30px; background-color: #FAF7F2; border: 1px solid #E5DDD0; border-radius: 12px;">
+        <div style="background-color: #FFF3CD; border: 1px solid #FFEEBA; color: #856404; padding: 12px 16px; border-radius: 8px; margin-bottom: 20px; font-family: sans-serif; font-size: 13px; line-height: 1.5;"><strong>Replying to this email goes to the guest</strong> (<code>${escapeHtml(data.email)}</code>). Delete the quoted internal details below before you send.</div>
         <h2 style="color: #2D3E35; border-bottom: 1px solid #E5DDD0; padding-bottom: 12px; margin-top: 0;">New Sanctuary Reservation Inquiry</h2>
         <p><strong>Routed To:</strong> kareena@grandtravelcruise.com &amp; armaan@grandtravelcruise.com</p>
         <p><strong>Reference:</strong> ${bookingReference}</p>
@@ -237,11 +243,11 @@ export async function submitBookingInquiry(
 
 
   // Delivers through SMTP when configured, then Resend. The SDK returns API failures rather than throwing.
-  const deliver = async (to: string[], subject: string, html: string, senderName: string, from: string): Promise<boolean> => {
-    if (await sendEmailViaSmtp({ to, subject, html, senderName })) return true;
+  const deliver = async (to: string[], subject: string, html: string, senderName: string, from: string, replyTo?: string): Promise<boolean> => {
+    if (await sendEmailViaSmtp({ to, subject, html, senderName, replyTo })) return true;
     if (!resend) return false;
     try {
-      const res = await resend.emails.send({ from, to, subject, html });
+      const res = await resend.emails.send({ from, to, subject, html, ...(replyTo ? { replyTo } : {}) });
       if (res.error) {
         console.error(`[Resend Error] Delivery to ${to.join(", ")} failed:`, res.error.message);
         return false;
@@ -267,7 +273,7 @@ export async function submitBookingInquiry(
   }
 
   const founderDelivered = hasTransport
-    ? await deliver(FOUNDER_EMAILS, founderSubject, adminHtml, "KAI Sanctuary Reservations", fromEmailAdmin)
+    ? await deliver(FOUNDER_EMAILS, founderSubject, adminHtml, "KAI Sanctuary Reservations", fromEmailAdmin, data.email)
     : !isProduction;
 
   // Reaching this point means the backend did not confirm the booking. If the founders were not told
@@ -282,7 +288,7 @@ export async function submitBookingInquiry(
   }
 
   if (hasTransport) {
-    const guestDelivered = await deliver([data.email], guestSubject, guestHtml, "KAI Concierge Desk", fromEmailConcierge);
+    const guestDelivered = await deliver([data.email], guestSubject, guestHtml, "KAI Concierge Desk", fromEmailConcierge, GUEST_REPLY_TO_EMAIL);
     if (!guestDelivered) {
       console.error(`[Email Error] Guest confirmation not delivered to ${data.email} for ${bookingReference}`);
     }
@@ -346,7 +352,7 @@ export async function subscribeNewsletter(
         from:
           process.env.RESEND_CONCIERGE_FROM_EMAIL ||
           process.env.RESEND_FROM_EMAIL ||
-          "KAI Wellness Circle <concierge@grandtravelcruise.com>",
+          "KAI Wellness Circle <concierge@kaiwellnessretreats.com>",
         to: FOUNDER_EMAILS,
         subject: `New Private Circle Subscriber: ${validation.data.email}`,
         html: `

@@ -122,11 +122,15 @@ def submit_flight_request(data: FlightRequestCreate, db: Session = Depends(get_d
         import logging
         logging.getLogger("kai_api").error(f"Error mirroring flight request to sidecar staging: {e}")
 
+    # Founders only: the guest gets the on-screen confirmation below, not an email.
     send_flight_request_alert({
         "guest_name": clean_guest_name,
         "email": clean_email,
         "departure_airport": clean_airport,
         "cabin_class": clean_cabin,
+        "preferred_airline": clean_airline,
+        "special_requests": clean_special,
+        "booking_reference": clean_ref,
     })
 
     return FlightRequestResponse(

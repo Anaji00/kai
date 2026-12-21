@@ -2,6 +2,8 @@ import html
 import logging
 import uuid
 import requests
+from email.utils import formataddr, parseaddr
+from email_validator import EmailNotValidError, validate_email
 from typing import Dict, Any, List, Optional
 from backend.config import settings
 
@@ -36,6 +38,40 @@ def _sanitize_header_value(value: Optional[str]) -> str:
     return " ".join(value.replace("\r", " ").replace("\n", " ").split()).strip()
 
 
+def _clean_reply_to(value: Optional[str]) -> Optional[str]:
+    """
+    Returns a single header-safe Reply-To value ("a@b.com" or "Name <a@b.com>"), or None if it is
+    empty, holds more than one address, or is not a syntactically valid address. A value Resend would
+    reject must never reach the payload, because that rejection fails the whole send.
+    """
+    if not value or "\r" in value or "\n" in value:
+        return None
+    cleaned = _sanitize_header_value(value)
+    if not cleaned or "," in cleaned or ";" in cleaned:
+        return None
+    display_name, address = parseaddr(cleaned)
+    if not address:
+        return None
+    try:
+        validate_email(address, check_deliverability=False)
+    except EmailNotValidError:
+        return None
+    return formataddr((display_name, address)) if display_name else address
+
+
+def _reply_goes_to_guest_notice(guest_email: Optional[str]) -> str:
+    """Banner for staff alerts whose Reply-To is the guest: replying quotes everything below to them."""
+    if not guest_email:
+        return ""
+    return (
+        '<div style="background-color: #FFF3CD; border: 1px solid #FFEEBA; color: #856404; padding: 12px 16px; '
+        'border-radius: 8px; margin-bottom: 20px; font-family: sans-serif; font-size: 13px; line-height: 1.5;">'
+        f"<strong>Replying to this email goes to the guest</strong> (<code>{guest_email}</code>). "
+        "Delete the quoted internal details below before you send."
+        "</div>"
+    )
+
+
 def _validate_recipients(to_emails: List[str]) -> tuple[List[str], Optional[str]]:
     """
     Validates and normalizes recipient email addresses.
@@ -66,6 +102,7 @@ def _send_smtp_email(
     html_content: Optional[str] = None,
     display_name: str = "KAI Sanctuary Reservations",
     text_content: Optional[str] = None,
+    reply_to: Optional[str] = None,
 ) -> bool:
     import smtplib
     import ssl
@@ -91,6 +128,9 @@ def _send_smtp_email(
         msg["Subject"] = safe_subject
         msg["From"] = from_header
         msg["To"] = ", ".join(clean_recipients)
+        safe_reply_to = _clean_reply_to(reply_to)
+        if safe_reply_to:
+            msg["Reply-To"] = safe_reply_to
         if text_content:
             msg.attach(MIMEText(text_content, "plain", "utf-8"))
         if html_content:
@@ -123,6 +163,7 @@ def send_email_with_smtp_fallback(
     from_email: Optional[str] = None,
     display_name: str = "KAI Concierge Desk",
     force_live: bool = False,
+    reply_to: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Unified outbound email dispatcher with automatic SMTP fallback:
@@ -191,7 +232,7 @@ def send_email_with_smtp_fallback(
         from_email
         or settings.RESEND_CONCIERGE_FROM_EMAIL
         or settings.RESEND_FROM_EMAIL
-        or "KAI Concierge Desk <concierge@grandtravelcruise.com>"
+        or "KAI Concierge Desk <concierge@kaiwellnessretreats.com>"
     )
 
     resend_error: Optional[str] = None
@@ -201,13 +242,17 @@ def send_email_with_smtp_fallback(
             "to": clean_recipients,
             "subject": subject,
         }
+        # Reply-To is set explicitly by each caller; there is no implicit default.
+        safe_reply_to = _clean_reply_to(reply_to)
+        if safe_reply_to:
+            payload["reply_to"] = safe_reply_to
         if html_body:
             payload["html"] = html_body
         if text_body or not html_body:
             payload["text"] = text_body or ""
 
-        try:
-            resp = requests.post(
+        def _post_to_resend() -> requests.Response:
+            return requests.post(
                 "https://api.resend.com/emails",
                 json=payload,
                 headers={
@@ -216,6 +261,14 @@ def send_email_with_smtp_fallback(
                 },
                 timeout=10,
             )
+
+        try:
+            resp = _post_to_resend()
+            if resp.status_code == 422 and "reply_to" in payload:
+                # Never lose the email over its Reply-To: send once more without it.
+                logger.warning(f"[Resend] 422 with reply_to set ({resp.text[:200]}); retrying without reply_to.")
+                payload.pop("reply_to")
+                resp = _post_to_resend()
             if resp.status_code in (200, 201):
                 msg_id = resp.json().get("id")
                 logger.info(f"[Resend Live] Dispatched '{subject}' to {clean_recipients} (ID: {msg_id})")
@@ -247,6 +300,7 @@ def send_email_with_smtp_fallback(
             html_content=fallback_html,
             display_name=display_name,
             text_content=text_body,
+            reply_to=reply_to,
         )
         if ok:
             smtp_id = f"smtp-{uuid.uuid4().hex[:12]}"
@@ -289,8 +343,6 @@ def _get_founder_recipients() -> List[str]:
 
 
 def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
-    # Guest-supplied text goes into HTML email bodies below, so neutralize markup first.
-    booking_data = {k: html.escape(v, quote=False) if isinstance(v, str) else v for k, v in booking_data.items()}
     """
     Dispatches dual confirmation emails:
     1. Internal Founder Alert: Routed simultaneously to kareena@grandtravelcruise.com & armaan@grandtravelcruise.com
@@ -298,6 +350,10 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
     2. Guest Confirmation Email: Delivered directly to the guest's inbox with booking reference code,
        reservation summary, waiver verification, and personal founder follow-up expectations.
     """
+    # Keep the raw address for recipient/Reply-To headers; HTML escaping would corrupt e.g. "a&b@x.com".
+    raw_guest_email = booking_data.get("email")
+    # Guest-supplied text goes into HTML email bodies below, so neutralize markup first.
+    booking_data = {k: html.escape(v, quote=False) if isinstance(v, str) else v for k, v in booking_data.items()}
     ref = booking_data.get("reference_code", "KAI-XXXXX")
     retreat_title = retreat_info.get("title", booking_data.get("retreat_id", "Sanctuary Retreat"))
     retreat_dates = retreat_info.get("dates", "January 28 – 31, 2027")
@@ -324,11 +380,11 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
         )
     )
 
-    from_admin = settings.RESEND_FROM_EMAIL or "KAI Sanctuary Reservations <reservations@grandtravelcruise.com>"
+    from_admin = settings.RESEND_FROM_EMAIL or "KAI Sanctuary Reservations <reservations@kaiwellnessretreats.com>"
     from_concierge = (
         settings.RESEND_CONCIERGE_FROM_EMAIL
         or settings.RESEND_FROM_EMAIL
-        or "KAI Concierge Desk <concierge@grandtravelcruise.com>"
+        or "KAI Concierge Desk <concierge@kaiwellnessretreats.com>"
     )
 
     # -------------------------------------------------------------
@@ -336,6 +392,7 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
     # -------------------------------------------------------------
     admin_html = f"""
     <div style="font-family: 'Georgia', serif; color: #2D3E35; max-width: 640px; margin: 0 auto; padding: 32px; background-color: #FAF7F2; border: 1px solid #E5DDD0; border-radius: 12px; line-height: 1.6;">
+        {_reply_goes_to_guest_notice(guest_email)}
         <div style="border-bottom: 1px solid #E5DDD0; padding-bottom: 16px; margin-bottom: 20px;">
             <span style="font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #5C6B5E; font-weight: 600;">KAI Sanctuary Reservation Desk</span>
             <h2 style="color: #2D3E35; margin: 4px 0 0 0; font-size: 24px; font-weight: normal;">New Sanctuary Reservation Inquiry</h2>
@@ -436,17 +493,19 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
             from_email=from_admin,
             display_name="KAI Sanctuary Reservations",
             force_live=True,
+            reply_to=raw_guest_email or None,
         )
         success_admin = bool(admin_res.get("delivered"))
 
-        if guest_email:
+        if raw_guest_email:
             guest_res = send_email_with_smtp_fallback(
-                to_emails=[guest_email],
+                to_emails=[raw_guest_email],
                 subject=f"Your KAI Sanctuary Reservation Inquiry for {retreat_title} [Ref: {ref}]",
                 html_body=guest_html,
                 from_email=from_concierge,
                 display_name="KAI Concierge Desk",
                 force_live=True,
+                reply_to=settings.RESEND_REPLY_TO_EMAIL,
             )
             success_guest = bool(guest_res.get("delivered"))
             guest_provider = str(guest_res.get("provider") or "resend")
@@ -458,10 +517,13 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
                         "subject": f"[CUSTOMER CONFIRMATION: {guest_email}] Your KAI Reservation for {retreat_title} [Ref: {ref}]",
                         "html": f'''
                             <div style="background-color: #FFF3CD; border: 1px solid #FFEEBA; color: #856404; padding: 14px 18px; border-radius: 8px; margin-bottom: 24px; font-family: sans-serif; font-size: 13px; line-height: 1.5;">
-                                <strong>Customer Delivery Notice:</strong> In production with your verified domain (<code>grandtravelcruise.com</code>), this confirmation is delivered directly to the customer (<code>{guest_email}</code>). In testing sandbox mode, Resend delivers this customer copy here to <code>{founder_recipients[0]}</code> so you can review the exact layout and reference code.
+                                <strong>Customer Delivery Notice:</strong> In production, sent from the verified domain (<code>kaiwellnessretreats.com</code>), this confirmation is delivered directly to the customer (<code>{guest_email}</code>). In testing sandbox mode, Resend delivers this customer copy here to <code>{founder_recipients[0]}</code> so you can review the exact layout and reference code.
                             </div>
                         ''' + guest_html,
                     }
+                    mirror_reply_to = _clean_reply_to(settings.RESEND_REPLY_TO_EMAIL)
+                    if mirror_reply_to:
+                        mirror_payload["reply_to"] = mirror_reply_to
                     mirror_res = requests.post(
                         "https://api.resend.com/emails",
                         json=mirror_payload,
@@ -512,7 +574,7 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
             new_draft = ActionDraft(
                 type="guest_email_confirmation",
                 guest_name=guest_name,
-                recipient_email=guest_email,
+                recipient_email=raw_guest_email,
                 content=draft_content,
                 status="sent" if success_guest and is_live else "pending_review",
             )
@@ -531,17 +593,22 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
 
 def send_flight_request_alert(request_data: dict) -> bool:
     """
-    Dispatches flight coordination alerts:
-    1. Grand Travel & Cruise Flight Desk Alert: routed to kareena@grandtravelcruise.com & armaan@grandtravelcruise.com
-    2. Guest Flight Request Receipt Confirmation: delivered to guest's email.
+    Sends the Flight Desk alert for a new flight request to the founders (kareena@ & armaan@grandtravelcruise.com).
+    Reply-To is the guest, so a reply from the founders goes straight to them. No email goes to the guest.
+    Returns True when the alert was delivered (or simulated outside live mode).
     """
-    guest_name = request_data.get("guest_name", "Sanctuary Guest")
-    guest_email = request_data.get("email")
-    dep_airport = request_data.get("departure_airport", "TBD")
-    cabin_class = request_data.get("cabin_class", "business")
-    pref_airline = request_data.get("preferred_airline") or "Host Agency Preferred Partner"
-    special_requests = request_data.get("special_requests") or "None specified"
-    booking_ref = request_data.get("booking_reference") or "Direct Flight Inquiry"
+    # Keep the raw values for headers; everything shown in the HTML body is escaped.
+    raw_guest_email = request_data.get("email")
+    raw_guest_name = request_data.get("guest_name") or "Sanctuary Guest"
+    raw_dep_airport = request_data.get("departure_airport") or "TBD"
+    safe = {k: html.escape(v, quote=False) if isinstance(v, str) else v for k, v in request_data.items()}
+    guest_name = safe.get("guest_name") or "Sanctuary Guest"
+    guest_email = safe.get("email")
+    dep_airport = safe.get("departure_airport") or "TBD"
+    cabin_class = safe.get("cabin_class") or "business"
+    pref_airline = safe.get("preferred_airline") or "Host Agency Preferred Partner"
+    special_requests = safe.get("special_requests") or "None specified"
+    booking_ref = safe.get("booking_reference") or "Direct Flight Inquiry"
 
     founder_recipients = _get_founder_recipients()
 
@@ -556,12 +623,12 @@ def send_flight_request_alert(request_data: dict) -> bool:
     from_concierge = (
         settings.RESEND_CONCIERGE_FROM_EMAIL
         or settings.RESEND_FROM_EMAIL
-        or "Grand Travel Flight Desk <concierge@grandtravelcruise.com>"
+        or "Grand Travel Flight Desk <concierge@kaiwellnessretreats.com>"
     )
 
-    # Internal Flight Desk Alert HTML
     desk_html = f"""
     <div style="font-family: 'Georgia', serif; color: #2D3E35; max-width: 600px; margin: 0 auto; padding: 28px; background-color: #FAF7F2; border: 1px solid #E5DDD0; border-radius: 12px;">
+        {_reply_goes_to_guest_notice(guest_email)}
         <span style="font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #5C6B5E; font-weight: 600;">Grand Travel &amp; Cruise Flight Desk</span>
         <h2 style="color: #2D3E35; margin: 6px 0 16px 0; font-size: 22px;">New VIP Flight &amp; Transfer Request</h2>
         <p><strong>Passenger:</strong> {guest_name}</p>
@@ -576,44 +643,19 @@ def send_flight_request_alert(request_data: dict) -> bool:
     </div>
     """
 
-    # Guest Flight Confirmation HTML
-    guest_html = f"""
-    <div style="font-family: 'Georgia', serif; color: #2D3E35; max-width: 600px; margin: 0 auto; padding: 32px; background-color: #FAF7F2; border: 1px solid #E5DDD0; border-radius: 14px; line-height: 1.6;">
-        <span style="font-size: 22px; letter-spacing: 4px; text-transform: uppercase; color: #2D3E35; display: block;">K A I</span>
-        <span style="font-size: 10px; letter-spacing: 2px; text-transform: uppercase; color: #5C6B5E; font-weight: 600;">Grand Travel &amp; Cruise Flight Desk</span>
-        <h3 style="font-size: 18px; margin: 16px 0 8px 0; color: #2D3E35;">Your VIP Flight Request Has Been Received</h3>
-        <p>Dear {guest_name},</p>
-        <p>We have received your flight and private ground transfer request departing from <strong>{dep_airport}</strong> ({cabin_class.title()} class).</p>
-        <p>Our dedicated luxury concierge at Grand Travel &amp; Cruise will review airline schedules and reach out within 24 hours with preferred routing and group contract pricing.</p>
-        <p style="margin-top: 24px;">
-            Warm regards,<br />
-            <strong>Grand Travel &amp; Cruise Flight Concierge</strong><br />
-            <span style="font-size: 12px; color: #738475;">In partnership with KAI Wellness Retreats</span>
-        </p>
-    </div>
-    """
+    if not is_live:
+        logger.info(f"[Flight Desk Simulation] Desk Alert to {founder_recipients} ({raw_dep_airport}, {cabin_class})")
+        return True
 
-    if is_live:
-        send_email_with_smtp_fallback(
-            to_emails=founder_recipients,
-            subject=f"[Grand Travel Flight Desk] VIP Request: {guest_name} ({dep_airport})",
-            html_body=desk_html,
-            from_email=from_concierge,
-            display_name="Grand Travel Flight Desk",
-            force_live=True,
-        )
-        if guest_email:
-            send_email_with_smtp_fallback(
-                to_emails=[guest_email],
-                subject=f"Your VIP Flight Coordination Request - Grand Travel & Cruise [Ref: {booking_ref or dep_airport}]",
-                html_body=guest_html,
-                from_email=from_concierge,
-                display_name="Grand Travel Flight Desk",
-                force_live=True,
-            )
-    else:
-        logger.info(
-            f"[Flight Desk Simulation] Desk Alert to {founder_recipients} & Guest Receipt to {guest_email} ({dep_airport}, {cabin_class})"
-        )
-
-    return True
+    res = send_email_with_smtp_fallback(
+        to_emails=founder_recipients,
+        subject=f"[Grand Travel Flight Desk] VIP Request: {raw_guest_name} ({raw_dep_airport})",
+        html_body=desk_html,
+        from_email=from_concierge,
+        display_name="Grand Travel Flight Desk",
+        force_live=True,
+        reply_to=raw_guest_email or None,
+    )
+    if not res.get("delivered"):
+        logger.error(f"[Flight Desk] Founder alert not delivered for {raw_guest_email}: {res.get('error')}")
+    return bool(res.get("delivered"))

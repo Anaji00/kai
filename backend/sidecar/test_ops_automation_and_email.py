@@ -442,6 +442,8 @@ def test_guest_document_upload_persists_and_stages_review(test_db_client):
         full_name="Camila Vance",
         email="camila.vance@example.com",
         passport_valid_6mo=False,
+        # Verification derives the six-month rule from the expiry on file, so the guest needs one.
+        passport_expiry="2032-03-01",
         uploaded_documents=[],
         activity_log=[],
     )
@@ -512,8 +514,20 @@ def test_guest_document_upload_persists_and_stages_review(test_db_client):
     assert ver_resp.status_code == 200, ver_resp.text
     assert ver_resp.json()["document"]["verification_status"] == "VERIFIED"
     db.refresh(guest_rec)
-    # NOW passport_valid_6mo flips True after explicit staff verification!
+    # NOW passport_valid_6mo flips True after explicit staff verification of a passport valid 6+ months out.
     assert guest_rec.passport_valid_6mo is True
+
+    # Verifying a scan never vouches for an expiry that is missing or too close.
+    guest_rec.passport_expiry = (date.today() + timedelta(days=30)).isoformat()
+    guest_rec.passport_valid_6mo = False
+    db.commit()
+    short_resp = client.patch(
+        f"/api/v1/sidecar/crm/clients/{guest_rec.id}/documents/{doc_id}/verify",
+        json={"verification_status": "VERIFIED"},
+    )
+    assert short_resp.status_code == 200, short_resp.text
+    db.refresh(guest_rec)
+    assert guest_rec.passport_valid_6mo is False
 
 
 # ──── 6. Communications Health & Copilot Ops Tools ────

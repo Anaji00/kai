@@ -31,10 +31,12 @@ class Settings(BaseSettings):
     
     # Email & Notifications (Dual Founder Routing: Kareena Islam & Armaan Islam)
     RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
-    RESEND_FROM_EMAIL: str = os.getenv("RESEND_FROM_EMAIL", "KAI Sanctuary Reservations <reservations@grandtravelcruise.com>")
+    RESEND_FROM_EMAIL: str = os.getenv("RESEND_FROM_EMAIL", "KAI Sanctuary Reservations <reservations@kaiwellnessretreats.com>")
     # Base of links in staff emails. Taken from configuration, never from a request's Host header.
     PUBLIC_SITE_URL: str = os.getenv("PUBLIC_SITE_URL") or os.getenv("NEXT_PUBLIC_SITE_URL") or "https://kaiwellnessretreats.com"
-    RESEND_CONCIERGE_FROM_EMAIL: str = os.getenv("RESEND_CONCIERGE_FROM_EMAIL", "KAI Concierge Desk <concierge@grandtravelcruise.com>")
+    RESEND_CONCIERGE_FROM_EMAIL: str = os.getenv("RESEND_CONCIERGE_FROM_EMAIL", "KAI Concierge Desk <concierge@kaiwellnessretreats.com>")
+    # Senders must use a Resend-verified domain (kaiwellnessretreats.com); guest replies route to Kareena.
+    RESEND_REPLY_TO_EMAIL: str = os.getenv("RESEND_REPLY_TO_EMAIL", "kareena@grandtravelcruise.com")
     KAREENA_ROUTING_EMAIL: str = os.getenv("KAREENA_ROUTING_EMAIL", "kareena@grandtravelcruise.com")
     ARMAAN_ROUTING_EMAIL: str = os.getenv("ARMAAN_ROUTING_EMAIL", "armaan@grandtravelcruise.com")
 
