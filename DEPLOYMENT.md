@@ -41,11 +41,15 @@ default. The function log names the missing ones.
 
 Then **Deployments → Redeploy**.
 
-## 3. Load starter data (once)
-From your machine, with the Neon string:
-```bash
-DATABASE_URL="<neon pooled string>" python -m backend.sidecar.services.synthetic_data_seeder
-```
+## 3. Check that records persist
+`https://kaiwellnessretreats.com/api/v1/health` must show `"databasePersistent": true`. If it shows `false`,
+the function is still using temporary storage: check `DATABASE_URL`, then redeploy.
+
+Tables, the retreat list and the first operator account are created automatically at startup.
+`ADMIN_PASSWORD` is only read when no operator exists, so changing it later does not change the password.
+
+Don't run `synthetic_data_seeder` against the live database: it adds made-up guests and leads to the real CRM.
+Use it on a local or preview database only.
 
 ## 4. Domains in Vercel
 **Settings → Domains:** add `kaiwellnessretreats.com` and `www.kaiwellnessretreats.com`, and set
@@ -90,6 +94,8 @@ disconnect it under **Website → Settings → Domains**, then delete the preset
 The old records had a 4-hour TTL, so some visitors may see Squarespace for up to 4 hours after the switch.
 
 ## Limits to know
+- Neon's Free plan keeps 6 hours of restore history and stops accepting writes at 1 GB. Move to a paid plan before relying on it for guest records.
+- Connect Neon to Production only, or turn on preview branching, so preview deployments can't change live records.
 - Each API request has up to 60 s (`maxDuration` in `vercel.json`). Groq replies take a few seconds.
 - The first request after idle time cold-starts the function, adding a second or two while it connects to Neon.
 

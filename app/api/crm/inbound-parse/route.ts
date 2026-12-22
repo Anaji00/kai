@@ -43,7 +43,7 @@ function mapBackendEmailToInboundItem(row: Record<string, unknown>): StagedInbou
     sender,
     subject,
     raw_text: rawBody,
-    extracted: parseSmartPasteText(`${subject}\n${rawBody}`, "puerto-vallarta-2027"),
+    extracted: parseSmartPasteText(`${subject}\n${rawBody}`),
     status: rawStatus === "APPROVED" ? "APPROVED" : "STAGED",
   };
 }
@@ -145,7 +145,7 @@ export async function POST(request: NextRequest) {
         : data.to[0]
       : data.to || data.To || data.OriginalRecipient || data.recipient || "import@kaiwellnessretreats.com";
     const recipient = String(rawTo || "import@kaiwellnessretreats.com").trim();
-    const fallbackSanctuary = String(data.sanctuary_slug || "puerto-vallarta-2027").trim();
+    const fallbackSanctuary = String(data.sanctuary_slug || "").trim();
 
     if (!rawText) {
       return Response.json(
@@ -188,7 +188,7 @@ export async function POST(request: NextRequest) {
       return Response.json(
         {
           success: true,
-          message: `Staged inbound booking for ${item.extracted.guest_name} (${item.extracted.airline} ${item.extracted.flight_number} · $${item.extracted.total_investment.toLocaleString()} USD).`,
+          message: `Staged inbound booking. ${item.extracted.summary_note}`,
           item,
         },
         { status: 201 }
@@ -217,7 +217,7 @@ export async function POST(request: NextRequest) {
 
     return Response.json({
       success: true,
-      message: `Parsed inbound booking for ${extracted.guest_name} (${extracted.airline} ${extracted.flight_number} · $${extracted.total_investment.toLocaleString()} USD).`,
+      message: `Parsed inbound booking. ${extracted.summary_note}`,
       item: stagedItem,
       dev_fallback: true,
     });

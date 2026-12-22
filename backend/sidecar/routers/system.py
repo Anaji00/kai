@@ -22,7 +22,7 @@ def trigger_seed_synthetic_data(db: Session = Depends(get_db)) -> Dict[str, Any]
     - Calendar Events (Cohorts, 20-min consults, flight arrivals)
     - Curated Dining & Somatic POIs
     """
-    if settings.ENVIRONMENT == "production":
+    if settings.is_public_deployment:
         raise HTTPException(
             status_code=404,
             detail="Synthetic data seeding is disabled in production.",

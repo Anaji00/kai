@@ -85,6 +85,7 @@ export interface ApiHealthResponse {
   status: string;
   version: string;
   databaseConnected: boolean;
+  databasePersistent?: boolean;
   totalRetreats: number;
   hostAgency: string;
 }

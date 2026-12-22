@@ -1,4 +1,6 @@
-"""Links that guests open from a message."""
+"""Where a guest can be reached: links they open from a message, and whether an address on file is real."""
+from typing import Optional
+
 from backend.config import settings
 from backend.sidecar.models import CRMTrip
 
@@ -9,3 +11,11 @@ def guest_portal_link(trip: CRMTrip) -> str:
     if path.startswith(("https://", "http://")):
         return path
     return f"{settings.PUBLIC_SITE_URL.rstrip('/')}/{path.lstrip('/')}"
+
+
+def is_placeholder_email(email: Optional[str]) -> bool:
+    """
+    True for an address the CRM made up because an email is required and none was given.
+    kai-guest.com is not a domain KAI receives mail at, so a letter sent there would reach nobody, or a stranger.
+    """
+    return (email or "").strip().lower().endswith("@kai-guest.com")

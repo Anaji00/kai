@@ -632,6 +632,7 @@ def test_milestone_sweep_high_volume_50_guests_and_status_exclusions(stress_env)
             waiver_status="SIGNED" if i >= 45 else "PENDING",
             medical_clearance_status="CLEARED" if i >= 45 else "PENDING_REVIEW",
             passport_valid_6mo=True,
+            passport_expiry="2032-01-01" if i >= 45 else None,
         )
         status = "CONFIRMED"
         if 40 <= i < 43:

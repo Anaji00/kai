@@ -3,11 +3,8 @@
 import React, { useState } from "react";
 import {
   FileText,
-  Plane,
-  Building,
   Sparkles,
   CheckCircle2,
-  AlertCircle,
   X,
   Copy,
   ArrowRight,
@@ -42,24 +39,8 @@ interface SupplierConfirmationParserModalProps {
   onApplyParsedData: (data: ParsedSupplierData) => void;
 }
 
-const SAMPLE_AIRLINE_EMAIL = `DELTA AIR LINES CONFIRMATION
-Record Locator: DL-8924KA
-Passenger: Aria Montgomery
-Flight: Delta DL-842
-Departure: JFK (New York) at 08:30 AM
-Arrival: PVR (Puerto Vallarta) at 12:45 PM
-Cabin: First Class / Lie-Flat Suite
-Baggage: 2 Checked Bags Included
-Status: Confirmed & Ticketed`;
-
-const SAMPLE_VILLA_VOUCHER = `MARIVAL ARMONY LUXURY RESORT & SANCTUARY
-Booking Ref: MAR-2027-PV-09
-Guest Name: Aria Montgomery
-Check-in: Oct 10, 2027 (15:00)
-Check-out: Oct 15, 2027 (11:00)
-Suite: Private Cliffside Plunge Villa
-Inclusions: Daily Organic Blue Zone Breakfast, Hydrotherapy Circuit, Tarmac Chauffeur Escort
-Total Nights: 5 Nights`;
+// Two capital letters and digits also match "to 2027" and "PV 09", so only real airline codes count as a flight.
+const FLIGHT_NUMBER = /\b(AA|AC|AF|AM|AS|B6|BA|DL|EK|F9|IB|KL|LH|LX|NK|QR|SQ|UA|VS|WN|WS|Y4)\s*[-#]?\s*(\d{2,4})\b/;
 
 export default function SupplierConfirmationParserModal({
   isOpen,
@@ -98,8 +79,8 @@ export default function SupplierConfirmationParserModal({
     }
 
     // Flight Number extraction (e.g. DL-842, UA 1042, AA 492, DL842)
-    const flightMatch = text.match(/\b([A-Z]{2})\s*[-#]?\s*(\d{3,4})\b/i);
-    const flight_number = flightMatch ? `${flightMatch[1].toUpperCase()}-${flightMatch[2]}` : undefined;
+    const flightMatch = text.match(FLIGHT_NUMBER);
+    const flight_number = flightMatch ? `${flightMatch[1]}-${flightMatch[2]}` : undefined;
 
     // Airline Name detection
     let airline = undefined;
@@ -128,7 +109,7 @@ export default function SupplierConfirmationParserModal({
     // Airport codes (e.g. JFK, PVR, SJO, NAP, LAX, ORD, MIA, LIR, DPS)
     const airportMatches = text.match(/\b([A-Z]{3})\b/g) || [];
     const validCodes = airportMatches.filter((c) =>
-      ["JFK", "PVR", "SJO", "NAP", "LAX", "ORD", "MIA", "DFW", "SFO", "EWR", "CUN", "LIR", "DPS", "FCO", "LHR"].includes(c.toUpperCase())
+      ["IAH", "HOU", "AUS", "ATL", "BOS", "DEN", "SEA", "YYZ", "JFK", "PVR", "SJO", "NAP", "LAX", "ORD", "MIA", "DFW", "SFO", "EWR", "CUN", "LIR", "DPS", "FCO", "LHR"].includes(c.toUpperCase())
     );
     const departure_airport = validCodes.length > 0 ? validCodes[0].toUpperCase() : undefined;
     const arrival_airport = validCodes.length > 1 ? validCodes[1].toUpperCase() : undefined;
@@ -193,50 +174,30 @@ export default function SupplierConfirmationParserModal({
     else if (/garden/i.test(text)) room_tier = "Garden Wellness Suite";
     else if (/pavilion/i.test(text)) room_tier = "Shared Ocean View Pavilion";
 
-    // Auto-generate itinerary blocks based on parsed data
+    // Only what the document confirms becomes part of the guest's itinerary.
     const blocks: ParsedSupplierData["generated_blocks"] = [];
-
-    // Day 1: Arrival & Flight block
-    blocks.push({
-      day: 1,
-      time: "08:30 AM",
-      title: flight_number ? `Inbound Transcontinental Flight (${flight_number})` : "Arrival Transit & Flight",
-      description: `Flight confirmed on ${airline || "Private Air"}${flight_number ? ` (${flight_number})` : ""}${departure_airport && arrival_airport ? ` from ${departure_airport} to ${arrival_airport}` : ""}. Cabin: ${cabin_class || "First Class / Lie-Flat"}. Ground chaperone on standby.`,
-      activity_type: "Cirium Aviation",
-    });
-
-    blocks.push({
-      day: 1,
-      time: "01:30 PM",
-      title: "Private Tarmac SUV Transfer & Villa Check-in",
-      description: `VIP high-clearance SUV escort to ${property_name || "the sanctuary estate"}. Seamless private suite orientation in your ${room_tier || "Private Luxury Suite"}.`,
-      activity_type: "Chauffeur",
-    });
-
-    blocks.push({
-      day: 1,
-      time: "05:30 PM",
-      title: "Sunset Circadian Realignment & Acoustic Sound Bath",
-      description: "Gentle 432Hz quartz crystal sound bath and restorative grounding movement led by Nurse Kareena Islam to reset cortisol after transcontinental travel.",
-      activity_type: "Somatic Reformer",
-    });
-
-    // Day 2: First full restorative sanctuary day
-    blocks.push({
-      day: 2,
-      time: "07:30 AM",
-      title: "Sunrise Coastal Movement & Breathwork",
-      description: "Anatomically guided vinyasa and gentle parasympathetic breathwork overlooking the ocean shala, followed by fresh organic cold-pressed botanicals.",
-      activity_type: "Somatic Reformer",
-    });
-
-    blocks.push({
-      day: 2,
-      time: "12:30 PM",
-      title: "Executive Chef Blue Zone Gastronomy",
-      description: "Anti-inflammatory coastal harvest lunch featuring local heirloom produce, wild catch, and polyphenol-rich cold-pressed olive oils.",
-      activity_type: "Blue Zone Dining",
-    });
+    if (flight_number) {
+      const route = departure_airport && arrival_airport ? ` from ${departure_airport} to ${arrival_airport}` : "";
+      blocks.push({
+        day: 1,
+        time: arrival_time || "",
+        title: `Flight ${flight_number}`,
+        description: [`${airline || "Flight"} ${flight_number}${route}.`, cabin_class && `Cabin: ${cabin_class}.`, confirmation_code && `Confirmation: ${confirmation_code}.`]
+          .filter(Boolean)
+          .join(" "),
+        activity_type: "aviation_arrival",
+      });
+    }
+    if (property_name) {
+      const checkInTime = text.match(/Check-in[^\n]*?(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i);
+      blocks.push({
+        day: 1,
+        time: checkInTime ? checkInTime[1].trim() : "",
+        title: `Check-in at ${property_name}`,
+        description: [room_tier && `Room: ${room_tier}.`, !flight_number && confirmation_code && `Confirmation: ${confirmation_code}.`].filter(Boolean).join(" "),
+        activity_type: "lodging_sanctuary",
+      });
+    }
 
     setParsedResult({
       passenger_name,
@@ -308,22 +269,6 @@ export default function SupplierConfirmationParserModal({
                 <Copy className="w-3 h-3 text-emerald-700" />
                 <span>Paste from Clipboard</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setRawText(SAMPLE_AIRLINE_EMAIL)}
-                className="px-2 py-0.5 rounded text-[10px] font-medium bg-[#FAF7F2] hover:bg-[#E5DDD0] text-[#2D3E35] border border-[#D9D0C2] flex items-center gap-1 transition-colors cursor-pointer"
-              >
-                <Plane className="w-3 h-3 text-[#C07D63]" />
-                <span>Delta Flight Email</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setRawText(SAMPLE_VILLA_VOUCHER)}
-                className="px-2 py-0.5 rounded text-[10px] font-medium bg-[#FAF7F2] hover:bg-[#E5DDD0] text-[#2D3E35] border border-[#D9D0C2] flex items-center gap-1 transition-colors cursor-pointer"
-              >
-                <Building className="w-3 h-3 text-emerald-700" />
-                <span>Villa Voucher</span>
-              </button>
             </div>
           </div>
 
@@ -354,7 +299,7 @@ export default function SupplierConfirmationParserModal({
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-emerald-900 flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                    <span>Extracted Supplier Specs:</span>
+                    <span>Found in the text:</span>
                   </span>
                   {parsedResult.confirmation_code && (
                     <span className="text-[10px] font-mono bg-white px-2 py-0.5 rounded border border-emerald-300 font-bold text-emerald-800">
@@ -367,49 +312,50 @@ export default function SupplierConfirmationParserModal({
                   <div>
                     <span className="text-[#5C6B5E] block text-[10px] uppercase">Guest / Passenger</span>
                     <span className="font-semibold text-[#2D3E35]">
-                      {parsedResult.passenger_name || "Auto-Detected Guest"}
+                      {parsedResult.passenger_name || "Not found"}
                     </span>
                   </div>
                   <div>
                     <span className="text-[#5C6B5E] block text-[10px] uppercase">Dates / Stay</span>
                     <span className="font-medium text-[#2D3E35]">
-                      {parsedResult.dates_summary || "Default Sanctuary Dates"}
+                      {parsedResult.dates_summary || "Not found"}
                     </span>
                   </div>
                   <div>
                     <span className="text-[#5C6B5E] block text-[10px] uppercase">Airline &amp; Flight</span>
                     <span className="font-medium text-[#2D3E35]">
-                      {parsedResult.airline || "Private Air"} {parsedResult.flight_number || "DL-842"}{parsedResult.arrival_time ? ` (${parsedResult.arrival_time})` : ""}
+                      {[parsedResult.airline, parsedResult.flight_number].filter(Boolean).join(" ") || "Not found"}
+                      {parsedResult.arrival_time ? ` (${parsedResult.arrival_time})` : ""}
                     </span>
                   </div>
                   <div>
                     <span className="text-[#5C6B5E] block text-[10px] uppercase">Route</span>
                     <span className="font-medium text-[#2D3E35]">
-                      {parsedResult.departure_airport || "JFK"} &rarr; {parsedResult.arrival_airport || "PVR"}
+                      {parsedResult.departure_airport || "?"} &rarr; {parsedResult.arrival_airport || "?"}
                     </span>
                   </div>
                   <div>
                     <span className="text-[#5C6B5E] block text-[10px] uppercase">Cabin Class</span>
                     <span className="font-medium text-[#2D3E35]">
-                      {parsedResult.cabin_class || "Lie-Flat / First"}
+                      {parsedResult.cabin_class || "Not found"}
                     </span>
                   </div>
                   <div>
                     <span className="text-[#5C6B5E] block text-[10px] uppercase">Property / Villa</span>
                     <span className="font-medium text-[#2D3E35]">
-                      {parsedResult.property_name || "Marival Armony"}
+                      {parsedResult.property_name || "Not found"}
                     </span>
                   </div>
                   <div>
                     <span className="text-[#5C6B5E] block text-[10px] uppercase">Suite Tier</span>
                     <span className="font-medium text-[#2D3E35]">
-                      {parsedResult.room_tier || "Private Luxury Suite"}
+                      {parsedResult.room_tier || "Not found"}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[#5C6B5E] block text-[10px] uppercase">Total Investment</span>
+                    <span className="text-[#5C6B5E] block text-[10px] uppercase">Total price</span>
                     <span className="font-medium text-[#2D3E35]">
-                      {parsedResult.total_price ? `$${parsedResult.total_price.toLocaleString()} USD` : "Standard Tier Rate"}
+                      {parsedResult.total_price ? `$${parsedResult.total_price.toLocaleString()} USD` : "Not found"}
                     </span>
                   </div>
                 </div>
@@ -418,7 +364,7 @@ export default function SupplierConfirmationParserModal({
               {/* Generated Day Blocks Preview */}
               <div className="space-y-1.5">
                 <span className="text-[11px] font-semibold text-[#5C6B5E] uppercase tracking-wider block">
-                  Generated Day Blocks ({parsedResult.generated_blocks.length} Activities):
+                  Itinerary entries to add ({parsedResult.generated_blocks.length})
                 </span>
                 <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                   {parsedResult.generated_blocks.map((b, i) => (
@@ -427,7 +373,7 @@ export default function SupplierConfirmationParserModal({
                       className="p-2.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] flex items-start gap-2.5"
                     >
                       <span className="px-1.5 py-0.5 rounded bg-white border border-[#D9D0C2] text-[10px] font-bold text-[#2D3E35]">
-                        Day {b.day} &middot; {b.time}
+                        Day {b.day}{b.time ? ` · ${b.time}` : ""}
                       </span>
                       <div className="flex-1">
                         <p className="font-semibold text-[#2D3E35]">{b.title}</p>

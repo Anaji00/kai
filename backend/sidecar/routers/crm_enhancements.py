@@ -22,7 +22,7 @@ import urllib.request
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 import hmac
@@ -32,8 +32,21 @@ from backend.database import get_db
 from backend.dependencies.auth import get_current_admin, get_optional_admin
 from backend.models import ActionDraft, AuditEvent, SanctuaryCohort
 from backend.services.auth_service import AdminPrincipal, record_audit
-from backend.sidecar.services.crm_ledger import compute_trip_paid, refresh_client_totals, slug_equals
+from backend.sidecar.services.crm_ledger import (
+    CANCELLED_STATUSES,
+    compute_trip_net_paid,
+    compute_trip_paid,
+    refresh_client_totals,
+    slug_equals,
+)
 from backend.sidecar.services.guest_links import guest_portal_link
+from backend.sidecar.services.guest_profile import (
+    PASSPORT_OK_STATUSES,
+    office_today,
+    passport_status,
+    refresh_passport_validity,
+    trim_activity_log,
+)
 from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
 from backend.sidecar.models import (
     CRMAdvisorTask,
@@ -71,7 +84,7 @@ def compute_trip_readiness(trip: CRMTrip, client: Optional[CRMClient]) -> Dict[s
     3. Flight itinerary on file (17)
     4. Liability waiver signed (17)
     5. Medical / wellness clearance (16)
-    6. Dietary & 6-month passport validity confirmed (16)
+    6. Dietary profile and a passport valid six months past arrival (16)
     """
     paid = _compute_trip_paid(trip)
     total = float(trip.total_investment or 0.0)
@@ -97,7 +110,8 @@ def compute_trip_readiness(trip: CRMTrip, client: Optional[CRMClient]) -> Dict[s
     med_st = (getattr(client, "medical_clearance_status", None) or "PENDING_REVIEW").upper() if client else "PENDING_REVIEW"
     med_ok = med_st == "CLEARED"
 
-    passport_ok = bool(getattr(client, "passport_valid_6mo", True)) if client else True
+    passport = passport_status(client, [trip])
+    passport_ok = passport in PASSPORT_OK_STATUSES
     dietary_ok = bool((getattr(client, "dietary_requirements", None) or "").strip()) if client else False
     docs_ok = passport_ok and dietary_ok
 
@@ -122,13 +136,14 @@ def compute_trip_readiness(trip: CRMTrip, client: Optional[CRMClient]) -> Dict[s
     if not med_ok:
         missing.append("Medical Clearance")
     if not passport_ok:
-        missing.append("Passport 6-Mo Validity")
+        missing.append("Passport Expiry Date" if passport == "MISSING" else "Passport 6-Mo Validity")
     if not dietary_ok:
         missing.append("Dietary Profile")
 
     return {
         "readiness_score": score,
         "missing_items": missing,
+        "passport_status": passport,
         "gates": {
             "deposit_paid": dep_ok,
             "balance_paid": bal_ok,
@@ -390,7 +405,7 @@ def get_cohort_readiness(sanctuary_slug: str, db: Session = Depends(get_db)):
     """Returns per-guest and cohort-wide pre-departure readiness metrics."""
     trips = [
         t for t in _cohort_trips(db, sanctuary_slug)
-        if (t.status or "").upper() not in ("CANCELLED", "MEDICAL_FREEZE")
+        if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES
     ]
     clients_by_id = _clients_by_id(db, trips)
     rows = []
@@ -427,28 +442,31 @@ def stage_cohort_chaser_batch(
     Stages individualized pre-departure reminder ActionDrafts ONLY for guests who have missing items.
     Strictly routes through ActionDraft human review queue (zero autonomous sends).
     """
+    milestone = payload.milestone.strip().upper()
+    target_trips = [
+        t for t in _cohort_trips(db, sanctuary_slug)
+        if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES
+    ]
     if payload.trip_ids:
-        target_trips = db.query(CRMTrip).filter(
-            or_(CRMTrip.id.in_(payload.trip_ids), CRMTrip.crm_trip_id.in_(payload.trip_ids))
-        ).all()
-    else:
-        target_trips = [
-            t for t in _cohort_trips(db, sanctuary_slug)
-            if (t.status or "").upper() not in (
-                "CANCELLED",
-                "CANCELLED_WITH_REFUND",
-                "CANCELLED_FORFEITED",
-                "MEDICAL_FREEZE",
-                "WAITLIST",
-                "WAITLIST_PRIORITY",
-            )
-        ]
+        wanted = set(payload.trip_ids)
+        target_trips = [t for t in target_trips if t.id in wanted or t.crm_trip_id in wanted]
+
+    # A second click must not put a second copy of the same reminder in the review queue.
+    awaiting_review = {
+        row.target_entity_id
+        for row in db.query(ActionDraft.target_entity_id).filter(
+            ActionDraft.type == "pre_departure_chaser",
+            ActionDraft.status == "pending_review",
+            ActionDraft.content.contains(f"[{milestone}", autoescape=True),
+        )
+    }
 
     clients_by_id = _clients_by_id(db, target_trips)
     filter_kws = [k.strip().lower() for k in (payload.filter_missing or []) if k.strip()]
 
     staged_drafts: List[Dict[str, Any]] = []
     skipped_ready: List[str] = []
+    skipped_pending: List[str] = []
 
     for trip in target_trips:
         client = clients_by_id.get(trip.client_id)
@@ -459,8 +477,10 @@ def stage_cohort_chaser_batch(
         if not missing:
             skipped_ready.append(trip.client_name)
             continue
+        if trip.id in awaiting_review:
+            skipped_pending.append(trip.client_name)
+            continue
 
-        milestone = payload.milestone.strip().upper()
         bullets = "\n".join(f"  • {item}" for item in missing)
         extra = f"\n\nAdvisor Note: {payload.custom_note.strip()}" if payload.custom_note else ""
         portal_link = guest_portal_link(trip)
@@ -508,6 +528,7 @@ def stage_cohort_chaser_batch(
         "milestone": payload.milestone,
         "staged_count": len(staged_drafts),
         "skipped_ready_count": len(skipped_ready),
+        "skipped_pending_count": len(skipped_pending),
         "drafts": staged_drafts,
     }
 
@@ -675,6 +696,10 @@ def update_crm_commission(
             if "received_commission" not in changes and (entry.received_commission or 0) <= 0:
                 entry.received_commission = entry.expected_commission
             entry.paid_at = datetime.now(timezone.utc)
+        else:
+            entry.paid_at = None
+            if "received_commission" not in changes:
+                entry.received_commission = 0.0
 
     for field in (
         "received_commission", "commission_rate_pct", "gross_booking_amount",
@@ -799,7 +824,7 @@ def get_cohort_roommate_matches(sanctuary_slug: str, db: Session = Depends(get_d
     """Lists unpaired solo guests in a cohort, prioritizing those who flagged seeking_roommate."""
     trips = [
         t for t in _cohort_trips(db, sanctuary_slug)
-        if (t.status or "").upper() not in ("CANCELLED", "MEDICAL_FREEZE")
+        if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES
         and not getattr(t, "companion_trip_id", None)
     ]
     clients_by_id = _clients_by_id(db, trips)
@@ -949,6 +974,16 @@ def pair_cohort_roommates(
 
 # ──── 5. Advisor Follow-Up Tasks & Bulk Attendee Operations ────
 
+def _require_iso_day(value: Optional[str]) -> Optional[str]:
+    """Due dates are compared as text, so anything but YYYY-MM-DD would sort into the wrong bucket."""
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value.strip()[:10], "%Y-%m-%d").date().isoformat()
+    except ValueError:
+        raise ValueError("due_date must be YYYY-MM-DD")
+
+
 class AdvisorTaskCreateRequest(BaseModel):
     client_id: Optional[str] = None
     client_name: Optional[str] = None
@@ -959,19 +994,22 @@ class AdvisorTaskCreateRequest(BaseModel):
     priority: str = Field("NORMAL", description="HIGH, NORMAL, LOW")
     assigned_to: str = "Kareena Islam"
 
+    _check_due_date = field_validator("due_date")(_require_iso_day)
+
 
 class AdvisorTaskUpdateRequest(BaseModel):
     status: Optional[str] = None  # OPEN, SNOOZED, DONE
     due_date: Optional[str] = None
     priority: Optional[str] = None
     assigned_to: Optional[str] = None
-    title: Optional[str] = None
+    title: Optional[str] = Field(None, min_length=2, max_length=200)
     notes: Optional[str] = None
+
+    _check_due_date = field_validator("due_date")(_require_iso_day)
 
 
 def _serialize_task(t: CRMAdvisorTask) -> Dict[str, Any]:
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    is_overdue = bool(t.due_date and t.status == "OPEN" and t.due_date < today)
+    is_overdue = bool(t.due_date and t.status == "OPEN" and t.due_date < office_today().isoformat())
     return {
         "id": t.id,
         "client_id": t.client_id,
@@ -1036,7 +1074,7 @@ def create_crm_task(
         trip_id=payload.trip_id,
         title=payload.title.strip(),
         notes=(payload.notes or "").strip() or None,
-        due_date=payload.due_date or datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        due_date=payload.due_date or office_today().isoformat(),
         priority=_normalize_task_priority(payload.priority),
         assigned_to=payload.assigned_to.strip(),
         status="OPEN",
@@ -1071,9 +1109,12 @@ def update_crm_task(
         task.status = st
         task.completed_at = datetime.now(timezone.utc) if st == "DONE" else None
 
-    for field in ("due_date", "assigned_to", "title", "notes"):
-        if field in changes and changes[field] is not None:
+    for field in ("assigned_to", "title"):
+        if changes.get(field) is not None:
             setattr(task, field, changes[field])
+    for field in ("due_date", "notes"):  # Optional on a task, so null clears them.
+        if field in changes:
+            setattr(task, field, changes[field] or None)
     if "priority" in changes and changes["priority"] is not None:
         task.priority = _normalize_task_priority(changes["priority"])
 
@@ -1097,6 +1138,8 @@ def execute_bulk_trip_action(
     admin: AdminPrincipal = Depends(get_current_admin),
 ):
     """Performs bulk host assignment, status updates, or staged guest broadcasts across selected attendees."""
+    from backend.sidecar.routers.crm import _release_cohort_place
+
     id_set = set(payload.trip_ids)
     trips = db.query(CRMTrip).filter(or_(CRMTrip.id.in_(id_set), CRMTrip.crm_trip_id.in_(id_set))).all()
     if not trips:
@@ -1105,6 +1148,7 @@ def execute_bulk_trip_action(
     action = payload.action.strip().lower()
     now_iso = datetime.now(timezone.utc).isoformat()
     staged_draft_ids: List[int] = []
+    skipped: List[Dict[str, str]] = []
 
     if action == "assign_host":
         host = (payload.value or "Kareena Islam").strip()
@@ -1129,11 +1173,18 @@ def execute_bulk_trip_action(
             raise HTTPException(status_code=422, detail=f"Invalid status '{st}'.")
         affected_trips = []
         for t in trips:
+            if st == "CANCELLED" and compute_trip_net_paid(t) > 0:
+                # The refund policy decides what a paid guest gets back, so each one is cancelled from Billing.
+                skipped.append({"trip_id": t.id, "client_name": t.client_name, "reason": "Paid booking: cancel it from Billing"})
+                continue
             cur_st = (t.status or "").strip().upper()
             # Never let a bulk status update silently override a clinical MEDICAL_FREEZE
             if cur_st == "MEDICAL_FREEZE" and st not in ("MEDICAL_FREEZE", "CANCELLED"):
+                skipped.append({"trip_id": t.id, "client_name": t.client_name, "reason": "On medical hold"})
                 continue
             t.status = st
+            if st == "CANCELLED" and cur_st not in CANCELLED_STATUSES:
+                _release_cohort_place(db, t)
             tl = list(t.activity_timeline) if isinstance(t.activity_timeline, list) else []
             tl.append({
                 "event": "BULK_STATUS_UPDATE",
@@ -1184,6 +1235,7 @@ def execute_bulk_trip_action(
         "success": True,
         "action": action,
         "affected_count": len(trips),
+        "skipped": skipped,
         "staged_draft_ids": staged_draft_ids,
     }
 
@@ -1197,6 +1249,7 @@ def _digits(phone: Optional[str]) -> str:
 # Written onto every split-folio guest by an earlier version, so a match on it means nothing.
 _PLACEHOLDER_PHONE_DIGITS = frozenset({"5559876543"})
 _NAME_SIMILARITY = 0.84
+_SHARED_PHONE_SCORE = 0.7  # Households share a phone, so a match is strong only when the names agree too.
 
 
 def _similarity(a: str, b: str) -> float:
@@ -1222,7 +1275,7 @@ def detect_duplicate_clients(db: Session = Depends(get_db)):
     """Detects likely duplicate CRMClient records via phone digits, fuzzy name similarity, or email handles."""
     clients = db.query(
         CRMClient.id, CRMClient.full_name, CRMClient.email, CRMClient.phone,
-        CRMClient.total_trips_count, CRMClient.total_lifetime_spend, CRMClient.tags,
+        CRMClient.total_trips_count, CRMClient.total_lifetime_spend, CRMClient.tags, CRMClient.companion_id,
     ).order_by(CRMClient.created_at.asc(), CRMClient.id).all()
 
     phones = [_digits(c.phone) for c in clients]
@@ -1252,12 +1305,16 @@ def detect_duplicate_clients(db: Session = Depends(get_db)):
 
     duplicates: List[Dict[str, Any]] = []
     for i, j in sorted(pairs):
+        if clients[i].companion_id == clients[j].id or clients[j].companion_id == clients[i].id:
+            continue  # Linked travel companions are two people, and couples often share a phone.
         reasons: List[str] = []
         score = 0.0
         if usable_phones[i] and usable_phones[i] == usable_phones[j]:
             reasons.append("Exact Phone Match")
-            score = 0.98
+            score = _SHARED_PHONE_SCORE
         similarity = _similarity(names[i], names[j]) if names[i] and names[j] else 0.0
+        if score and similarity:
+            score = 0.98
         if similarity:
             reasons.append(f"Name Similarity ({int(similarity * 100)}%)")
             score = max(score, similarity)
@@ -1267,6 +1324,7 @@ def detect_duplicate_clients(db: Session = Depends(get_db)):
         if reasons:
             duplicates.append({
                 "confidence": round(score * 100),
+                "confidence_level": "HIGH" if len(reasons) > 1 else "MEDIUM" if score >= 0.92 else "LOW",
                 "reasons": reasons,
                 "primary": _summary(clients[i]),
                 "duplicate": _summary(clients[j]),
@@ -1311,15 +1369,27 @@ def merge_duplicate_clients(
     # Merge profile fields safely
     if not primary.phone and dup.phone:
         primary.phone = dup.phone
-    if not primary.passport_expiry and dup.passport_expiry:
-        primary.passport_expiry = dup.passport_expiry
-    if not primary.passport_number and dup.passport_number:
+    # One passport is one record: number, country and expiry are taken together or not at all.
+    if not primary.passport_number and not primary.passport_expiry:
         primary.passport_number = dup.passport_number
+        primary.passport_expiry = dup.passport_expiry
+        primary.passport_valid_6mo = dup.passport_valid_6mo
+        primary.passport_issuing_country = dup.passport_issuing_country or primary.passport_issuing_country
+    if not primary.date_of_birth and dup.date_of_birth:
+        primary.date_of_birth = dup.date_of_birth
+    if not primary.address and dup.address:
+        primary.address = dup.address
+    if not primary.roommate_preferences and dup.roommate_preferences:
+        primary.roommate_preferences = dup.roommate_preferences
+    primary.loyalty_programs = {**(dup.loyalty_programs or {}), **(primary.loyalty_programs or {})}
     if not primary.emergency_contact and dup.emergency_contact:
         primary.emergency_contact = dup.emergency_contact
     if not primary.referred_by and getattr(dup, "referred_by", None):
         primary.referred_by = dup.referred_by
-    if not primary.companion_id and dup.companion_id:
+    if primary.companion_id == dup.id:
+        primary.companion_id = None
+        primary.companion_name = None
+    if not primary.companion_id and dup.companion_id and dup.companion_id != primary.id:
         primary.companion_id = dup.companion_id
         primary.companion_name = dup.companion_name
 
@@ -1349,6 +1419,7 @@ def merge_duplicate_clients(
         {"client_id": primary.id}, synchronize_session=False
     )
     combined_log = list(primary.activity_log or []) + list(dup.activity_log or [])
+    combined_log.sort(key=lambda ev: str(ev.get("timestamp") or "") if isinstance(ev, dict) else "", reverse=True)
     combined_log.insert(0, {
         "id": f"act_{uuid.uuid4().hex[:8]}",
         "category": "MERGE",
@@ -1375,7 +1446,8 @@ def merge_duplicate_clients(
         primary.medical_clearance_status = "CLEARED"
 
     # Re-point any third-party companion_id references pointing to the deleted duplicate
-    db.query(CRMClient).filter(CRMClient.companion_id == dup.id).update(
+    db.flush()
+    db.query(CRMClient).filter(CRMClient.companion_id == dup.id, CRMClient.id != primary.id).update(
         {"companion_id": primary.id, "companion_name": primary.full_name},
         synchronize_session=False,
     )
@@ -1661,23 +1733,7 @@ def verify_guest_uploaded_document(
         if status_norm == "ACTION_REQUIRED":
             client.passport_valid_6mo = False
         elif status_norm == "VERIFIED" and client.passport_expiry:
-            # Derive the six-month rule from the expiry on file, measured from the next trip start.
-            from backend.sidecar.services.milestone_scheduler import parse_cohort_start_date
-            try:
-                expiry_d = datetime.strptime(str(client.passport_expiry)[:10], "%Y-%m-%d").date()
-            except ValueError:
-                expiry_d = None
-            if expiry_d:
-                ref_d = datetime.now(timezone.utc).date()
-                trip_starts = [
-                    parse_cohort_start_date(t.dates)
-                    for t in db.query(CRMTrip).filter(CRMTrip.client_id == client.id).all()
-                    if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES
-                ]
-                upcoming = sorted(d for d in trip_starts if d and d >= ref_d)
-                if upcoming:
-                    ref_d = upcoming[0]
-                client.passport_valid_6mo = (expiry_d - ref_d).days >= 180
+            refresh_passport_validity(client, db.query(CRMTrip).filter(CRMTrip.client_id == client.id).all())
     elif target.get("doc_type") == "medical_clearance" and status_norm == "VERIFIED":
         # Clinical holds always win: only the clinical workflow may lift them.
         if (client.medical_clearance_status or "").upper() not in _CLINICAL_HOLD_STATUSES:
@@ -1686,14 +1742,14 @@ def verify_guest_uploaded_document(
     log = list(client.activity_log or [])
     log.insert(0, {
         "id": f"doc_ver_{doc_id}_{int(datetime.now(timezone.utc).timestamp())}",
-        "type": "DOCUMENT_VERIFICATION",
+        "category": "DOCUMENT_VERIFICATION",
         "direction": "INTERNAL",
         "summary": f"{target.get('doc_type', 'document').replace('_', ' ').title()} marked {status_norm} by {admin.full_name}",
-        "notes": payload.notes or target.get("original_filename") or "",
+        "details": payload.notes or target.get("original_filename") or "",
         "operator_name": admin.full_name,
         "timestamp": now_iso,
     })
-    client.activity_log = log[:100]
+    client.activity_log = trim_activity_log(log)
 
     _safe_audit(
         db,

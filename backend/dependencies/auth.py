@@ -47,7 +47,7 @@ class GuestPrincipal:
 
 def client_ip(request: Request) -> Optional[str]:
     """Vercel sets x-real-ip itself; elsewhere uvicorn's --proxy-headers has already resolved the client."""
-    if settings.ENVIRONMENT == "production" and request.headers.get("x-vercel-id"):
+    if settings.is_public_deployment and request.headers.get("x-vercel-id"):
         real_ip = request.headers.get("x-real-ip")
         if real_ip:
             return real_ip

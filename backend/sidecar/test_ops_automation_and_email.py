@@ -366,6 +366,7 @@ def test_milestone_sweep_with_cron_secret_and_idempotency(test_db_client, monkey
         id=str(uuid.uuid4()),
         full_name="Ready Guest",
         email="ready@example.com",
+        passport_expiry="2032-01-01",
         waiver_status="SIGNED",
         medical_clearance_status="CLEARED",
         passport_valid_6mo=True,

@@ -117,6 +117,23 @@ def refresh_trip_balance(trip: CRMTrip) -> float:
     return remaining
 
 
+def set_trip_total(trip: CRMTrip, total: float) -> float:
+    """
+    Changes a trip's price and keeps what was already paid. Returns the amount still owed.
+    The 30% deposit follows the new price only while the guest has paid nothing.
+    """
+    paid = compute_trip_paid(trip)
+    trip.total_investment = round(total, 2)
+    if paid <= 0:
+        trip.deposit_amount = round(trip.total_investment * 0.30, 2)
+    elif not trip.payment_history:
+        # Rows from before the ledger derive "paid" from the total and balance, so both move together.
+        trip.deposit_status = "PAID"
+        trip.final_balance = round(max(0.0, trip.total_investment - paid), 2)
+        trip.final_balance_status = "PARTIALLY_PAID" if trip.final_balance else "SETTLED_IN_FULL"
+    return refresh_trip_balance(trip)
+
+
 # ──── Matching ────
 
 def slug_equals(column, slug: Optional[str]):

@@ -108,7 +108,9 @@ def _slug_matches(trip_slug: Optional[str], cohort_slug: str) -> bool:
     return t == c
 
 
-def _extract_missing_items(trip: CRMTrip, client: Optional[CRMClient], milestone: str) -> List[str]:
+def _extract_missing_items(trip: CRMTrip, client: Optional[CRMClient], milestone: str, today: date) -> List[str]:
+    from backend.sidecar.services.guest_profile import PASSPORT_OK_STATUSES, passport_status
+
     missing: List[str] = []
     sf = trip.smart_flight if isinstance(trip.smart_flight, dict) else {}
     if not sf.get("flight_number"):
@@ -119,8 +121,11 @@ def _extract_missing_items(trip: CRMTrip, client: Optional[CRMClient], milestone
             missing.append("Signed retreat liability & wellness e-waiver")
         if (client.medical_clearance_status or "PENDING_REVIEW").upper() != "CLEARED":
             missing.append("RN medical & dietary clearance confirmation")
-        if client.passport_valid_6mo is False:
-            missing.append("Passport 6-month validity verification")
+        passport = passport_status(client, [trip], today)
+        if passport == "MISSING":
+            missing.append("Passport expiry date")
+        elif passport not in PASSPORT_OK_STATUSES:
+            missing.append("Passport valid for 6 months after arrival")
 
     balance_status = (trip.final_balance_status or "").strip().upper()
     balance_paid = balance_status in ("PAID", "PAID_IN_FULL", "SETTLED")
@@ -200,7 +205,7 @@ def run_milestone_sweep(
         cohort_staged = 0
         for trip in cohort_trips:
             client = clients_by_id.get(trip.client_id) or clients_by_email.get((trip.client_email or "").lower())
-            missing = _extract_missing_items(trip, client, milestone)
+            missing = _extract_missing_items(trip, client, milestone, ref_date)
             if not missing:
                 continue
 

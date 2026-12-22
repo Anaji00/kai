@@ -2,22 +2,27 @@
 
 import React, { useState } from "react";
 import {
-  CreditCard,
   Globe,
   Users,
   CheckCircle2,
-  Receipt,
-  Scale,
   ShieldCheck,
   Lock,
   Printer,
-  Sparkles,
   AlertTriangle,
-  ArrowRight,
-  User,
-  Compass,
 } from "lucide-react";
-import { printBillingFolio, printChargebackDefenseBundle } from "@/lib/print-export";
+import { printBillingFolio, printPaymentDisputeRecord } from "@/lib/print-export";
+import {
+  ADVISOR_SPLIT_PCT,
+  EXPECTED_COMMISSION_PCT,
+  daysBetween,
+  formatDay,
+  holdsPlace,
+  isCancelledTrip,
+  isQuotedTrip,
+  officeToday,
+  tripStatusLabel,
+  usd,
+} from "@/lib/crm-display";
 import {
   CRMTripItem,
   CRMClientItem,
@@ -25,11 +30,11 @@ import {
   recordCrmTripSplitPayment,
   settleMultiGuestSplitFolio,
   cancelCrmTripWithPolicy,
-  executeCopilotCrmAction,
   fetchCrmCommissions,
   createCrmCommission,
   updateCrmCommission,
   fetchLiveFxRates,
+  fetchCrmTripDetail,
 } from "@/lib/sidecar-api";
 
 export interface BillingFolioTabProps {
@@ -50,6 +55,16 @@ const DEFAULT_FX_RATES: Record<string, number> = {
   MXN: 0.052,
 };
 
+const failureText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
+
+const roundCents = (amount: number) => Math.round(amount * 100) / 100;
+const expectedCommission = (total: number) => roundCents((total * EXPECTED_COMMISSION_PCT) / 100);
+
+/** Days left before the retreat starts, as text for the form. Empty when the trip's dates can't be read. */
+function daysToDeparture(trip?: CRMTripItem): string {
+  return trip?.starts_on ? String(Math.max(0, daysBetween(officeToday(), trip.starts_on))) : "";
+}
+
 export function BillingFolioTab({
   trips,
   onRefresh,
@@ -58,7 +73,7 @@ export function BillingFolioTab({
   onInspectGuest,
   onInspectTrip,
 }: BillingFolioTabProps) {
-  const [selectedTripId, setSelectedTripId] = useState<string>(trips[0]?.id || "");
+  const [selectedTripId, setSelectedTripId] = useState<string>("");
   const [busy, setBusy] = useState<string | null>(null);
 
   // Billing Sub-Workspace Modes: "payment" (default) | "split" | "commission_calendar" | "cancellation"
@@ -72,7 +87,7 @@ export function BillingFolioTab({
   const [fxAmount, setFxAmount] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<string>("VAX VacationAccess / ALGV Card Payment");
   const [txRef, setTxRef] = useState<string>("");
-  const [paymentNotes, setPaymentNotes] = useState<string>("Sanctuary deposit payment");
+  const [paymentNotes, setPaymentNotes] = useState<string>("");
   const [lastPaymentResult, setLastPaymentResult] = useState<{
     amount_recorded: number;
     currency?: string;
@@ -86,9 +101,9 @@ export function BillingFolioTab({
   } | null>(null);
 
   // 2. Shared Villa Proportional Split Folio state (real guest selection)
-  const [splitSanctuary, setSplitSanctuary] = useState<string>("puerto-vallarta-2027");
-  const [splitVillaTier, setSplitVillaTier] = useState<string>("Two-Bedroom Oceanfront Penthouse Villa");
-  const [splitTotalUsd, setSplitTotalUsd] = useState<number>(14500);
+  const [splitSanctuary, setSplitSanctuary] = useState<string>("");
+  const [splitRoom, setSplitRoom] = useState<string>("");
+  const [splitTotalUsd, setSplitTotalUsd] = useState<number>(0);
   const [splitGuestAId, setSplitGuestAId] = useState<string>("");
   const [splitGuestBId, setSplitGuestBId] = useState<string>("");
   const [splitPctA, setSplitPctA] = useState<number>(50);
@@ -109,11 +124,9 @@ export function BillingFolioTab({
   } | null>(null);
 
   // 3. Cancellation & Insurance Claim Generator state
-  const [cancelDaysPrior, setCancelDaysPrior] = useState<number>(42);
-  const [cancelReason, setCancelReason] = useState<string>(
-    "Medical or family travel change"
-  );
-  const [medicalCert, setMedicalCert] = useState<boolean>(true);
+  const [cancelDaysPrior, setCancelDaysPrior] = useState<string>("");
+  const [cancelReason, setCancelReason] = useState<string>("");
+  const [medicalCert, setMedicalCert] = useState<boolean>(false);
   const [cancelResult, setCancelResult] = useState<{
     policy_tier: string;
     total_investment: number;
@@ -127,7 +140,6 @@ export function BillingFolioTab({
   // 4. Sanctuary Direct Credit Card Authorization & Chargeback Shield
   const [cardBrand, setCardBrand] = useState<string>("American Express");
   const [cardLast4, setCardLast4] = useState<string>("");
-  const [cardExpiry, setCardExpiry] = useState<string>("");
   const [cardholderName, setCardholderName] = useState<string>("");
   const [billingAddress, setBillingAddress] = useState<string>("");
   const [authConsentSigned, setAuthConsentSigned] = useState<boolean>(false);
@@ -135,8 +147,6 @@ export function BillingFolioTab({
     auth_code: string;
     deposit_authorized: number;
     balance_scheduled: number;
-    timestamp: string;
-    shield_active: boolean;
   } | null>(null);
 
   // Live/Timestamped FX Rates + Manual Override
@@ -158,10 +168,10 @@ export function BillingFolioTab({
   const [commClientName, setCommClientName] = useState("");
   const [commVaxNo, setCommVaxNo] = useState("");
   const [commSupplier, setCommSupplier] = useState("ALGV / VAX VacationAccess");
-  const [commGross, setCommGross] = useState<number>(4850);
-  const [commRate, setCommRate] = useState<number>(14.5);
+  const [commGross, setCommGross] = useState<number>(0);
+  const [commRate, setCommRate] = useState<number>(EXPECTED_COMMISSION_PCT);
   const [commHost, setCommHost] = useState("Kareena Islam");
-  const [commSplit, setCommSplit] = useState<number>(90);
+  const [commSplit, setCommSplit] = useState<number>(ADVISOR_SPLIT_PCT);
   const [commDepositDue, setCommDepositDue] = useState("");
   const [commRoomingDue, setCommRoomingDue] = useState("");
   const [commFinalDue, setCommFinalDue] = useState("");
@@ -171,10 +181,10 @@ export function BillingFolioTab({
       const res = await fetchCrmCommissions();
       setCommissionEntries(res.entries || []);
       if (res.summary) setCommissionSummary(res.summary);
-    } catch {
-      // Keep UI functional if commission table is empty
+    } catch (err) {
+      onNotify(`Notice: ${failureText(err, "Could not load the commission list")}`);
     }
-  }, []);
+  }, [onNotify]);
 
   React.useEffect(() => {
     loadCommissions();
@@ -187,7 +197,7 @@ export function BillingFolioTab({
       .catch(() => null);
   }, [loadCommissions]);
 
-  const activeTrip = trips.find((t) => t.id === selectedTripId) || trips[0];
+  const activeTrip = trips.find((t) => t.id === selectedTripId);
   const parsedOverride = parseFloat(manualFxOverride);
   const currentFxRate =
     currency !== "USD" && Number.isFinite(parsedOverride) && parsedOverride > 0
@@ -199,6 +209,9 @@ export function BillingFolioTab({
   const totalInv = Math.max(0, Number(activeTrip?.total_investment || 0));
   const paidAmt = Math.max(0, Number(activeTrip?.paid_amount ?? 0));
   const remainingBal = Math.max(0, Math.round((totalInv - paidAmt) * 100) / 100);
+  const depositTarget = activeTrip ? Number(activeTrip.deposit_amount) || roundCents(totalInv * 0.3) : 0;
+  const depositStillDue = roundCents(Math.min(remainingBal, Math.max(0, depositTarget - paidAmt)));
+  const isClosed = isCancelledTrip(activeTrip?.status) || activeTrip?.status === "MEDICAL_FREEZE";
   const percentPaid = totalInv > 0 ? Math.min(100, Math.round((paidAmt / totalInv) * 100)) : 0;
 
   const handleSelectTrip = (newTripId: string) => {
@@ -206,7 +219,16 @@ export function BillingFolioTab({
     setLastPaymentResult(null);
     setCardAuthResult(null);
     setCancelResult(null);
+    setMedicalCert(false);
+    setCancelReason("");
+    setAuthConsentSigned(false);
+    setCardLast4("");
+    setBillingAddress("");
+    setPaymentNotes("");
+    setCurrency("USD");
+    setManualFxOverride("");
     const nextTrip = trips.find((t) => t.id === newTripId);
+    setCancelDaysPrior(daysToDeparture(nextTrip));
     if (nextTrip) {
       const rem = Math.max(0, Math.round((Number(nextTrip.total_investment || 0) - Number(nextTrip.paid_amount ?? 0)) * 100) / 100);
       setFxAmount(rem);
@@ -245,7 +267,8 @@ export function BillingFolioTab({
         fxAmount
       );
       setLastPaymentResult(res);
-      setTxRef(`VAX-${Date.now().toString().slice(-6)}`);
+      setTxRef("");
+      setFxAmount(res.remaining_balance);
       notifyDraftUpdate(
         `Recorded ${currency} ${fxAmount.toLocaleString()} ($${res.amount_recorded.toLocaleString()} USD @ ${currentFxRate}) for ${activeTrip.client_name}. Remaining balance: $${res.remaining_balance.toLocaleString()} USD (Draft #${res.draft_id}).`
       );
@@ -259,62 +282,28 @@ export function BillingFolioTab({
 
   const handleQuickSettleBalance = async () => {
     if (!activeTrip || remainingBal <= 0) return;
+    const reference = window.prompt(
+      `Record ${usd(remainingBal)} received from ${activeTrip.client_name}, paying ${activeTrip.title} in full.\n\nEnter the VAX or wire reference:`
+    );
+    if (!reference?.trim()) return;
     setBusy("quick_settle");
     try {
-      const refCode = `SETTLE-DIR-${Date.now().toString().slice(-6)}`;
       const res = await recordCrmTripSplitPayment(
         activeTrip.id,
         remainingBal,
-        "Direct Balance Settlement (Cleared)",
-        refCode,
-        `Final folio balance of $${remainingBal.toLocaleString()} USD settled and cleared in full.`,
+        paymentMethod,
+        reference.trim(),
+        "Final balance",
         "USD",
         1.0,
         remainingBal
       );
       setLastPaymentResult(res);
-      setTxRef(`VAX-${Date.now().toString().slice(-6)}`);
-      notifyDraftUpdate(
-        `Final Balance Settled: Recorded $${remainingBal.toLocaleString()} USD for ${activeTrip.client_name} (Folio cleared 100%, Draft #${res.draft_id} staged).`
-      );
+      setFxAmount(0);
+      notifyDraftUpdate(`Recorded ${usd(res.amount_recorded)} for ${activeTrip.client_name}. The booking is paid in full.`);
       onRefresh();
     } catch (err: unknown) {
-      onNotify(`Notice: ${err instanceof Error ? err.message : "Failed to settle balance"}`);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handleQuickSplitCompanion5050 = async () => {
-    if (!activeTrip) return;
-    setBusy("split_5050");
-    try {
-      const matchedClient = clients.find(
-        (c) =>
-          c.id === activeTrip.client_id ||
-          c.full_name.toLowerCase() === activeTrip.client_name.toLowerCase()
-      );
-      const companionName =
-        matchedClient?.companion_name || `${activeTrip.client_name.split(" ")[0]}'s Roommate`;
-      const res = await executeCopilotCrmAction({
-        form_type: "split_companion_folio",
-        action_type: "split_companion_folio",
-        target_id: activeTrip.id,
-        sanctuary_slug: activeTrip.sanctuary_slug,
-        fields: {
-          primary_name: activeTrip.client_name,
-          companion_name: companionName,
-          total_investment: totalInv,
-          room_tier: activeTrip.room_tier,
-        },
-      });
-      notifyDraftUpdate(
-        res.summary ||
-          `Split ${activeTrip.client_name}'s $${totalInv.toLocaleString()} USD folio 50/50 with ${companionName}.`
-      );
-      onRefresh();
-    } catch (err: unknown) {
-      onNotify(`Notice: ${err instanceof Error ? err.message : "Failed 50/50 split"}`);
+      onNotify(`Notice: ${failureText(err, "The payment was not recorded")}`);
     } finally {
       setBusy(null);
     }
@@ -328,32 +317,32 @@ export function BillingFolioTab({
     }
     setBusy("card_auth");
     try {
-      const depositAmt = activeTrip.deposit_amount || Math.round(activeTrip.total_investment * 0.3);
-      const balanceAmt = activeTrip.final_balance || Math.round(activeTrip.total_investment * 0.7);
       const guestName = cardholderName.trim() || activeTrip.client_name;
-      const refCode = `AUTH-KAI-${cardBrand.substring(0, 4).toUpperCase().replace(/[^A-Z]/g, "")}-${cardLast4}`;
+      const refCode = [
+        `CARD-${cardLast4}`,
+        activeTrip.crm_trip_id.slice(-6).toUpperCase(),
+        officeToday().replace(/-/g, ""),
+      ].join("-");
 
       const res = await recordCrmTripSplitPayment(
         activeTrip.id,
-        depositAmt,
-        `VAULTED_${cardBrand.toUpperCase().replace(/\s+/g, "_")}`,
+        depositStillDue,
+        `CARD_${cardBrand.toUpperCase().replace(/\s+/g, "_")}`,
         refCode,
-        `Direct Credit Card Authorization Form executed by ${guestName}. 30% deposit ($${depositAmt.toLocaleString()} USD) authorized; 70% balance ($${balanceAmt.toLocaleString()} USD) scheduled for charge 60 days prior to departure. Zero chargeback liability agreement signed.`,
+        `Deposit charged in VAX to ${cardBrand} ending ${cardLast4}, cardholder ${guestName}.${billingAddress.trim() ? ` ${billingAddress.trim()}.` : ""}`,
         "USD",
         1.0,
-        depositAmt
+        depositStillDue
       );
 
       setCardAuthResult({
         auth_code: refCode,
-        deposit_authorized: depositAmt,
-        balance_scheduled: balanceAmt,
-        timestamp: new Date().toLocaleTimeString(),
-        shield_active: true,
+        deposit_authorized: res.amount_recorded,
+        balance_scheduled: res.remaining_balance,
       });
-
+      setAuthConsentSigned(false);
       notifyDraftUpdate(
-        `Direct Credit Card Authorization Secured [${refCode}]: ${guestName} authorized $${depositAmt.toLocaleString()} USD deposit & scheduled $${balanceAmt.toLocaleString()} USD balance (Draft #${res.draft_id} staged).`
+        `Recorded the ${usd(res.amount_recorded)} card deposit for ${activeTrip.client_name}. ${usd(res.remaining_balance)} stays due.`
       );
       onRefresh();
     } catch (err: unknown) {
@@ -363,34 +352,70 @@ export function BillingFolioTab({
     }
   };
 
-  const handleExportChargebackShield = () => {
-    if (!activeTrip) {
-      onNotify("Please select an active trip first.");
-      return;
+  const handlePrintReceipt = async () => {
+    if (!activeTrip) return;
+    setBusy("receipt");
+    try {
+      const { trip } = await fetchCrmTripDetail(activeTrip.id);
+      printBillingFolio({
+        trip_id: trip.crm_trip_id,
+        guest_name: trip.client_name,
+        destination: trip.title,
+        currency: "USD",
+        total_investment: totalInv,
+        total_paid: paidAmt,
+        remaining_balance: isClosed ? 0 : remainingBal,
+        deposit_status: tripStatusLabel(trip.deposit_status),
+        final_balance_status: tripStatusLabel(trip.final_balance_status),
+        transactions: (trip.payment_history || []).map((payment) => ({
+          date: formatDay(payment.timestamp) || "No date",
+          description: payment.notes || "Payment",
+          method: payment.payment_method || "Not recorded",
+          amount: payment.amount,
+          reference: payment.transaction_reference || "Not recorded",
+        })),
+      });
+    } catch (err) {
+      onNotify(`Notice: ${failureText(err, "Could not load the payments for this receipt")}`);
+    } finally {
+      setBusy(null);
     }
-    const depositAmt = activeTrip.deposit_amount || Math.round(activeTrip.total_investment * 0.3);
-    const balanceAmt = activeTrip.final_balance || Math.round(activeTrip.total_investment * 0.7);
-    const guestName = cardholderName.trim() || activeTrip.client_name;
-    const authCode = cardAuthResult?.auth_code || `AUTH-KAI-${cardBrand.substring(0, 4).toUpperCase().replace(/[^A-Z]/g, "")}-${cardLast4}`;
+  };
 
-    printChargebackDefenseBundle({
-      trip_id: activeTrip.crm_trip_id || activeTrip.id,
-      client_name: guestName,
-      client_email: activeTrip.client_email,
-      billing_address: billingAddress,
-      sanctuary_name: activeTrip.title || "Sanctuary Cohort",
-      dates: activeTrip.dates || "Upcoming Cohort",
-      room_tier: activeTrip.room_tier || "Oceanfront King Suite",
-      total_investment: activeTrip.total_investment || (depositAmt + balanceAmt),
-      deposit_authorized: depositAmt,
-      balance_scheduled: balanceAmt,
-      card_brand: cardBrand,
-      card_last4: cardLast4,
-      auth_reference: authCode,
-      signed_timestamp: cardAuthResult?.timestamp || new Date().toLocaleString(),
-      e_signature: guestName,
-    });
-    onNotify(`Generated Merchant Chargeback Defense Bundle for ${guestName} [${authCode}]`);
+  const handlePrintDisputeRecord = async () => {
+    if (!activeTrip) return;
+    setBusy("dispute");
+    try {
+      const { trip } = await fetchCrmTripDetail(activeTrip.id);
+      const signed = [...(activeTrip.activity_timeline || [])].reverse().find((event) => event.event === "PROPOSAL_SIGNED");
+      printPaymentDisputeRecord({
+        trip_reference: trip.crm_trip_id,
+        client_name: trip.client_name,
+        client_email: trip.client_email,
+        retreat: trip.title,
+        dates: trip.dates,
+        room_tier: trip.room_tier,
+        total_investment: totalInv,
+        total_paid: paidAmt,
+        payments: trip.payment_history || [],
+        itinerary: trip.itinerary_blocks.map((block) => `Day ${block.day}: ${block.title}`),
+        signature: signed ? { signed_at: signed.timestamp, description: signed.description } : null,
+      });
+    } catch (err) {
+      onNotify(`Notice: ${failureText(err, "Could not load the booking for this record")}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Fills the room and total from the first guest's own booking. */
+  const handleSplitGuestAChange = (clientId: string) => {
+    setSplitGuestAId(clientId);
+    setSplitResult(null);
+    const booking = trips.find((t) => t.client_id === clientId && holdsPlace(t.status));
+    setSplitSanctuary(booking?.sanctuary_slug || "");
+    setSplitRoom(booking?.room_tier || "");
+    setSplitTotalUsd(booking?.total_investment || 0);
   };
 
   const handleMultiGuestSplitFolio = async () => {
@@ -400,12 +425,20 @@ export function BillingFolioTab({
       onNotify("Notice: Please select two distinct guests to split the suite folio.");
       return;
     }
+    if (!splitSanctuary || !(splitTotalUsd > 0)) {
+      onNotify(`Notice: ${guestA.full_name} has no active booking to split. Create it first.`);
+      return;
+    }
     const pctA = Math.min(99, Math.max(1, Math.round(splitPctA)));
     const pctB = 100 - pctA;
+    const confirmed = window.confirm(
+      `Split ${usd(splitTotalUsd)} for ${splitRoom}?\n\n${guestA.full_name}: ${pctA}%\n${guestB.full_name}: ${pctB}%\n\nTheir bookings' prices change to these shares. No payment is recorded.`
+    );
+    if (!confirmed) return;
     setBusy("splitfolio");
     try {
       const res = await settleMultiGuestSplitFolio(splitSanctuary, {
-        villa_tier: splitVillaTier,
+        villa_tier: splitRoom,
         total_stay_investment: splitTotalUsd,
         split_records: [
           {
@@ -425,7 +458,6 @@ export function BillingFolioTab({
             notes: `Shared suite share (${pctB}%)`,
           },
         ],
-        operator_name: "Kareena Islam",
       });
       setSplitResult(res);
       notifyDraftUpdate(
@@ -445,14 +477,24 @@ export function BillingFolioTab({
       onNotify("Notice: Please select a trip to run cancellation policy calculation.");
       return;
     }
+    const daysPrior = Number(cancelDaysPrior);
+    if (cancelDaysPrior === "" || !Number.isInteger(daysPrior) || daysPrior < 0) {
+      onNotify("Notice: Enter how many days are left before the retreat starts.");
+      return;
+    }
+    const confirmed = window.confirm(
+      `Cancel ${activeTrip.client_name}'s booking for ${activeTrip.title}?\n\n` +
+        `Paid so far: ${usd(paidAmt)}\nDays before the retreat: ${daysPrior}\nMedical certificate: ${medicalCert ? "yes" : "no"}\n\n` +
+        "This cancels the booking now, gives up their place and stages the refund letter."
+    );
+    if (!confirmed) return;
     setBusy("cancel");
     try {
       const res = await cancelCrmTripWithPolicy(
         activeTrip.id,
-        cancelDaysPrior,
-        cancelReason,
-        medicalCert,
-        "Kareena Islam"
+        daysPrior,
+        cancelReason.trim(),
+        medicalCert
       );
       setCancelResult(res);
       notifyDraftUpdate(
@@ -466,6 +508,11 @@ export function BillingFolioTab({
     }
   };
 
+  // A quote is not income yet, so it stays out of the money totals.
+  const bookedTrips = trips.filter(
+    (t) => !isCancelledTrip(t.status) && t.status !== "MEDICAL_FREEZE" && (!isQuotedTrip(t.status) || Number(t.paid_amount || 0) > 0)
+  );
+
   return (
     <div className="space-y-4">
       {/* Compact Guest Folio Selector + Summary Strip */}
@@ -474,17 +521,19 @@ export function BillingFolioTab({
           <div className="flex items-center gap-2 flex-wrap">
             <select
               value={activeTrip?.id || ""}
+              aria-label="Booking"
               onChange={(e) => handleSelectTrip(e.target.value)}
-              className="px-3 py-1.5 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[#2D3E35] font-semibold min-w-[260px]"
+              className="px-3 py-1.5 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[#2D3E35] font-semibold min-w-[260px] max-w-full"
             >
+              <option value="">Choose a booking</option>
               {trips.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.client_name} — {t.title} (${t.total_investment.toLocaleString()})
+                  {t.client_name}: {t.title}, {tripStatusLabel(t.status)} (${t.total_investment.toLocaleString()})
                 </option>
               ))}
             </select>
 
-            {activeTrip && remainingBal > 0 && (
+            {activeTrip && remainingBal > 0 && !isClosed && (
               <button
                 type="button"
                 disabled={busy === "quick_settle"}
@@ -492,7 +541,7 @@ export function BillingFolioTab({
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Settle ${remainingBal.toLocaleString()}</span>
+                <span>Record final ${remainingBal.toLocaleString()}</span>
               </button>
             )}
           </div>
@@ -502,16 +551,7 @@ export function BillingFolioTab({
               <button
                 type="button"
                 onClick={() => {
-                  if (activeTrip.client_id) {
-                    onInspectGuest(activeTrip.client_id);
-                  } else {
-                    const matched = clients.find(
-                      (c) =>
-                        c.email.toLowerCase() === activeTrip.client_email.toLowerCase() ||
-                        c.full_name.toLowerCase() === activeTrip.client_name.toLowerCase()
-                    );
-                    if (matched) onInspectGuest(matched.id);
-                  }
+                  if (activeTrip.client_id) onInspectGuest(activeTrip.client_id);
                 }}
                 className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] cursor-pointer"
               >
@@ -519,29 +559,9 @@ export function BillingFolioTab({
               </button>
             )}
             <button
-              onClick={() => {
-                if (!activeTrip) return;
-                printBillingFolio({
-                  trip_id: activeTrip.id,
-                  guest_name: activeTrip.client_name,
-                  destination: activeTrip.title || "Puerto Vallarta Sanctuary",
-                  currency: "USD",
-                  total_investment: activeTrip.total_investment,
-                  total_paid: activeTrip.paid_amount || 0,
-                  remaining_balance: Math.max(0, activeTrip.total_investment - (activeTrip.paid_amount || 0)),
-                  deposit_status: (activeTrip.paid_amount || 0) >= activeTrip.total_investment * 0.25 ? "PAID" : "PENDING",
-                  final_balance_status: (activeTrip.paid_amount || 0) >= activeTrip.total_investment ? "SETTLED" : "OPEN",
-                  transactions: [
-                    {
-                      date: new Date().toISOString().split("T")[0],
-                      description: "Direct Settlement Record",
-                      method: paymentMethod,
-                      amount: activeTrip.paid_amount || 0,
-                      reference: txRef || `SOV-${activeTrip.id.substring(0, 6)}`,
-                    },
-                  ],
-                });
-              }}
+              type="button"
+              disabled={!activeTrip || busy !== null}
+              onClick={handlePrintReceipt}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] cursor-pointer"
               title="Print itemized folio receipt"
             >
@@ -552,7 +572,6 @@ export function BillingFolioTab({
         </div>
 
         {/* Single-Row Folio Numbers + Concise Sub-Tabs */}
-        {activeTrip && (
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[#E5DDD0]/70 text-xs">
             <div className="flex flex-wrap items-center gap-4 text-[#5C6B5E]">
               <span>
@@ -565,7 +584,7 @@ export function BillingFolioTab({
                 Due <strong className="text-[#C07D63] font-mono">${remainingBal.toLocaleString()}</strong>
               </span>
               <span>
-                Est. Comm (14%) <strong className="text-emerald-800 font-mono">${Math.round(totalInv * 0.14).toLocaleString()}</strong>
+                Expected commission ({EXPECTED_COMMISSION_PCT}%) <strong className="text-emerald-800 font-mono">{usd(expectedCommission(totalInv))}</strong>
               </span>
             </div>
 
@@ -593,7 +612,6 @@ export function BillingFolioTab({
               ))}
             </div>
           </div>
-        )}
       </div>
 
       {billingMode === "payment" && (
@@ -640,11 +658,12 @@ export function BillingFolioTab({
                   </div>
                   <button
                     type="button"
-                    onClick={handleExportChargebackShield}
+                    onClick={handlePrintDisputeRecord}
+                    disabled={!activeTrip || busy !== null}
                     className="text-[10px] font-mono bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 px-2.5 py-1 rounded font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>Chargeback Defense Pack</span>
+                    <span>Print dispute record</span>
                   </button>
                 </div>
 
@@ -676,10 +695,10 @@ export function BillingFolioTab({
                         onChange={(e) => setCardBrand(e.target.value)}
                         className="w-full px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] font-semibold text-[#2D3E35]"
                       >
-                        <option value="American Express Centurion">American Express (Centurion / Plat)</option>
-                        <option value="Chase Sapphire Reserve">Chase Sapphire Reserve / Preferred</option>
-                        <option value="Visa Infinite">Visa Infinite / Signature</option>
-                        <option value="Mastercard World Elite">Mastercard World Elite</option>
+                        <option value="American Express">American Express</option>
+                        <option value="Visa">Visa</option>
+                        <option value="Mastercard">Mastercard</option>
+                        <option value="Discover">Discover</option>
                       </select>
                     </div>
                   </div>
@@ -692,6 +711,8 @@ export function BillingFolioTab({
                       <input
                         type="text"
                         maxLength={4}
+                        minLength={4}
+                        inputMode="numeric"
                         value={cardLast4}
                         onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, ""))}
                         className="w-full px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] font-mono font-bold text-[#2D3E35]"
@@ -716,14 +737,14 @@ export function BillingFolioTab({
                   {/* Authorization terms schedule */}
                   <div className="p-3 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] space-y-1.5 text-[11px]">
                     <div className="flex justify-between font-semibold text-[#2D3E35]">
-                      <span>30% Deposit Processed in VAX:</span>
+                      <span>Deposit still to record:</span>
                       <span className="font-bold text-emerald-800">
-                        ${(activeTrip?.deposit_amount || Math.round(totalInv * 0.3)).toLocaleString()} USD
+                        {usd(depositStillDue)} USD
                       </span>
                     </div>
                     <div className="flex justify-between font-semibold text-[#5C6B5E]">
-                      <span>70% Final Balance Due (60d Prior):</span>
-                      <span>${(activeTrip?.final_balance || Math.round(totalInv * 0.7)).toLocaleString()} USD</span>
+                      <span>Left to pay after that:</span>
+                      <span>{usd(roundCents(remainingBal - depositStillDue))} USD</span>
                     </div>
                   </div>
 
@@ -742,12 +763,14 @@ export function BillingFolioTab({
 
                   <button
                     type="submit"
-                    disabled={busy !== null || !activeTrip || !authConsentSigned}
+                    disabled={busy !== null || !activeTrip || !authConsentSigned || depositStillDue <= 0 || isClosed}
                     className="w-full py-2.5 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] text-[#FAF7F2] font-semibold transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {busy === "card_auth"
                       ? "Logging VAX Card Settlement..."
-                      : `Log Cleared VAX Card Deposit ($${(activeTrip?.deposit_amount || Math.round(totalInv * 0.3)).toLocaleString()} USD)`}
+                      : activeTrip && depositStillDue <= 0
+                      ? "The deposit is already recorded"
+                      : `Record ${usd(depositStillDue)} card deposit`}
                   </button>
                 </form>
               </div>
@@ -775,11 +798,11 @@ export function BillingFolioTab({
                         type="button"
                         onClick={() => {
                           setCurrency("USD");
-                          setFxAmount(Math.round(totalInv * 0.3));
+                          setFxAmount(depositStillDue);
                         }}
                         className="px-2 py-1 rounded text-[10px] font-semibold bg-white hover:bg-emerald-50 text-emerald-900 border border-emerald-300 transition-colors cursor-pointer"
                       >
-                        30% Deposit (${Math.round(totalInv * 0.3).toLocaleString()})
+                        Deposit still due ({usd(depositStillDue)})
                       </button>
                       <button
                         type="button"
@@ -790,16 +813,6 @@ export function BillingFolioTab({
                         className="px-2 py-1 rounded text-[10px] font-semibold bg-white hover:bg-blue-50 text-blue-900 border border-blue-300 transition-colors cursor-pointer"
                       >
                         Balance Due (${remainingBal.toLocaleString()})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurrency("USD");
-                          setFxAmount(totalInv);
-                        }}
-                        className="px-2 py-1 rounded text-[10px] font-semibold bg-white hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] transition-colors cursor-pointer"
-                      >
-                        Full Total (${totalInv.toLocaleString()})
                       </button>
                     </div>
                   )}
@@ -900,12 +913,14 @@ export function BillingFolioTab({
 
                   <button
                     type="submit"
-                    disabled={busy !== null || !activeTrip}
+                    disabled={busy !== null || !activeTrip || isClosed || convertedUsdPreview <= 0}
                     className="w-full py-2.5 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] text-[#FAF7F2] font-semibold transition-colors cursor-pointer disabled:opacity-50"
                   >
                     {busy === "payment"
                       ? "Recording Settlement..."
-                      : `Post $${convertedUsdPreview.toLocaleString()} USD to Trip Ledger`}
+                      : activeTrip
+                      ? `Record ${usd(convertedUsdPreview)} for ${activeTrip.client_name}`
+                      : "Choose a booking first"}
                   </button>
                 </form>
               </div>
@@ -948,11 +963,11 @@ export function BillingFolioTab({
                   </div>
                   <button
                     type="button"
-                    onClick={handleExportChargebackShield}
+                    onClick={handlePrintDisputeRecord}
                     className="w-full py-2 px-3 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-semibold flex items-center justify-center gap-1.5 text-xs cursor-pointer"
                   >
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
-                    <span>Export Defense Bundle</span>
+                    <span>Print dispute record</span>
                   </button>
                 </div>
               )}
@@ -988,7 +1003,7 @@ export function BillingFolioTab({
               <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">Guest 1 ({splitPctA}%)</label>
               <select
                 value={splitGuestAId}
-                onChange={(e) => setSplitGuestAId(e.target.value)}
+                onChange={(e) => handleSplitGuestAChange(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35]"
               >
                 <option value="">Select first guest…</option>
@@ -1011,7 +1026,7 @@ export function BillingFolioTab({
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">Suite Total (USD)</label>
+              <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">Suite total (USD){splitRoom ? `, ${splitRoom}` : ""}</label>
               <input
                 type="number"
                 min={100}
@@ -1074,7 +1089,7 @@ export function BillingFolioTab({
         <div className="bg-white p-4 rounded-xl border border-[#E5DDD0] space-y-4 animate-in fade-in text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E5DDD0]">
             <h3 className="font-serif text-base font-bold text-[#2D3E35]">
-              Commissions &amp; 60-Day Balances
+              Commissions and balances
             </h3>
             <div className="flex items-center gap-2">
               <button
@@ -1082,7 +1097,7 @@ export function BillingFolioTab({
                 onClick={() => {
                   if (activeTrip && !commClientName) {
                     setCommClientName(activeTrip.client_name);
-                    setCommGross(activeTrip.total_investment || 4850);
+                    setCommGross(activeTrip.total_investment);
                   }
                   setShowAddCommission((prev) => !prev);
                 }}
@@ -1090,48 +1105,23 @@ export function BillingFolioTab({
               >
                 {showAddCommission ? "Close" : "+ Log Commission"}
               </button>
-              <button
-                type="button"
-                disabled={busy === "batch_settle"}
-                onClick={async () => {
-                  setBusy("batch_settle");
-                  try {
-                    const res = await executeCopilotCrmAction({
-                      form_type: "batch_crm_update",
-                      action_type: "batch_crm_update",
-                      fields: { batch_operation: "settle all balances" },
-                    });
-                    notifyDraftUpdate(
-                      res.summary || "Auto-settled all open final balances across the cohort."
-                    );
-                    onRefresh();
-                  } finally {
-                    setBusy(null);
-                  }
-                }}
-                className="px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-semibold cursor-pointer disabled:opacity-50"
-              >
-                {busy === "batch_settle" ? "Settling…" : "Settle All Due"}
-              </button>
             </div>
           </div>
 
           {/* Compact Single-Row Commission Summary */}
           {(() => {
-            const activeTripsOnly = trips.filter(
-              (t) => !["CANCELLED", "MEDICAL_FREEZE"].includes((t.status || "").toUpperCase())
+            const grossTotal = roundCents(bookedTrips.reduce((sum, t) => sum + Number(t.total_investment || 0), 0));
+            const totalDue = roundCents(
+              bookedTrips.reduce((sum, t) => sum + Math.max(0, Number(t.total_investment || 0) - Number(t.paid_amount ?? 0)), 0)
             );
-            const grossTotal = activeTripsOnly.reduce((s, t) => s + Number(t.total_investment || 0), 0);
-            const totalPaid = activeTripsOnly.reduce((s, t) => s + Number(t.paid_amount ?? 0), 0);
-            const totalDue = Math.max(0, Math.round((grossTotal - totalPaid) * 100) / 100);
-            const totalComm14 = Math.round(grossTotal * 0.14 * 100) / 100;
-            const advisorNet90 = Math.round(totalComm14 * 0.9 * 100) / 100;
+            const commission = expectedCommission(grossTotal);
+            const advisorNet = roundCents((commission * ADVISOR_SPLIT_PCT) / 100);
             return (
               <div className="flex flex-wrap items-center gap-4 px-3 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#5C6B5E]">
-                <span>Gross <strong className="text-[#2D3E35] font-mono">${grossTotal.toLocaleString()}</strong></span>
+                <span>Booked, quotes left out <strong className="text-[#2D3E35] font-mono">${grossTotal.toLocaleString()}</strong></span>
                 <span>Due <strong className="text-[#C07D63] font-mono">${totalDue.toLocaleString()}</strong></span>
-                <span>14% Comm <strong className="text-emerald-800 font-mono">${totalComm14.toLocaleString()}</strong></span>
-                <span>Advisor (90%) <strong className="text-[#2D3E35] font-mono">${advisorNet90.toLocaleString()}</strong></span>
+                <span>Expected commission ({EXPECTED_COMMISSION_PCT}%) <strong className="text-emerald-800 font-mono">${commission.toLocaleString()}</strong></span>
+                <span>Advisor ({ADVISOR_SPLIT_PCT}%) <strong className="text-[#2D3E35] font-mono">${advisorNet.toLocaleString()}</strong></span>
               </div>
             );
           })()}
@@ -1142,18 +1132,24 @@ export function BillingFolioTab({
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!commClientName.trim()) return;
+                if (!(commGross > 0)) {
+                  onNotify("Notice: Enter the booking amount the commission is based on.");
+                  return;
+                }
+                // Only link the open booking when the entry is for that guest.
+                const commissionTrip = activeTrip?.client_name === commClientName.trim() ? activeTrip : undefined;
                 setBusy("add_commission");
                 try {
                   await createCrmCommission({
-                    trip_id: activeTrip?.id,
-                    sanctuary_slug: activeTrip?.sanctuary_slug || "puerto-vallarta-2027",
+                    trip_id: commissionTrip?.id,
+                    sanctuary_slug: commissionTrip?.sanctuary_slug || "not-linked",
                     client_name: commClientName.trim(),
                     vax_reservation_number: commVaxNo.trim() || undefined,
                     supplier_name: commSupplier.trim(),
                     gross_booking_amount: Number(commGross) || 0,
-                    commission_rate_pct: Number(commRate) || 12,
+                    commission_rate_pct: Number(commRate),
                     host_advisor: commHost,
-                    advisor_split_pct: Number(commSplit) || 90,
+                    advisor_split_pct: Number(commSplit),
                     supplier_deposit_due: commDepositDue || undefined,
                     rooming_list_due: commRoomingDue || undefined,
                     final_supplier_payment_due: commFinalDue || undefined,
@@ -1322,9 +1318,13 @@ export function BillingFolioTab({
                                 key={st}
                                 type="button"
                                 onClick={async () => {
-                                  await updateCrmCommission(ce.id, { status: st });
-                                  onNotify(`Commission for ${ce.client_name} marked ${st}.`);
-                                  await loadCommissions();
+                                  try {
+                                    await updateCrmCommission(ce.id, { status: st });
+                                    onNotify(`Commission for ${ce.client_name} marked ${st.toLowerCase()}.`);
+                                    await loadCommissions();
+                                  } catch (err) {
+                                    onNotify(`Notice: ${failureText(err, "The commission was not updated")}`);
+                                  }
                                 }}
                                 className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
                                   ce.status === st
@@ -1356,27 +1356,25 @@ export function BillingFolioTab({
                 <tr className="bg-[#FAF7F2] text-[#5C6B5E] border-b border-[#E5DDD0] text-[11px]">
                   <th className="py-2.5 px-3">Guest &amp; Package</th>
                   <th className="py-2.5 px-3 text-right">Package Gross</th>
-                  <th className="py-2.5 px-3 text-right">60-Day Balance Due</th>
-                  <th className="py-2.5 px-3 text-right">14.5% ALGV Comm</th>
-                  <th className="py-2.5 px-3 text-right">90% Advisor Net</th>
-                  <th className="py-2.5 px-3 text-center">Payout Status</th>
+                  <th className="py-2.5 px-3 text-right">Guest Still Owes</th>
+                  <th className="py-2.5 px-3 text-right">Expected ({EXPECTED_COMMISSION_PCT}%)</th>
+                  <th className="py-2.5 px-3 text-right">Advisor ({ADVISOR_SPLIT_PCT}%)</th>
+                  <th className="py-2.5 px-3 text-center">Guest Payment</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5DDD0]/70">
-                {trips
-                  .filter((t) => !["CANCELLED", "MEDICAL_FREEZE"].includes((t.status || "").toUpperCase()))
-                  .map((t) => {
+                {bookedTrips.map((t) => {
                   const inv = Number(t.total_investment || 0);
                   const paid = Number(t.paid_amount ?? 0);
                   const bal = Math.max(0, Math.round((inv - paid) * 100) / 100);
-                  const comm = Math.round(inv * 0.145 * 100) / 100;
-                  const net90 = Math.round(comm * 0.9 * 100) / 100;
+                  const comm = expectedCommission(inv);
+                  const net90 = roundCents((comm * ADVISOR_SPLIT_PCT) / 100);
                   return (
                     <tr key={t.id} className="hover:bg-[#FAF8F5]">
                       <td className="py-2.5 px-3">
                         <div className="font-bold text-[#2D3E35]">{t.client_name}</div>
                         <div className="text-[11px] text-[#5C6B5E] truncate max-w-xs">
-                          {t.room_tier} · {t.dates || "Jan 28–31, 2027"}
+                          {t.room_tier} · {t.dates || "No dates"}
                         </div>
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono font-semibold">
@@ -1403,7 +1401,7 @@ export function BillingFolioTab({
                               : "bg-amber-100 text-amber-900"
                           }`}
                         >
-                          {bal === 0 ? "VERIFIED FOR PAYOUT" : "AWAITING 70% BAL"}
+                          {bal === 0 ? "Paid in full" : "Balance due"}
                         </span>
                       </td>
                     </tr>
@@ -1422,28 +1420,27 @@ export function BillingFolioTab({
             <div className="flex items-center space-x-2">
               <AlertTriangle className="w-4 h-4 text-rose-700" />
               <h3 className="font-serif text-base font-bold text-rose-950">
-                Cancellation &amp; Refund Calculator
+                Cancel a booking
               </h3>
             </div>
-            <span className="text-[10px] font-mono bg-rose-50 text-rose-900 border border-rose-200 px-2 py-0.5 rounded font-bold">
-              Protected Policy Review
-            </span>
           </div>
 
           <p className="text-xs text-rose-900/80 bg-rose-50 p-3 rounded-lg border border-rose-200">
-            <strong>Important Operator Notice:</strong> This action evaluates statutory cancellation penalties based on days prior to departure and generates formal insurance documentation for claims.
+            <strong>This cancels the booking.</strong> The refund and credit depend on how long before the retreat the guest gave notice. Over 60 days: the deposit becomes credit, less a $500 fee, and the rest is refunded. 30 to 60 days: half of what was paid above the deposit is refunded, or all of it becomes credit with a medical certificate. Under 30 days: nothing is refunded.
           </p>
 
           <form onSubmit={handleCancellationPolicy} className="space-y-3.5 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[10px] font-semibold uppercase text-[#5C6B5E] mb-1">
-                  Days Prior to Departure
+                  Days before the retreat starts
                 </label>
                 <input
                   type="number"
                   value={cancelDaysPrior}
-                  onChange={(e) => setCancelDaysPrior(Number(e.target.value))}
+                  onChange={(e) => setCancelDaysPrior(e.target.value)}
+                  min={0}
+                  required
                   className="w-full px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] font-bold"
                 />
               </div>
@@ -1465,31 +1462,36 @@ export function BillingFolioTab({
 
             <div>
               <label className="block text-[10px] font-semibold uppercase text-[#5C6B5E] mb-1">
-                Clinical / Personal Cancellation Reason
+                Reason
               </label>
               <input
                 type="text"
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
+                required
                 className="w-full px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]"
               />
             </div>
 
             <button
               type="submit"
-              disabled={busy !== null || !activeTrip}
+              disabled={busy !== null || !activeTrip || isClosed}
               className="w-full py-2.5 rounded-lg bg-rose-800 hover:bg-rose-900 text-white font-semibold transition-colors cursor-pointer disabled:opacity-50"
             >
               {busy === "cancel"
-                ? "Calculating Forfeiture & Policy Tiers..."
-                : "Calculate Policy Tiers & Stage Insurance Dossier"}
+                ? "Cancelling..."
+                : !activeTrip
+                ? "Choose a booking first"
+                : isClosed
+                ? "This booking is already closed"
+                : `Cancel ${activeTrip.client_name}'s booking`}
             </button>
           </form>
 
           {cancelResult && (
             <div className="p-4 rounded-xl bg-rose-50/50 border border-rose-200 text-xs space-y-2 animate-in fade-in">
               <div className="font-bold text-rose-950 flex items-center justify-between">
-                <span>Policy Tier: {cancelResult.policy_tier}</span>
+                <span>Cancelled</span>
                 <span className="text-[10px] font-mono text-rose-800">Draft #{cancelResult.draft_id}</span>
               </div>
               <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">

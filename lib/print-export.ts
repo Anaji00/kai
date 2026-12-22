@@ -3,6 +3,9 @@
  * Generates styled, brand-accurate KAI Sanctuary HTML print documents in a dedicated window.
  */
 
+import { DIET_UNKNOWN, formatDay, usd } from "@/lib/crm-display";
+import type { CRMPaymentRecord } from "@/lib/sidecar-api";
+
 interface ManifestGuest {
   guest_name: string;
   room_tier?: string;
@@ -217,9 +220,9 @@ export function printCohortManifest(data: CohortPrintData): void {
       <tr>
         <td><strong>${idx + 1}</strong></td>
         <td><strong>${escHtml(g.guest_name)}</strong></td>
-        <td>${escHtml(g.room_tier || "Standard Ocean Pavilion")}</td>
-        <td>${g.flight ? `${escHtml(g.flight)} (${escHtml(g.arrival || "TBD")})` : "TBD"}</td>
-        <td>${escHtml(g.dietary_notes || "None")}</td>
+        <td>${escHtml(g.room_tier || "Not assigned")}</td>
+        <td>${g.flight ? `${escHtml(g.flight)} (${escHtml(g.arrival || "arrival time not on file")})` : "Not on file"}</td>
+        <td>${escHtml(g.dietary_notes || DIET_UNKNOWN)}</td>
         <td>${escHtml((g.clinical_flags || []).join(", ") || "None recorded")}</td>
       </tr>`
     )
@@ -256,7 +259,7 @@ export function printCohortManifest(data: CohortPrintData): void {
     <div class="summary-card">
       <h3 style="font-size: 14px; margin-bottom: 6px;">${escHtml(data.title)}</h3>
       <p style="font-size: 12px; color: #5C6B5E;">
-        Capacity: ${data.guests.length} / ${Number(data.capacity) || data.guests.length} Confirmed Guests • VIP Ground Logistics &amp; Dietary Protocols
+        Capacity: ${data.guests.length} / ${Number(data.capacity) || data.guests.length} guests
       </p>
     </div>
 
@@ -391,14 +394,14 @@ export function printGuestClinicalDossier(data: ClinicalDossierPrintData): void 
     <div class="summary-card">
       <h3 style="font-size: 14px; margin-bottom: 4px;">Guest: ${escHtml(data.client_name)}</h3>
       <p style="font-size: 11px; color: #5C6B5E;">
-        Sanctuary: ${escHtml(data.sanctuary)} • Room: ${escHtml(data.room_tier)} • Dietary: ${escHtml(data.dietary_notes || "Standard Anti-inflammatory")}
+        Sanctuary: ${escHtml(data.sanctuary)} • Room: ${escHtml(data.room_tier)} • Dietary: ${escHtml(data.dietary_notes || DIET_UNKNOWN)}
       </p>
       ${
         data.blocked_modalities.length > 0
           ? `<p style="margin-top: 8px; font-size: 11px; color: #CF1322; font-weight: 600;">
               Contraindicated / Blocked Modalities: ${escHtml(data.blocked_modalities.join(" • "))}
             </p>`
-          : `<p style="margin-top: 8px; font-size: 11px; color: #389E0D;">All standard somatic retreat modalities cleared.</p>`
+          : `<p style="margin-top: 8px; font-size: 11px; color: #389E0D;">No blocked activities found by the automatic check. This is not a medical clearance.</p>`
       }
     </div>
 
@@ -415,7 +418,7 @@ export function printGuestClinicalDossier(data: ClinicalDossierPrintData): void 
         </tr>
       </thead>
       <tbody>
-        ${findingsRows || "<tr><td colspan='4'>No acute contraindications flagged.</td></tr>"}
+        ${findingsRows || "<tr><td colspan='4'>Nothing flagged by the automatic check.</td></tr>"}
       </tbody>
     </table>
   `;
@@ -423,138 +426,74 @@ export function printGuestClinicalDossier(data: ClinicalDossierPrintData): void 
   openPrintWindow(`Clinical_Dossier_${data.client_name.replace(/\s+/g, "_")}`, body);
 }
 
-export interface ChargebackAuditData {
-  trip_id: string;
+export interface PaymentDisputeData {
+  trip_reference: string;
   client_name: string;
   client_email?: string;
-  billing_address?: string;
-  sanctuary_name: string;
+  retreat: string;
   dates: string;
   room_tier: string;
   total_investment: number;
-  deposit_authorized: number;
-  balance_scheduled: number;
-  card_brand: string;
-  card_last4: string;
-  auth_reference: string;
-  signed_timestamp: string;
-  e_signature: string;
-  itinerary_highlights?: string[];
+  total_paid: number;
+  payments: CRMPaymentRecord[];
+  itinerary: string[];
+  /** The guest's own signature event from the proposal page, when there is one. */
+  signature?: { signed_at: string; description: string } | null;
 }
 
-export function printChargebackDefenseBundle(data: ChargebackAuditData): void {
-  const highlights = (data.itinerary_highlights || [
-    "Dedicated Private SUV Gateway Airport Transfer & VIP Tarmac Escort",
-    "All-Inclusive Sanctuary Accommodations & Private Somatic Soaking Suite",
-    "Clinical 432Hz Sound Decompression & Autonomic Vagal Realignment",
-    "Daily Organic Seed-Oil-Free Blue Zone Gastronomy by Private Executive Chef",
-  ])
-    .map((item) => `<li style="margin-bottom: 4px;">${escHtml(item)}</li>`)
+/** Facts on file for a card dispute. It goes to a bank, so it states nothing the CRM has no record of. */
+export function printPaymentDisputeRecord(data: PaymentDisputeData): void {
+  const paymentRows = data.payments
+    .map(
+      (p) => `
+      <tr>
+        <td>${escHtml(formatDay(p.timestamp) || "No date")}</td>
+        <td>${escHtml(p.payment_method || "Not recorded")}</td>
+        <td><code>${escHtml(p.transaction_reference || "Not recorded")}</code></td>
+        <td style="text-align: right;">${escHtml(usd(p.amount))}</td>
+      </tr>`
+    )
     .join("");
+
+  const signatureHtml = data.signature
+    ? `<p>${escHtml(data.signature.description)}</p><p>Signed at: ${escHtml(data.signature.signed_at)}</p>`
+    : "<p><strong>No electronic signature on file for this booking.</strong> Attach the guest's signed authorization form.</p>";
+
+  const itineraryHtml =
+    data.itinerary.length > 0
+      ? `<ul style="padding-left: 20px;">${data.itinerary.map((item) => `<li>${escHtml(item)}</li>`).join("")}</ul>`
+      : "<p>No itinerary on file.</p>";
 
   const body = `
     <div class="header">
-      <div class="logo-seal">
-        <div class="seal-icon">🛡️</div>
-        <div>
-          <h1 class="brand-title">KAI Wellness Retreats &amp; Grand Travel</h1>
-          <p class="brand-subtitle">Merchant Chargeback Dispute Defense &amp; Evidence Bundle</p>
-        </div>
+      <div>
+        <h1 class="brand-title">KAI Wellness Retreats</h1>
+        <p class="brand-subtitle">Payment and booking record for a card dispute</p>
       </div>
-      <div style="text-align: right;">
-        <span class="badge badge-success">LEGALLY BINDING E-SIGNATURE</span>
-        <p style="font-size: 10px; margin-top: 4px; color: #5C6B5E;">Ref: <code>${escHtml(data.auth_reference)}</code></p>
-      </div>
+      <div style="text-align: right;">Booking: <code>${escHtml(data.trip_reference)}</code></div>
     </div>
-
-    <div class="summary-card" style="border-left: 4px solid #C07D63; background: #FAF7F2;">
-      <h3 style="font-size: 13px; font-weight: bold; margin-bottom: 4px; color: #2D3E35;">
-        DISPUTE CASE EXHIBIT A: TRANSACTION AUTHENTICITY &amp; AUTHORIZATION
-      </h3>
-      <p style="font-size: 11px; line-height: 1.6; color: #5C6B5E;">
-        This document serves as definitive proof that the guest, <strong>${escHtml(data.client_name)}</strong>,
-        voluntarily entered into an all-inclusive luxury sanctuary reservation agreement, acknowledged the non-refundable deposit terms,
-        and legally authorized offline settlement through host agency <strong>Grand Travel &amp; Cruise</strong> (via VAX VacationAccess / ALGV or bank wire).
-      </p>
+    <div class="summary-card">
+      <p><strong>Guest:</strong> ${escHtml(data.client_name)}${data.client_email ? ` (${escHtml(data.client_email)})` : ""}</p>
+      <p><strong>Retreat:</strong> ${escHtml(data.retreat)}, ${escHtml(data.dates)}</p>
+      <p><strong>Room:</strong> ${escHtml(data.room_tier || "Not assigned")}</p>
+      <p><strong>Total price:</strong> ${escHtml(usd(data.total_investment))} USD. <strong>Paid:</strong> ${escHtml(usd(data.total_paid))} USD.</p>
     </div>
-
-    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 16px 0;">
-      <div class="summary-card">
-        <h4 style="font-size: 11px; text-transform: uppercase; color: #5C6B5E; margin-bottom: 8px;">Cardholder &amp; Payment Provenance</h4>
-        <p style="font-size: 11px; margin: 3px 0;"><strong>Cardholder Name:</strong> ${escHtml(data.client_name)}</p>
-        <p style="font-size: 11px; margin: 3px 0;"><strong>Billing Location / ZIP:</strong> ${escHtml(data.billing_address || "On File")}</p>
-        <p style="font-size: 11px; margin: 3px 0;"><strong>Card Network &amp; Account:</strong> ${escHtml(data.card_brand)} ending in <code>*${escHtml(data.card_last4)}</code></p>
-        <p style="font-size: 11px; margin: 3px 0;"><strong>Transaction Auth Token:</strong> <code>${escHtml(data.auth_reference)}</code></p>
-        <p style="font-size: 11px; margin: 3px 0;"><strong>Authorization Signed At:</strong> ${escHtml(data.signed_timestamp)}</p>
-        <p style="font-size: 11px; margin: 3px 0;"><strong>Digital Signature Record:</strong> <span style="font-family: serif; font-style: italic; color: #C07D63;">${escHtml(data.e_signature || data.client_name)}</span></p>
-      </div>
-
-      <div class="summary-card">
-        <h4 style="font-size: 11px; text-transform: uppercase; color: #5C6B5E; margin-bottom: 8px;">Itinerary Binding &amp; Suite Allocation</h4>
-        <p style="font-size: 11px; margin: 3px 0;"><strong>Sanctuary Cohort:</strong> ${escHtml(data.sanctuary_name)}</p>
-        <p style="font-size: 11px; margin: 3px 0;"><strong>Reserved Cohort Dates:</strong> ${escHtml(data.dates)}</p>
-        <p style="font-size: 11px; margin: 3px 0;"><strong>Allocated Room Tier:</strong> ${escHtml(data.room_tier)}</p>
-        <p style="font-size: 11px; margin: 3px 0;"><strong>Total Stay Investment:</strong> $${Number(data.total_investment || 0).toLocaleString()} USD</p>
-        <p style="font-size: 11px; margin: 3px 0; color: #237804;"><strong>30% Authorized Deposit:</strong> $${Number(data.deposit_authorized || 0).toLocaleString()} USD</p>
-        <p style="font-size: 11px; margin: 3px 0;"><strong>70% Scheduled Final Balance:</strong> $${Number(data.balance_scheduled || 0).toLocaleString()} USD</p>
-      </div>
-    </div>
-
-    <h4 style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; color: #2D3E35; margin: 16px 0 8px;">
-      EXHIBIT B: INCLUSIONS &amp; RESERVED BESPOKE VALUE DELIVERED
-    </h4>
-    <div class="summary-card" style="padding: 12px 16px;">
-      <ul style="font-size: 11px; color: #5C6B5E; line-height: 1.6; padding-left: 20px;">
-        ${highlights}
-      </ul>
-    </div>
-
-    <h4 style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; color: #2D3E35; margin: 16px 0 8px;">
-      EXHIBIT C: AGREED 3-TIER CANCELLATION SCHEDULE &amp; NO-CHARGEBACK WAIVER
-    </h4>
+    <h4>Payments recorded</h4>
     <table>
-      <thead>
-        <tr>
-          <th>Cancellation Window</th>
-          <th>Cash Refund</th>
-          <th>Concierge Sanctuary Credit</th>
-          <th>Non-Refundable Forfeiture</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td><strong>&gt; 60 Days Prior to Arrival</strong></td>
-          <td>70% of Total Investment</td>
-          <td>30% (Full Deposit Retained as 12-Mo Credit)</td>
-          <td>0% Penalty</td>
-        </tr>
-        <tr>
-          <td><strong>30 – 60 Days Prior to Arrival</strong></td>
-          <td>0% Cash Refund</td>
-          <td>50% Concierge Re-booking Credit</td>
-          <td>50% Retained for Villa &amp; Private Chef Commitments</td>
-        </tr>
-        <tr>
-          <td><strong>&lt; 30 Days Prior to Arrival</strong></td>
-          <td>0% Cash Refund</td>
-          <td>0% Credit (100% Operational Forfeiture)</td>
-          <td>100% Forfeiture (Non-refundable / Non-transferable)</td>
-        </tr>
-      </tbody>
+      <thead><tr><th>Date</th><th>Method</th><th>Reference</th><th style="text-align: right;">Amount (USD)</th></tr></thead>
+      <tbody>${paymentRows || "<tr><td colspan='4'>No payments recorded.</td></tr>"}</tbody>
     </table>
-
-    <div class="summary-card" style="margin-top: 16px; font-size: 10px; line-height: 1.6; color: #5C6B5E; border: 1px dashed #E5DDD0;">
-      <p>
-        <strong>MERCHANT &amp; HOST AGENCY REPRESENTATION:</strong>
-        The guest explicitly certified at the moment of signing:
-        <em>"I hereby approve this KAI Wellness Retreats proposal and acknowledge the 30% non-refundable deposit terms and 70% balance schedule processed offline through host agency Grand Travel &amp; Cruise via VAX VacationAccess or bank wire.
-        I agree to the luxury cancellation schedule above for voluntary cancellations."</em>
-        This signed agreement and offline VAX / wire settlement audit trail comply with travel agency merchant dispute standards.
-      </p>
+    <h4>Guest agreement</h4>
+    <div class="summary-card">${signatureHtml}</div>
+    <h4>Itinerary on file</h4>
+    <div class="summary-card">${itineraryHtml}</div>
+    <h4>Attach before sending</h4>
+    <div class="summary-card">
+      <p>The cancellation terms the guest accepted, the VAX or wire confirmation, and messages with the guest.</p>
     </div>
   `;
 
-  openPrintWindow(`Chargeback_Defense_Bundle_${data.client_name.replace(/\s+/g, "_")}`, body);
+  openPrintWindow(`Dispute_Record_${data.client_name.replace(/\s+/g, "_")}`, body);
 }
 
 /**
@@ -586,10 +525,10 @@ export function printResortRoomingList(data: {
         <td>${idx + 1}</td>
         <td><strong>${escHtml(r.legalName)}</strong><br/><span style="color:#5C6B5E;font-size:10px;">${escHtml(r.email)}</span></td>
         <td>${escHtml(r.roomTier)}${r.roomNumber ? ` <span class="badge">${escHtml(r.roomNumber)}</span>` : ""}</td>
-        <td>${escHtml(r.companionName || "Single / Solo")}</td>
+        <td>${escHtml(r.companionName || "None on file")}</td>
         <td>${escHtml(r.checkIn || data.dates)}${r.checkOut ? ` – ${escHtml(r.checkOut)}` : ""}</td>
-        <td>${escHtml(r.flightDetails || "TBA")}</td>
-        <td>${escHtml(r.dietaryNotes || "Standard")}</td>
+        <td>${escHtml(r.flightDetails || "Not on file")}</td>
+        <td>${escHtml(r.dietaryNotes || DIET_UNKNOWN)}</td>
         <td>${escHtml(r.waiverStatus || "Pending")} · ${r.readinessScore ?? 0}%</td>
       </tr>
     `
@@ -604,7 +543,7 @@ export function printResortRoomingList(data: {
       </div>
       <div style="text-align:right;font-size:11px;color:#5C6B5E;">
         <strong>Grand Travel &amp; Cruise • KAI Wellness Retreats</strong><br/>
-        Group Desk Ref: ${escHtml(data.groupCode || "KAI-GROUP-BLOCK")}<br/>
+        Group Desk Ref: ${escHtml(data.groupCode || "Not on file")}<br/>
         Total Guests: ${data.rows.length}
       </div>
     </div>

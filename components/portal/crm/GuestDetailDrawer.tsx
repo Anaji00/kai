@@ -43,6 +43,42 @@ import {
   guestDocumentDownloadUrl,
   UploadedGuestDocument,
 } from "@/lib/sidecar-api";
+import {
+  DIET_UNKNOWN,
+  addDays,
+  flightLabel,
+  formatDay,
+  holdsPlace,
+  isCancelledTrip,
+  medicalStatusLabel,
+  officeToday,
+  passportLabel,
+  passportNeedsAction,
+  realEmail,
+  tripStatusLabel,
+  usd,
+  waiverStatusLabel,
+  whatsAppLink,
+} from "@/lib/crm-display";
+
+type TimelineFilter = "ALL" | "CONTACT" | "HEALTH" | "OTHER";
+
+const TIMELINE_FILTERS: Array<[TimelineFilter, string]> = [
+  ["ALL", "All"],
+  ["CONTACT", "Calls and messages"],
+  ["HEALTH", "Health"],
+  ["OTHER", "Trips, payments, notes"],
+];
+
+const CONTACT_CATEGORIES = new Set(["CALL", "WHATSAPP", "EMAIL", "SMS", "MEETING"]);
+
+function timelineGroup(category: string): TimelineFilter {
+  const code = (category || "").toUpperCase();
+  if (CONTACT_CATEGORIES.has(code)) return "CONTACT";
+  return code === "CLINICAL" ? "HEALTH" : "OTHER";
+}
+
+const failureText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
 interface GuestDetailDrawerProps {
   detail: CRMClientDetailResponse;
@@ -67,10 +103,18 @@ export function GuestDetailDrawer({
   onRefreshData,
   onInspectTrip,
 }: GuestDetailDrawerProps) {
-  const { client, trips, activities: initialActivities = [] } = detail;
+  const { client, trips, history, activities: initialActivities = [] } = detail;
+  const today = officeToday();
+  const upcomingTrips = trips
+    .filter((t) => holdsPlace(t.status) && (!t.ends_on || t.ends_on >= today))
+    .sort((a, b) => (a.starts_on || "9999").localeCompare(b.starts_on || "9999"));
+  const nextTrip = upcomingTrips[0];
+  const guestEmail = realEmail(client.email);
 
   // Active drawer tab
   const [activeDrawerTab, setActiveDrawerTab] = useState<"overview" | "activity" | "reservations">("overview");
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("ALL");
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Local state for optimistic updates
   const [waiverStatus, setWaiverStatus] = useState<string>(client.waiver_status || "PENDING");
@@ -99,13 +143,14 @@ export function GuestDetailDrawer({
   }, [client.id, client.waiver_status, client.medical_clearance_status, client.companion_name, client.uploaded_documents, detail.activities]);
 
   const handleVerifyDocument = async (docId: string) => {
+    setSaveError(null);
     setVerifyingDocId(docId);
     try {
       const res = await verifyGuestDocument(client.id, docId, "VERIFIED");
       setUploadedDocs(res.uploaded_documents || []);
       onRefreshData?.();
     } catch (err) {
-      console.error("Failed to verify document:", err);
+      setSaveError(failureText(err, "The document was not marked as verified."));
     } finally {
       setVerifyingDocId(null);
     }
@@ -119,14 +164,17 @@ export function GuestDetailDrawer({
   const [guestTasks, setGuestTasks] = useState<CRMAdvisorTaskItem[]>([]);
   const [showAddTaskForm, setShowAddTaskForm] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
-  const [newTaskDue, setNewTaskDue] = useState(new Date().toISOString().slice(0, 10));
+  const [newTaskDue, setNewTaskDue] = useState(officeToday);
   const [newTaskAssignee, setNewTaskAssignee] = useState("Kareena Islam");
   const [savingTask, setSavingTask] = useState(false);
 
   React.useEffect(() => {
     fetchCrmTasks({ client_id: client.id })
       .then((rows) => setGuestTasks(rows))
-      .catch(() => setGuestTasks([]));
+      .catch(() => {
+        setGuestTasks([]);
+        setSaveError("Could not load this guest's tasks.");
+      });
   }, [client.id]);
 
   const handleAddGuestTask = async (e: React.FormEvent) => {
@@ -137,61 +185,77 @@ export function GuestDetailDrawer({
       const res = await createCrmTask({
         client_id: client.id,
         client_name: client.full_name,
-        trip_id: trips[0]?.id,
+        trip_id: nextTrip?.id,
         title: newTaskTitle.trim(),
         due_date: newTaskDue || undefined,
         assigned_to: newTaskAssignee,
       });
       setGuestTasks((prev) => [res.task, ...prev]);
       setNewTaskTitle("");
+      setShowAddTaskForm(false);
       onRefreshData?.();
+    } catch (err) {
+      setSaveError(failureText(err, "The task was not saved."));
     } finally {
       setSavingTask(false);
     }
   };
 
-  // Toggle Liability Waiver Status
   const handleToggleWaiver = async () => {
-    const nextStatus = waiverStatus === "SIGNED" ? "PENDING" : "SIGNED";
-    setWaiverStatus(nextStatus);
+    const isSigned = waiverStatus === "SIGNED";
+    const question = isSigned
+      ? `Mark ${client.full_name}'s waiver as not signed?`
+      : `Mark ${client.full_name}'s waiver as signed? Only do this if you have the signed copy.`;
+    if (!window.confirm(question)) return;
     setComplianceSaving(true);
+    setSaveError(null);
     try {
-      await updateCrmClientCompliance(client.id, { waiver_status: nextStatus as any });
+      const next = isSigned ? "PENDING" : "SIGNED";
+      await updateCrmClientCompliance(client.id, { waiver_status: next });
+      setWaiverStatus(next);
       onRefreshData?.();
     } catch (err) {
-      console.error("Failed to update waiver status:", err);
-      setWaiverStatus(waiverStatus);
+      setSaveError(failureText(err, "The waiver status was not changed."));
     } finally {
       setComplianceSaving(false);
     }
   };
 
-  // Toggle Medical Clearance Status
   const handleToggleMedical = async () => {
-    const nextStatus = medicalStatus === "CLEARED" ? "PENDING_REVIEW" : "CLEARED";
-    setMedicalStatus(nextStatus);
+    const isCleared = medicalStatus === "CLEARED";
+    const question = isCleared
+      ? `Send ${client.full_name} back to medical review?`
+      : `${client.full_name} is marked "${medicalStatusLabel(medicalStatus)}".\n\nClear them to travel? Only do this after a nurse has reviewed their health notes.`;
+    if (!window.confirm(question)) return;
     setComplianceSaving(true);
+    setSaveError(null);
     try {
-      await updateCrmClientCompliance(client.id, { medical_clearance_status: nextStatus as any });
+      const next = isCleared ? "PENDING_REVIEW" : "CLEARED";
+      await updateCrmClientCompliance(client.id, { medical_clearance_status: next });
+      setMedicalStatus(next);
       onRefreshData?.();
     } catch (err) {
-      console.error("Failed to update medical clearance status:", err);
-      setMedicalStatus(medicalStatus);
+      setSaveError(failureText(err, "The medical status was not changed."));
     } finally {
       setComplianceSaving(false);
     }
   };
 
-  // Save Companion Link
   const handleSaveCompanion = async () => {
     const clean = companionInput.trim();
-    setCompanionName(clean);
-    setEditingCompanion(false);
+    if (clean === companionName) {
+      setEditingCompanion(false);
+      return;
+    }
+    setSaveError(null);
     try {
-      await updateCrmClientCompliance(client.id, { companion_name: clean || undefined });
+      // The old id would open the previous companion under the new name.
+      await updateCrmClient(client.id, { companion_name: clean || null, companion_id: null });
+      setCompanionName(clean);
+      setEditingCompanion(false);
       onRefreshData?.();
     } catch (err) {
-      console.error("Failed to link companion:", err);
+      setSaveError(failureText(err, "The companion was not saved."));
     }
   };
 
@@ -203,30 +267,14 @@ export function GuestDetailDrawer({
     const summaryText = logSummary.trim();
     setIsLogging(true);
 
-    // Optimistic UI insertion
-    const optimisticItem: CRMActivityItem = {
-      id: `act_opt_${Date.now()}`,
-      category: logCategory,
-      summary: summaryText,
-      details: "",
-      operator_name: "Kareena Islam",
-      timestamp: new Date().toISOString(),
-    };
-    setActivities((prev) => [optimisticItem, ...prev]);
-    setLogSummary("");
-
+    setSaveError(null);
     try {
-      const res = await logCrmClientActivity(client.id, {
-        category: logCategory,
-        summary: summaryText,
-        operator_name: "Kareena Islam",
-      });
-      if (res?.activity) {
-        setActivities((prev) => [res.activity, ...prev.filter((a) => a.id !== optimisticItem.id)]);
-      }
+      const res = await logCrmClientActivity(client.id, { category: logCategory, summary: summaryText });
+      setActivities((prev) => [res.activity, ...prev]);
+      setLogSummary("");
       onRefreshData?.();
     } catch (err) {
-      console.error("Failed to log activity:", err);
+      setSaveError(failureText(err, "The note was not saved. Your text is still in the box."));
     } finally {
       setIsLogging(false);
     }
@@ -234,47 +282,42 @@ export function GuestDetailDrawer({
 
   // 1-Click Copy Concierge Briefing
   const handleCopyBriefing = () => {
-    const cleanPhone = client.phone || "Not on file";
-    const primaryTrip = trips[0];
-    const sanctuaryTitle = primaryTrip?.title || "KAI Wellness Retreat";
-    const villaRoom = primaryTrip?.room_tier || "Villa Suite";
-    const flightInfo = primaryTrip?.smart_flight?.airline
-      ? `${primaryTrip.smart_flight.airline} ${primaryTrip.smart_flight.flight_number || ""} (ETA: ${primaryTrip.smart_flight.arrival_time || "TBA"})`
-      : primaryTrip?.flight_details || "Awaiting Flight Details";
-    const dietary = client.dietary_requirements || client.health_notes || "Standard organic menu";
-
+    const flight = nextTrip ? flightLabel(nextTrip) : "";
+    const arrival = nextTrip?.smart_flight?.arrival_time;
     const text = [
-      `KAI CONCIERGE BRIEFING`,
+      "KAI GUEST BRIEFING",
       `Guest: ${client.full_name}`,
-      `Contact ID: ${client.crm_contact_id}`,
-      `Phone: ${cleanPhone}`,
-      `Email: ${client.email}`,
-      `Sanctuary: ${sanctuaryTitle} (${primaryTrip?.dates || "Dates TBA"})`,
-      `Accommodations: ${villaRoom}`,
-      `Flight & Transfer: ${flightInfo}`,
-      `Dietary & Health: ${dietary}`,
-      `Legal Waiver: ${waiverStatus}`,
-      `Clinical Clearance: ${medicalStatus}`,
-      companionName ? `Traveling Companion: ${companionName}` : null,
+      `Phone: ${client.phone || "Not on file"}`,
+      `Email: ${guestEmail || "Not on file"}`,
+      nextTrip ? `Retreat: ${nextTrip.title} (${nextTrip.dates})` : "Retreat: No upcoming trip",
+      nextTrip && `Room: ${nextTrip.room_tier || "Not assigned"}`,
+      nextTrip && `Flight: ${flight ? `${flight}${arrival ? `, arrives ${arrival}` : ""}` : "Not on file"}`,
+      `Allergies and diet: ${client.dietary_requirements || DIET_UNKNOWN}`,
+      `Health notes: ${client.health_notes || "None on file"}`,
+      `Waiver: ${waiverStatusLabel(waiverStatus)}`,
+      `Medical clearance: ${medicalStatusLabel(medicalStatus)}`,
+      companionName && `Traveling with: ${companionName}`,
     ]
       .filter(Boolean)
       .join("\n");
 
-    navigator.clipboard.writeText(text);
-    setBriefingCopied(true);
-    setTimeout(() => setBriefingCopied(false), 2200);
+    navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setBriefingCopied(true);
+        setTimeout(() => setBriefingCopied(false), 2200);
+      })
+      .catch(() => setSaveError("The browser blocked the clipboard, so the briefing was not copied."));
   };
 
-  // WhatsApp Web URL helper with warm pre-filled greeting (normalize 10-digit US numbers with leading '1')
-  const rawPhoneDigits = (client.phone || "").replace(/[^0-9]/g, "");
-  const cleanPhoneDigits = rawPhoneDigits.length === 10 ? `1${rawPhoneDigits}` : rawPhoneDigits;
   const firstName = (client.full_name || "there").split(" ")[0];
-  const primaryRetreatName = trips[0]?.title || "your upcoming KAI Wellness Retreat";
-  const whatsAppUrl = cleanPhoneDigits
-    ? `https://wa.me/${cleanPhoneDigits}?text=${encodeURIComponent(
-        `Hi ${firstName}, this is Kareena from KAI Wellness Retreats checking in regarding ${primaryRetreatName}.`
-      )}`
-    : null;
+  const whatsAppUrl = whatsAppLink(
+    client.phone,
+    `Hi ${firstName}, this is KAI Wellness Retreats checking in${nextTrip ? ` about ${nextTrip.title}` : ""}.`
+  );
+
+  const shownActivities =
+    timelineFilter === "ALL" ? activities : activities.filter((a) => timelineGroup(a.category) === timelineFilter);
 
   // 0-hop inline private advisor notes
   const [inlineNotes, setInlineNotes] = useState<string>((client as any).notes || "");
@@ -287,11 +330,14 @@ export function GuestDetailDrawer({
 
   const handleSaveInlineNotes = async () => {
     setNotesSaving(true);
+    setSaveError(null);
     try {
       await updateCrmClient(client.id, { notes: inlineNotes });
       setNotesSavedToast(true);
       setTimeout(() => setNotesSavedToast(false), 2000);
       onRefreshData?.();
+    } catch (err) {
+      setSaveError(failureText(err, "The notes were not saved. Your text is still in the box."));
     } finally {
       setNotesSaving(false);
     }
@@ -318,7 +364,7 @@ export function GuestDetailDrawer({
                 </h3>
                 <div className="flex items-center gap-2 mt-0.5">
                   <span className="text-xs text-[#5C6B5E] truncate">
-                    {client.email}{client.phone ? ` · ${client.phone}` : ""}
+                    {guestEmail || "No email on file"}{client.phone ? ` · ${client.phone}` : ""}
                   </span>
                   {complianceSaving && (
                     <span className="inline-flex items-center gap-1 text-[10px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
@@ -425,8 +471,31 @@ export function GuestDetailDrawer({
         {/* Scrollable Drawer Body */}
         <div className="flex-1 p-5 overflow-y-auto space-y-4 text-xs">
           {/* TAB 1: OVERVIEW */}
+          {saveError && (
+            <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-900 flex items-start justify-between gap-2">
+              <span>{saveError}</span>
+              <button type="button" onClick={() => setSaveError(null)} aria-label="Dismiss" className="cursor-pointer">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           {activeDrawerTab === "overview" && (
             <div className="space-y-3.5">
+              {history && (
+                <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    ["Last contacted", formatDay(history.last_contacted_at) || "Never logged"],
+                    ["Last traveled", formatDay(history.last_travelled_on) || "Not yet"],
+                    ["Next trip", formatDay(history.next_trip_on) || "None booked"],
+                    ["Guest since", formatDay(history.guest_since) || "Unknown"],
+                  ].map(([label, value]) => (
+                    <div key={label} className="p-2.5 rounded-xl bg-white border border-[#E5DDD0]">
+                      <dt className="text-[10px] text-[#5C6B5E]">{label}</dt>
+                      <dd className="font-semibold text-[#2D3E35] mt-0.5">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
               {/* Compact 1-Click Compliance Toggles */}
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -443,7 +512,7 @@ export function GuestDetailDrawer({
                   ) : (
                     <AlertCircle className="w-3.5 h-3.5 text-amber-700" />
                   )}
-                  <span>Waiver: {waiverStatus === "SIGNED" ? "Signed" : "Pending"}</span>
+                  <span>Waiver: {waiverStatusLabel(waiverStatus)}</span>
                 </button>
 
                 <button
@@ -460,7 +529,7 @@ export function GuestDetailDrawer({
                   ) : (
                     <AlertCircle className="w-3.5 h-3.5 text-amber-700" />
                   )}
-                  <span>Medical: {medicalStatus === "CLEARED" ? "Cleared" : "Needs Review"}</span>
+                  <span>Medical: {medicalStatusLabel(medicalStatus)}</span>
                 </button>
               </div>
 
@@ -468,7 +537,7 @@ export function GuestDetailDrawer({
               <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] grid grid-cols-2 gap-3">
                 <div>
                   <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold">Email</span>
-                  <div className="font-semibold text-[#2D3E35] truncate mt-0.5">{client.email}</div>
+                  <div className="font-semibold text-[#2D3E35] truncate mt-0.5">{guestEmail || "Not on file"}</div>
                 </div>
                 <div>
                   <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold">Phone</span>
@@ -480,9 +549,9 @@ export function GuestDetailDrawer({
                 </div>
                 <div>
                   <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold">Passport</span>
-                  <div className="font-semibold text-[#2D3E35] mt-0.5">
-                    {client.passport_valid_6mo ? "Valid 6mo+" : "Needs Renewal"}
-                    {client.passport_expiry ? ` · ${client.passport_expiry}` : ""}
+                  <div className={`font-semibold mt-0.5 ${passportNeedsAction(client.passport_status) ? "text-rose-800" : "text-[#2D3E35]"}`}>
+                    {passportLabel(client.passport_status)}
+                    {client.passport_expiry ? ` · ${formatDay(client.passport_expiry)}` : ""}
                   </div>
                 </div>
               </div>
@@ -556,7 +625,7 @@ export function GuestDetailDrawer({
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span className="text-[11px] font-semibold text-[#2D3E35] capitalize">
-                                {doc.doc_type.replace("_", " ")}
+                                {doc.doc_type.replace(/_/g, " ")}
                               </span>
                               <span
                                 className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${
@@ -602,9 +671,16 @@ export function GuestDetailDrawer({
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B5E] block">
                   Dietary &amp; Health Notes
                 </span>
-                <div className="text-xs text-[#2D3E35] leading-relaxed">
-                  {client.dietary_requirements || client.health_notes || "No restrictions noted."}
-                </div>
+                <dl className="text-xs text-[#2D3E35] leading-relaxed space-y-1">
+                  <div>
+                    <dt className="inline font-semibold">Diet and allergies: </dt>
+                    <dd className={`inline ${client.dietary_requirements ? "" : "text-amber-900"}`}>{client.dietary_requirements || DIET_UNKNOWN}</dd>
+                  </div>
+                  <div>
+                    <dt className="inline font-semibold">Health: </dt>
+                    <dd className="inline whitespace-pre-line">{client.health_notes || "None on file"}</dd>
+                  </div>
+                </dl>
                 {client.tags && client.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1 pt-1">
                     {client.tags.map((t) => (
@@ -699,10 +775,7 @@ export function GuestDetailDrawer({
 
                 {showAddTaskForm && (
                   <form
-                    onSubmit={async (e) => {
-                      await handleAddGuestTask(e);
-                      setShowAddTaskForm(false);
-                    }}
+                    onSubmit={handleAddGuestTask}
                     className="flex flex-wrap items-center gap-1.5"
                   >
                     <input
@@ -714,10 +787,24 @@ export function GuestDetailDrawer({
                     />
                     <input
                       type="date"
+                      aria-label="Due date"
                       value={newTaskDue}
                       onChange={(e) => setNewTaskDue(e.target.value)}
                       className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[11px]"
                     />
+                    {[
+                      ["Tomorrow", 1],
+                      ["1 week", 7],
+                    ].map(([label, days]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => setNewTaskDue(addDays(today, Number(days)))}
+                        className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] text-[11px] text-[#5C6B5E] hover:text-[#2D3E35] cursor-pointer"
+                      >
+                        {label}
+                      </button>
+                    ))}
                     <select
                       value={newTaskAssignee}
                       onChange={(e) => setNewTaskAssignee(e.target.value)}
@@ -737,11 +824,11 @@ export function GuestDetailDrawer({
                 )}
 
                 {guestTasks.length === 0 && !showAddTaskForm ? (
-                  <p className="text-[11px] text-[#5C6B5E]">No open tasks.</p>
+                  <p className="text-[11px] text-[#5C6B5E]">No tasks yet.</p>
                 ) : (
                   guestTasks.length > 0 && (
                     <div className="space-y-1.5">
-                      {guestTasks.slice(0, 5).map((task) => (
+                      {guestTasks.map((task) => (
                         <div
                           key={task.id}
                           className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0]"
@@ -749,16 +836,21 @@ export function GuestDetailDrawer({
                           <div className={task.status === "DONE" ? "line-through opacity-60" : ""}>
                             <div className="font-semibold text-[#2D3E35]">{task.title}</div>
                             <div className="text-[10px] text-[#5C6B5E]">
-                              {task.assigned_to} · Due {task.due_date || "—"}
+                              {task.assigned_to} · {task.due_date ? `Due ${formatDay(task.due_date)}` : "No due date"}
                             </div>
                           </div>
                           <button
                             type="button"
                             onClick={async () => {
                               const nextStatus = task.status === "DONE" ? "OPEN" : "DONE";
-                              const res = await updateCrmTask(task.id, { status: nextStatus });
-                              setGuestTasks((prev) => prev.map((x) => (x.id === task.id ? res.task : x)));
-                              onRefreshData?.();
+                              setSaveError(null);
+                              try {
+                                const res = await updateCrmTask(task.id, { status: nextStatus });
+                                setGuestTasks((prev) => prev.map((x) => (x.id === task.id ? res.task : x)));
+                                onRefreshData?.();
+                              } catch (err) {
+                                setSaveError(failureText(err, "The task was not updated."));
+                              }
                             }}
                             className={`px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
                               task.status === "DONE"
@@ -788,7 +880,6 @@ export function GuestDetailDrawer({
                   <span className="font-bold text-xs uppercase tracking-wider text-[#2D3E35]">
                     Quick Activity Logger
                   </span>
-                  <span className="text-[10px] text-[#5C6B5E]">Staff: Kareena Islam</span>
                 </div>
 
                 {/* Channel Selector Pills */}
@@ -853,6 +944,7 @@ export function GuestDetailDrawer({
                     value={logSummary}
                     onChange={(e) => setLogSummary(e.target.value)}
                     placeholder="Type update and press Enter to log..."
+                    maxLength={160}
                     className="flex-1 px-3 py-2 text-xs rounded-lg border border-[#E5DDD0] focus:outline-none focus:ring-1 focus:ring-[#2D3E35] bg-[#FAF7F2]"
                   />
                   <button
@@ -873,16 +965,34 @@ export function GuestDetailDrawer({
               {/* Chronological Activity Feed */}
               <div className="space-y-3">
                 <span className="font-bold text-xs uppercase tracking-wider text-[#2D3E35] block">
-                  Interaction History &amp; Milestones ({activities.length})
+                  History
                 </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {TIMELINE_FILTERS.map(([key, label]) => {
+                    const count = key === "ALL" ? activities.length : activities.filter((a) => timelineGroup(a.category) === key).length;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={timelineFilter === key}
+                        onClick={() => setTimelineFilter(key)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                          timelineFilter === key ? "bg-[#2D3E35] text-white border-[#2D3E35]" : "bg-white text-[#5C6B5E] border-[#E5DDD0]"
+                        }`}
+                      >
+                        {label} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
 
-                {activities.length === 0 ? (
+                {shownActivities.length === 0 ? (
                   <div className="p-6 text-center rounded-xl bg-white border border-[#E5DDD0] text-[#5C6B5E] text-xs">
-                    No activity notes logged yet for this guest. Use the bar above to log calls or notes.
+                    {activities.length === 0 ? "Nothing logged yet. Use the box above to log a call or note." : "Nothing of this kind yet."}
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    {activities.map((act) => {
+                    {shownActivities.map((act) => {
                       const isCall = act.category === "CALL";
                       const isWA = act.category === "WHATSAPP";
                       const isClinical = act.category === "CLINICAL";
@@ -894,10 +1004,11 @@ export function GuestDetailDrawer({
                         ? new Date(act.timestamp).toLocaleString("en-US", {
                             month: "short",
                             day: "numeric",
+                            year: "numeric",
                             hour: "numeric",
                             minute: "2-digit",
                           })
-                        : "Recent";
+                        : "No date";
 
                       return (
                         <div
@@ -949,7 +1060,7 @@ export function GuestDetailDrawer({
                           )}
 
                           <div className="flex items-center justify-between pl-7 pt-1 text-[10px] text-[#5C6B5E]/80">
-                            <span>Logged by {act.operator_name || "Kareena Islam"}</span>
+                            <span>{act.operator_name ? `By ${act.operator_name}` : ""}</span>
                             {act.trip_title && (
                               <span className="font-semibold text-[#2D3E35]">{act.trip_title}</span>
                             )}
@@ -970,7 +1081,7 @@ export function GuestDetailDrawer({
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-xs uppercase tracking-wider text-[#2D3E35]">
-                  Active Reservations ({trips.length})
+                  Trips ({trips.length})
                 </span>
                 <button
                   type="button"
@@ -986,14 +1097,13 @@ export function GuestDetailDrawer({
 
               {trips.length === 0 ? (
                 <div className="p-6 text-center rounded-xl bg-white border border-[#E5DDD0] text-[#5C6B5E] text-xs">
-                  No active retreat reservations found for this guest.
+                  No trips yet.
                 </div>
               ) : (
                 <div className="space-y-3">
                   {trips.map((t) => {
                     const flightCode =
-                      t.smart_flight?.flight_number ||
-                      (t.flight_details ? t.flight_details.match(/([A-Z0-9]{2,}\s*[-]?\s*\d{1,4})/i)?.[0]?.replace(/\s+/g, "") : null);
+                      (t.smart_flight?.flight_number || flightLabel(t)).match(/\b([A-Z][A-Z0-9]|[0-9][A-Z])[-\s]?(\d{1,4})\b/)?.[0]?.replace(/[-\s]/g, "") || null;
                     const isAutomating = automatingTripId === t.id;
 
                     return (
@@ -1012,12 +1122,12 @@ export function GuestDetailDrawer({
                           <div className="text-right">
                             <div className="font-bold text-[#2D3E35]">${t.total_investment.toLocaleString()}</div>
                             <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-800">
-                              {(t.status || "").toUpperCase() === "CANCELLED" || (t.status || "").toUpperCase() === "MEDICAL_FREEZE"
-                                ? t.status
+                              {isCancelledTrip(t.status) || t.status === "MEDICAL_FREEZE"
+                                ? `Paid ${usd(t.paid_amount)}`
                                 : `Paid $${Number(t.paid_amount ?? 0).toLocaleString()} · Due $${Number(t.final_balance ?? Math.max(0, t.total_investment - Number(t.paid_amount ?? 0))).toLocaleString()}`}
                             </div>
                             <div className="text-[10px] text-[#5C6B5E] uppercase tracking-wider">
-                              {t.deposit_status}
+                              {tripStatusLabel(t.status)}
                             </div>
                             {onInspectTrip && (
                               <button
@@ -1042,9 +1152,7 @@ export function GuestDetailDrawer({
                             <Plane className="w-3.5 h-3.5 text-[#5C6B5E]" />
                             <div>
                               <span className="font-semibold text-[#2D3E35]">
-                                {t.smart_flight?.airline || t.smart_flight?.flight_number
-                                  ? `${t.smart_flight.airline || ""} ${t.smart_flight.flight_number || ""}`.trim()
-                                  : t.flight_details || "Awaiting Flight Details"}
+                                {flightLabel(t) || "No flight on file"}
                               </span>
                               {t.smart_flight?.arrival_time && (
                                 <span className="text-[#5C6B5E] text-[10px] ml-1.5">
@@ -1066,10 +1174,10 @@ export function GuestDetailDrawer({
                           )}
                         </div>
 
-                        {/* 4 Pre-Arrival Communication Actions */}
+                        {!isCancelledTrip(t.status) && (
                         <div className="pt-1">
                           <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B5E] mb-1.5">
-                            Pre-Arrival Concierge Actions
+                            Draft a message for review
                           </div>
                           <div className="grid grid-cols-2 gap-1.5">
                             <button
@@ -1113,6 +1221,7 @@ export function GuestDetailDrawer({
                             </button>
                           </div>
                         </div>
+                        )}
                       </div>
                     );
                   })}

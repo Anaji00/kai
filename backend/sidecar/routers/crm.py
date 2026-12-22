@@ -26,9 +26,18 @@ from backend.sidecar.services.crm_ledger import (
     refresh_trip_balance,
     refunded_to_date,
     serialized,
+    set_trip_total,
     slug_equals,
     sum_payment_history,
 )
+from backend.sidecar.services.guest_profile import (
+    parse_trip_window,
+    guest_history,
+    merge_activity,
+    passport_status,
+    refresh_passport_validity,
+)
+from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
 from backend.sidecar.services.guest_safety import (
     CONFIRM_ALLERGY,
     RED_ALERT,
@@ -135,6 +144,8 @@ def list_crm_clients(
             "movement_experience": c.movement_experience,
             "intentions": c.intentions,
             "passport_valid_6mo": c.passport_valid_6mo,
+            "passport_status": passport_status(c, trips_by_client.get(c.id, [])),
+            "loyalty_programs": c.loyalty_programs or {},
             "total_lifetime_spend": client_lifetime_spend(c, trips_by_client.get(c.id, [])),
             "total_trips_count": c.total_trips_count,
             "source": c.source,
@@ -174,40 +185,24 @@ def get_crm_client_detail(client_id: str, db: Session = Depends(get_db)):
     bookings = db.query(Booking).filter(Booking.email == client.email).all()
     flights = db.query(FlightConciergeRequest).filter(FlightConciergeRequest.email == client.email).all()
 
-    raw_log = getattr(client, "activity_log", [])
-    unified_activities = [ev for ev in (raw_log if isinstance(raw_log, list) else []) if isinstance(ev, dict)]
-    for t in trips:
-        tl = t.activity_timeline if isinstance(t.activity_timeline, list) else []
-        for ev in tl:
-            if not isinstance(ev, dict):
-                continue
-            unified_activities.append({
-                "id": f"trip_ev_{ev.get('timestamp', '')}_{secrets.token_hex(2)}",
-                "category": ev.get("event", "SYSTEM_EVENT"),
-                "summary": ev.get("title", "Trip Milestone"),
-                "details": ev.get("notes", ""),
-                "operator_name": ev.get("operator", "System Concierge"),
-                "timestamp": str(ev.get("timestamp") or datetime.now(timezone.utc).isoformat()),
-                "trip_title": t.title,
-                "trip_id": t.id,
-            })
-    unified_activities.sort(key=lambda a: str(a.get("timestamp") or ""), reverse=True)
-
     trip_summaries = []
     total_paid_all = 0.0
     total_balance_due_all = 0.0
     for t in trips:
         t_paid = compute_trip_paid(t)
-        is_inactive = (t.status or "").upper() in ("CANCELLED", "MEDICAL_FREEZE")
+        is_inactive = (t.status or "").upper() in (*CANCELLED_STATUSES, "MEDICAL_FREEZE")
         t_bal = 0.0 if is_inactive else round(max(0.0, float(t.total_investment or 0.0) - t_paid), 2)
         total_paid_all = round(total_paid_all + t_paid, 2)
         total_balance_due_all = round(total_balance_due_all + t_bal, 2)
+        starts_on, ends_on = parse_trip_window(t.dates)
         trip_summaries.append({
             "id": t.id,
             "crm_trip_id": t.crm_trip_id,
             "title": t.title,
             "sanctuary_slug": t.sanctuary_slug,
             "dates": t.dates,
+            "starts_on": starts_on.isoformat() if starts_on else None,
+            "ends_on": ends_on.isoformat() if ends_on else None,
             "room_tier": t.room_tier,
             "status": t.status,
             "total_investment": t.total_investment,
@@ -229,12 +224,16 @@ def get_crm_client_detail(client_id: str, db: Session = Depends(get_db)):
             "full_name": client.full_name,
             "email": client.email,
             "phone": client.phone,
+            "date_of_birth": client.date_of_birth,
+            "passport_number": client.passport_number,
+            "passport_issuing_country": client.passport_issuing_country,
             "tags": client.tags or [],
             "dietary_requirements": client.dietary_requirements,
             "health_notes": client.health_notes,
             "movement_experience": client.movement_experience,
             "intentions": client.intentions,
             "passport_valid_6mo": client.passport_valid_6mo,
+            "passport_status": passport_status(client, trips),
             "waiver_status": getattr(client, "waiver_status", "PENDING") or "PENDING",
             "waiver_signed_at": client.waiver_signed_at.isoformat() if getattr(client, "waiver_signed_at", None) else None,
             "medical_clearance_status": getattr(client, "medical_clearance_status", "PENDING_REVIEW") or "PENDING_REVIEW",
@@ -257,7 +256,8 @@ def get_crm_client_detail(client_id: str, db: Session = Depends(get_db)):
             "activity_log": client.activity_log or [],
             "created_at": client.created_at.isoformat(),
         },
-        "activities": unified_activities,
+        "activities": merge_activity(client, trips),
+        "history": guest_history(client, trips),
         "trips": trip_summaries,
         "intakes_count": len(intakes),
         "bookings_count": len(bookings),
@@ -349,6 +349,7 @@ class CRMClientCreateUpdateRequest(BaseModel):
     roommate_preferences: Optional[str] = None
     alumni_cohorts: Optional[List[str]] = None
     emergency_contact: Optional[Dict[str, Any]] = None
+    create_only: bool = Field(False, description="Refuse, instead of overwriting, when the email already has a profile")
 
     @field_validator("full_name")
     @classmethod
@@ -379,6 +380,12 @@ def create_or_upsert_crm_client(
     clean_email = payload.email.strip().lower()
     client = db.query(CRMClient).filter(CRMClient.email == clean_email).first()
     is_new = False
+
+    if client and payload.create_only:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{client.full_name} already has a profile with {clean_email}. Open that guest to edit it.",
+        )
 
     if not client:
         is_new = True
@@ -417,17 +424,18 @@ def create_or_upsert_crm_client(
             client.date_of_birth = payload.date_of_birth
         if payload.passport_number is not None:
             client.passport_number = payload.passport_number
-        if payload.passport_issuing_country is not None:
+        if "passport_issuing_country" in payload.model_fields_set and payload.passport_issuing_country is not None:
             client.passport_issuing_country = payload.passport_issuing_country
         if payload.passport_expiry is not None:
             client.passport_expiry = payload.passport_expiry
+            refresh_passport_validity(client, db.query(CRMTrip).filter(CRMTrip.client_id == client.id).all())
         if payload.passport_valid_6mo is not None:
             client.passport_valid_6mo = payload.passport_valid_6mo
         if payload.dietary_requirements is not None:
             client.dietary_requirements = payload.dietary_requirements
         if payload.health_notes is not None:
             client.health_notes = payload.health_notes
-        if payload.movement_experience is not None:
+        if "movement_experience" in payload.model_fields_set and payload.movement_experience is not None:
             client.movement_experience = payload.movement_experience
         if payload.intentions is not None:
             client.intentions = payload.intentions
@@ -550,6 +558,11 @@ def update_crm_client_profile(
     changes = payload.model_dump(exclude_unset=True)
     for field, value in changes.items():
         setattr(client, field, value)
+    if "passport_expiry" in changes and "passport_valid_6mo" not in changes:
+        refresh_passport_validity(client, db.query(CRMTrip).filter(CRMTrip.client_id == client.id).all())
+    if changes.get("full_name"):
+        for trip in db.query(CRMTrip).filter(CRMTrip.client_id == client.id):
+            trip.client_name = client.full_name
 
     if changes.get("waiver_status") == "SIGNED" and not client.waiver_signed_at:
         client.waiver_signed_at = datetime.now(timezone.utc)
@@ -691,7 +704,7 @@ def create_crm_trip_record(
         if has_paid_deposit
         else []
     )
-    default_blocks = payload.itinerary_blocks or [
+    default_blocks = payload.itinerary_blocks if payload.itinerary_blocks is not None else [
         {"day": 1, "time": "15:00", "title": "Airport Greeting & Villa Check-In", "description": "Private airport pickup, luggage transfer, and welcome refreshments."},
         {"day": 2, "time": "08:30", "title": "Morning Movement & Guided Excursion", "description": "Morning yoga/stretching session followed by local excursion."},
         {"day": 3, "time": "18:00", "title": "Evening Wellness & Group Dinner", "description": "Restorative spa session and chef-prepared group dinner."},
@@ -813,7 +826,15 @@ def update_crm_trip_itinerary_blocks(
         val = str(payload["status"]).strip().upper()
         if val not in allowed_statuses:
             raise HTTPException(status_code=422, detail=f"Invalid trip status: '{val}'. Allowed: {allowed_statuses}")
+        if val == "CANCELLED" and (trip.status or "").upper() not in CANCELLED_STATUSES and compute_trip_net_paid(trip) > 0:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{trip.client_name} has paid ${compute_trip_net_paid(trip):,.2f}. Cancel from Billing so the refund policy is applied.",
+            )
+        newly_cancelled = val == "CANCELLED" and (trip.status or "").upper() not in CANCELLED_STATUSES
         trip.status = "IN_PROGRESS" if val == "IN_RETREAT" else val
+        if newly_cancelled:
+            _release_cohort_place(db, trip)
     if "dates" in payload and payload["dates"]:
         trip.dates = str(payload["dates"])
     if "title" in payload and payload["title"]:
@@ -824,17 +845,8 @@ def update_crm_trip_itinerary_blocks(
         trip.room_tier = str(payload["room_tier"])
     if "total_investment" in payload and payload["total_investment"] is not None:
         new_total = float(payload["total_investment"])
-        if new_total > 0:
-            trip.total_investment = round(new_total, 2)
-            hist = trip.payment_history if isinstance(trip.payment_history, list) else []
-            paid_so_far = sum_payment_history(hist) if hist else (
-                float(trip.deposit_amount or 0.0) if (trip.deposit_status or "").upper() == "PAID" else 0.0
-            )
-            trip.final_balance = max(0.0, round(trip.total_investment - paid_so_far, 2))
-            if trip.final_balance == 0 and paid_so_far > 0:
-                trip.final_balance_status = "PAID"
-            elif trip.final_balance > 0 and (trip.final_balance_status or "").upper() in ("PAID", "PAID_IN_FULL", "SETTLED_IN_FULL"):
-                trip.final_balance_status = "PARTIALLY_PAID" if paid_so_far > 0 else "SCHEDULED"
+        if new_total > 0 and round(new_total, 2) != round(float(trip.total_investment or 0.0), 2):
+            set_trip_total(trip, new_total)
     if "smart_flight" in payload and isinstance(payload["smart_flight"], dict):
         trip.smart_flight = payload["smart_flight"]
 
@@ -904,6 +916,7 @@ def list_crm_trips(
         allergy = allergy_level(guest.dietary_requirements, guest.health_notes) if guest else None
         clearance = ((guest.medical_clearance_status if guest else None) or "PENDING_REVIEW").upper()
         paid_amt = compute_trip_paid(t)
+        starts_on, ends_on = parse_trip_window(t.dates)
         readiness = compute_trip_readiness(t, clients_map.get(t.client_id))
         result_rows.append({
             "id": t.id,
@@ -915,6 +928,8 @@ def list_crm_trips(
             "title": t.title,
             "sanctuary_slug": t.sanctuary_slug,
             "dates": t.dates,
+            "starts_on": starts_on.isoformat() if starts_on else None,
+            "ends_on": ends_on.isoformat() if ends_on else None,
             "room_tier": t.room_tier,
             "status": t.status,
             "total_investment": t.total_investment,
@@ -1958,7 +1973,7 @@ def get_sanctuary_dietary_manifest(
     """
     trips = db.query(CRMTrip).filter(
         CRMTrip.sanctuary_slug == sanctuary_slug,
-        CRMTrip.status.notin_(["CANCELLED", "MEDICAL_FREEZE"])
+        CRMTrip.status.notin_(INACTIVE_TRIP_STATUSES)
     ).all()
 
     guest_manifest = []
@@ -1970,6 +1985,7 @@ def get_sanctuary_dietary_manifest(
         "LOW_HISTAMINE_ANTI_INFLAMMATORY": 0,
         "PESCATARIAN_CLEAN": 0,
         "STANDARD_GOURMET": 0,
+        "DIET_NOT_PROVIDED": 0,
     }
 
     clients_by_id = _clients_for(db, trips)
@@ -2012,7 +2028,11 @@ def get_sanctuary_dietary_manifest(
             protocols.append("Wild-caught sustainable fish, coastal botanical herbs, light olive oils.")
             category_counts["PESCATARIAN_CLEAN"] += 1
 
-        if not flags:
+        if not raw_diet.strip():
+            flags.append("DIET_NOT_PROVIDED")
+            protocols.append("The guest has not given a diet or allergy answer. Ask before the first meal.")
+            category_counts["DIET_NOT_PROVIDED"] += 1
+        elif not flags:
             flags.append("STANDARD_GOURMET_WELLNESS")
             protocols.append("Organic farm-to-table gourmet wellness menu.")
             category_counts["STANDARD_GOURMET"] += 1
@@ -2021,7 +2041,7 @@ def get_sanctuary_dietary_manifest(
             "guest_name": trip.client_name,
             "client_email": trip.client_email,
             "room_tier": trip.room_tier,
-            "dietary_notes": raw_diet or "Standard gourmet wellness",
+            "dietary_notes": raw_diet or "Not provided: ask guest",
             # The guest's own words, since an allergy is often written in the health notes instead.
             "allergy_source_notes": raw_health if allergy and allergy_level(None, raw_health) else None,
             "clinical_flags": flags,

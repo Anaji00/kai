@@ -10,7 +10,6 @@ import {
   Trash2,
   Printer,
   Copy,
-  Check,
   RefreshCw,
   UserPlus,
   Utensils,
@@ -22,9 +21,6 @@ import {
   ArrowDown,
   RotateCcw,
   FileText,
-  Eye,
-  ShieldCheck,
-  Compass,
 } from "lucide-react";
 import {
   CRMClientItem,
@@ -32,12 +28,40 @@ import {
   CRMCohortItem,
   executeCopilotCrmAction,
   automateCrmTripOutreach,
+  createCrmTrip,
+  updateCrmClient,
+  updateCrmTripItinerary,
   stageCohortChaserBatch,
   executeBulkTripAction,
   recordCrmTripSplitPayment,
 } from "@/lib/sidecar-api";
 import { printCohortManifest, printGuestClinicalDossier, printResortRoomingList } from "@/lib/print-export";
 import { RETREATS } from "@/lib/retreats";
+import {
+  DIET_UNKNOWN,
+  careNotes,
+  flightLabel,
+  isCancelledTrip,
+  isWaitlistedTrip,
+  medicalStatusLabel,
+  officeToday,
+  realEmail,
+  sameSlug,
+  usd,
+  whatsAppLink,
+} from "@/lib/crm-display";
+
+type BookingStatus =
+  | "Inquiry"
+  | "Proposed"
+  | "Deposit Paid"
+  | "Confirmed"
+  | "In Retreat"
+  | "Waitlist"
+  | "Completed"
+  | "Postponed"
+  | "Cancelled"
+  | "Medical Freeze";
 
 export interface AttendeeRow {
   id: string;
@@ -50,30 +74,19 @@ export interface AttendeeRow {
   sanctuarySlug: string;
   sanctuaryName: string;
   checkInDate: string;
-  checkOutDate: string;
-  nights: number;
   roomTier: string;
   roomNumber: string;
-  assignedHost: string;
-  groupCategory: "confirmed" | "in_review" | "waitlist";
-  bookingStatus:
-  | "Confirmed"
-  | "Deposit Paid"
-  | "In Review"
-  | "Waitlist"
-  | "Completed"
-  | "Cancelled"
-  | "Medical Freeze";
+  bookingStatus: BookingStatus;
   totalPrice: number;
   amountPaid: number;
   balanceDue: number;
-  flightStatus: "Flight Booked & Chauffeur Set" | "Awaiting Flight Details" | "Airport Pickup Only" | "Self-Arranged";
+  /** Empty when no flight is on file. */
   flightDetails: string;
   dietaryNotes: string;
+  healthNotes: string;
   clinicalFlags?: string[];
-  wellnessClearance?: "Confirmed" | "Awaiting Notes" | "Special Preference";
   waiverStatus?: "Pending" | "Signed" | "Exempt";
-  medicalClearance?: "Cleared" | "Pending Review" | "Action Required";
+  medicalClearance: string;
   companionName?: string;
   notes?: string;
   readinessScore?: number;
@@ -118,66 +131,89 @@ const ROOM_TIER_OPTIONS = [
   "Garden Canopy Suite",
 ];
 
-const STATUS_CONFIG: Record<
-  AttendeeRow["bookingStatus"],
-  {
-    label: string;
-    dbStatus: string;
-    bg: string;
-    text: string;
-    group: "confirmed" | "in_review" | "waitlist";
-  }
-> = {
-  Confirmed: {
-    label: "Confirmed",
-    dbStatus: "CONFIRMED",
-    bg: "bg-emerald-600 hover:bg-emerald-700",
-    text: "text-white",
-    group: "confirmed",
-  },
-  "Deposit Paid": {
-    label: "Deposit Paid",
-    dbStatus: "DEPOSIT_PAID",
-    bg: "bg-amber-500 hover:bg-amber-600",
-    text: "text-white",
-    group: "in_review",
-  },
-  "In Review": {
-    label: "In Review",
-    dbStatus: "INQUIRY",
-    bg: "bg-sky-600 hover:bg-sky-700",
-    text: "text-white",
-    group: "in_review",
-  },
-  Waitlist: {
-    label: "Waitlist",
-    dbStatus: "WAITLIST_PRIORITY",
-    bg: "bg-purple-600 hover:bg-purple-700",
-    text: "text-white",
-    group: "waitlist",
-  },
-  Completed: {
-    label: "Completed",
-    dbStatus: "COMPLETED",
-    bg: "bg-stone-500 hover:bg-stone-600",
-    text: "text-white",
-    group: "waitlist",
-  },
-  Cancelled: {
-    label: "Cancelled",
-    dbStatus: "CANCELLED",
-    bg: "bg-rose-700 hover:bg-rose-800",
-    text: "text-white",
-    group: "waitlist",
-  },
-  "Medical Freeze": {
-    label: "Medical Freeze",
-    dbStatus: "MEDICAL_FREEZE",
-    bg: "bg-indigo-700 hover:bg-indigo-800",
-    text: "text-white",
-    group: "waitlist",
-  },
+const STATUS_CONFIG: Record<BookingStatus, { dbStatus: string; bg: string; option: string }> = {
+  Inquiry: { dbStatus: "INQUIRY", bg: "bg-sky-600 hover:bg-sky-700", option: "text-sky-800" },
+  Proposed: { dbStatus: "PROPOSED_ITINERARY", bg: "bg-sky-700 hover:bg-sky-800", option: "text-sky-900" },
+  "Deposit Paid": { dbStatus: "DEPOSIT_PAID", bg: "bg-amber-600 hover:bg-amber-700", option: "text-amber-800" },
+  Confirmed: { dbStatus: "CONFIRMED", bg: "bg-emerald-600 hover:bg-emerald-700", option: "text-emerald-800" },
+  "In Retreat": { dbStatus: "IN_PROGRESS", bg: "bg-teal-700 hover:bg-teal-800", option: "text-teal-800" },
+  Waitlist: { dbStatus: "WAITLIST", bg: "bg-purple-600 hover:bg-purple-700", option: "text-purple-800" },
+  Completed: { dbStatus: "COMPLETED", bg: "bg-stone-500 hover:bg-stone-600", option: "text-stone-800" },
+  Postponed: { dbStatus: "FORCE_MAJEURE_POSTPONED", bg: "bg-stone-600 hover:bg-stone-700", option: "text-stone-800" },
+  Cancelled: { dbStatus: "CANCELLED", bg: "bg-rose-700 hover:bg-rose-800", option: "text-rose-800" },
+  "Medical Freeze": { dbStatus: "MEDICAL_FREEZE", bg: "bg-indigo-700 hover:bg-indigo-800", option: "text-indigo-800" },
 };
+const BOOKING_STATUSES = Object.keys(STATUS_CONFIG) as BookingStatus[];
+
+function toBookingStatus(raw: string | undefined): BookingStatus {
+  const status = (raw || "").trim().toUpperCase();
+  if (isCancelledTrip(status)) return "Cancelled";
+  if (isWaitlistedTrip(status)) return "Waitlist";
+  if (status === "PROPOSAL_SIGNED") return "Proposed";
+  if (status === "IN_RETREAT") return "In Retreat";
+  // An unknown status must never read as a confirmed booking.
+  return BOOKING_STATUSES.find((name) => STATUS_CONFIG[name].dbStatus === status) || "Inquiry";
+}
+
+const isInactiveRow = (r: AttendeeRow) =>
+  r.bookingStatus === "Cancelled" || r.bookingStatus === "Medical Freeze" || r.bookingStatus === "Postponed";
+
+/** The guest has agreed to travel, so money, flights and paperwork are due from them. */
+const isBookedRow = (r: AttendeeRow) =>
+  r.bookingStatus === "Deposit Paid" || r.bookingStatus === "Confirmed" || r.bookingStatus === "In Retreat";
+
+const owesBalance = (r: AttendeeRow) => isBookedRow(r) && r.balanceDue > 0;
+const lacksFlight = (r: AttendeeRow) => isBookedRow(r) && !r.flightDetails;
+const lacksWaiver = (r: AttendeeRow) => isBookedRow(r) && r.waiverStatus === "Pending";
+const lacksClearance = (r: AttendeeRow) => lacksWaiver(r) || (isBookedRow(r) && r.medicalClearance !== "Cleared");
+
+function hasDietAlert(r: AttendeeRow): boolean {
+  if (isInactiveRow(r)) return false;
+  if ((r.clinicalFlags || []).some((flag) => !flag.startsWith("MEDICAL_"))) return true;
+  const diet = r.dietaryNotes.trim();
+  return diet !== "" && !/^(none|no restrictions?|standard|no known allergies)\b/i.test(diet);
+}
+
+/** A cell that saves when you leave it or press Enter, not on every key. Escape restores the saved value. */
+function EditableCell({
+  value,
+  onCommit,
+  label,
+  type = "text",
+  placeholder,
+  className,
+}: {
+  value: string;
+  onCommit: (value: string) => void;
+  label: string;
+  type?: "text" | "number";
+  placeholder?: string;
+  className: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type={type}
+      aria-label={label}
+      placeholder={placeholder}
+      value={draft ?? value}
+      onFocus={() => setDraft(value)}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft !== null && draft.trim() !== value.trim()) onCommit(draft.trim());
+        setDraft(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          setDraft(value);
+        }
+      }}
+      className={className}
+    />
+  );
+}
 
 function escapeCsvCell(raw: unknown): string {
   const str = String(raw ?? "").replace(/\r?\n/g, " ").trim();
@@ -202,20 +238,6 @@ function downloadCsvRows(filename: string, headers: string[], rowsData: unknown[
   URL.revokeObjectURL(url);
 }
 
-function normalizeWhatsAppPhone(rawPhone?: string): string {
-  const digits = (rawPhone || "").replace(/\D/g, "");
-  if (!digits) return "17135550148";
-  if (digits.length === 10) return `1${digits}`;
-  return digits;
-}
-function normalizeSanctuarySlug(raw?: string): string {
-  const s = (raw || "").trim().toLowerCase();
-  if (!s) return "puerto-vallarta-2027";
-  if (s.includes("vallarta") || s.includes("pvr")) return "puerto-vallarta-2027";
-  if (s.includes("riviera") || s.includes("tulum")) return "riviera-maya";
-  return s;
-}
-
 export default function AttendeeSpreadsheetTab({
   clients,
   trips,
@@ -229,24 +251,22 @@ export default function AttendeeSpreadsheetTab({
 }: AttendeeSpreadsheetTabProps) {
   const sanctuaryOptions = useMemo(() => {
     const map = new Map<string, { slug: string; name: string; flag: string }>();
-    for (const s of SANCTUARY_OPTIONS) {
-      map.set(s.slug, s);
-    }
+    // The website's own list only stands in until the retreats load from the database.
+    if (cohorts.length === 0) SANCTUARY_OPTIONS.forEach((s) => map.set(s.slug, s));
     for (const c of cohorts) {
-      const slug = normalizeSanctuarySlug(c.slug);
-      map.set(slug, {
-        slug,
+      map.set(c.slug, {
+        slug: c.slug,
         name: `${c.destination || c.title} (${c.dates})`,
         flag: (c.country || "MX").slice(0, 2).toUpperCase(),
       });
     }
     for (const t of trips) {
-      const slug = normalizeSanctuarySlug(t.sanctuary_slug);
-      if (!map.has(slug)) {
+      const slug = t.sanctuary_slug;
+      if (slug && !map.has(slug)) {
         map.set(slug, {
           slug,
           name: slug.replace(/-/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase()),
-          flag: "KAI",
+          flag: "?",
         });
       }
     }
@@ -271,10 +291,10 @@ export default function AttendeeSpreadsheetTab({
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [quickName, setQuickName] = useState("");
   const [quickEmail, setQuickEmail] = useState("");
-  const [quickSanctuary, setQuickSanctuary] = useState("puerto-vallarta-2027");
+  const [quickSanctuary, setQuickSanctuary] = useState("");
   const [quickRoom, setQuickRoom] = useState("Oceanfront King Suite");
-  const [quickStatus, setQuickStatus] = useState<AttendeeRow["bookingStatus"]>("Confirmed");
-  const [quickPaid, setQuickPaid] = useState("2450");
+  const [quickTotal, setQuickTotal] = useState("");
+  const [quickPaid, setQuickPaid] = useState("");
   const [addingGuest, setAddingGuest] = useState(false);
 
   // Milestone Chaser & Bulk Broadcast State
@@ -286,7 +306,6 @@ export default function AttendeeSpreadsheetTab({
   const [bulkBusy, setBulkBusy] = useState(false);
 
   // 1-Click GUI Hospitality Quick Tools State
-  const [copiedEmails, setCopiedEmails] = useState(false);
   const [showAutoChasePanel, setShowAutoChasePanel] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   // Concierge Lens Triage Filter State
@@ -320,7 +339,7 @@ export default function AttendeeSpreadsheetTab({
         quickPayRow.tripId,
         amt,
         quickPayMethod,
-        quickPayRef.trim() || `PAY-${Date.now().toString().slice(-5)}`,
+        quickPayRef.trim() || "No reference given",
         "Logged inline from Guest Roster",
         "USD",
         1.0,
@@ -407,62 +426,14 @@ export default function AttendeeSpreadsheetTab({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  const saveTimerRef = useRef<Record<string, NodeJS.Timeout>>({});
-
-  const isInactiveRow = (r: AttendeeRow) =>
-    r.bookingStatus === "Cancelled" || r.bookingStatus === "Medical Freeze";
-
-  const pendingCount = useMemo(() => {
-    return rows.filter((r) => r.bookingStatus === "In Review" || r.bookingStatus === "Deposit Paid").length;
-  }, [rows]);
-
-  const dietAlertCount = useMemo(() => {
-    return rows.filter((r) => {
-      if (isInactiveRow(r)) return false;
-      const diet = (r.dietaryNotes || "").toLowerCase();
-      return diet && !diet.includes("standard") && !diet.includes("none") && !diet.includes("no restrictions");
-    }).length;
-  }, [rows]);
-
-  const balanceDueCount = useMemo(() => {
-    return rows.filter((r) => !isInactiveRow(r) && r.balanceDue > 0).length;
-  }, [rows]);
-
-  const missingFlightCount = useMemo(() => {
-    return rows.filter(
-      (r) =>
-        !isInactiveRow(r) &&
-        (r.flightStatus === "Awaiting Flight Details" ||
-          !r.flightDetails ||
-          r.flightDetails.toLowerCase().includes("awaiting"))
-    ).length;
-  }, [rows]);
-
-  const pendingClearanceCount = useMemo(() => {
-    return rows.filter(
-      (r) => !isInactiveRow(r) && (r.waiverStatus !== "Signed" || r.medicalClearance !== "Cleared")
-    ).length;
-  }, [rows]);
-
-  const needsChaseRows = useMemo(() => {
-    return rows.filter(
-      (r) =>
-        !isInactiveRow(r) &&
-        (r.balanceDue > 0 ||
-          r.flightStatus === "Awaiting Flight Details" ||
-          !r.flightDetails ||
-          r.flightDetails.toLowerCase().includes("awaiting") ||
-          r.waiverStatus !== "Signed")
-    );
-  }, [rows]);
-
-  const handleToggleSelectAll = () => {
-    if (filteredRows.length > 0 && filteredRows.every((r) => selectedRowIds.has(r.id))) {
-      setSelectedRowIds(new Set());
-    } else {
-      setSelectedRowIds(new Set(filteredRows.map((r) => r.id)));
-    }
-  };
+  const dietAlertCount = useMemo(() => rows.filter(hasDietAlert).length, [rows]);
+  const balanceDueCount = useMemo(() => rows.filter(owesBalance).length, [rows]);
+  const missingFlightCount = useMemo(() => rows.filter(lacksFlight).length, [rows]);
+  const pendingClearanceCount = useMemo(() => rows.filter(lacksClearance).length, [rows]);
+  const needsChaseRows = useMemo(
+    () => rows.filter((r) => owesBalance(r) || lacksFlight(r) || lacksWaiver(r)),
+    [rows]
+  );
 
   const handleToggleSelectRow = (id: string) => {
     setSelectedRowIds((prev) => {
@@ -473,259 +444,170 @@ export default function AttendeeSpreadsheetTab({
     });
   };
 
-  const handleBatchConfirmSelected = () => {
-    if (selectedRowIds.size === 0) return;
+  const selectedRows = rows.filter((r) => selectedRowIds.has(r.id));
+  const selectedTripIds = selectedRows.flatMap((r) => (r.tripId ? [r.tripId] : []));
+
+  /** Runs one change against the CRM and reports what really happened. */
+  const runSave = async (action: () => Promise<string>): Promise<boolean> => {
     setSaveState("saving");
-    setSaveMessage(`Confirming ${selectedRowIds.size} selected guest(s)...`);
-    rows
-      .filter((r) => selectedRowIds.has(r.id))
-      .forEach((r) => handleUpdateRow(r.id, "bookingStatus", "Confirmed"));
-    setSaveState("saved");
-    setSaveMessage(`Confirmed ${selectedRowIds.size} selected guest reservations`);
+    try {
+      setSaveMessage(await action());
+      setSaveState("saved");
+      return true;
+    } catch (err) {
+      setSaveState("error");
+      setSaveMessage(err instanceof Error ? err.message : "Not saved. Check the connection and try again.");
+      return false;
+    } finally {
+      onRefreshData?.();
+    }
   };
 
-  const handleBatchDepositPaidSelected = () => {
-    if (selectedRowIds.size === 0) return;
-    setSaveState("saving");
-    setSaveMessage(`Updating ${selectedRowIds.size} selected guest(s) to Deposit Paid...`);
-    rows
-      .filter((r) => selectedRowIds.has(r.id))
-      .forEach((r) => handleUpdateRow(r.id, "bookingStatus", "Deposit Paid"));
-    setSaveState("saved");
-    setSaveMessage(`Marked ${selectedRowIds.size} selected guests as Deposit Paid`);
+  const handleBatchStatus = async (status: "Confirmed" | "Deposit Paid") => {
+    // Only the ledger can say a deposit was paid.
+    const eligible = selectedRows.filter((r) => r.tripId && (status === "Confirmed" || r.amountPaid > 0));
+    const unpaid = selectedRows.length - eligible.length;
+    if (eligible.length === 0) {
+      setSaveState("error");
+      setSaveMessage("None of these guests has a payment on record. Log the payment first.");
+      return;
+    }
+    const noMoney = status === "Confirmed" ? eligible.filter((r) => r.amountPaid <= 0).length : 0;
+    const question =
+      `Mark ${eligible.length} booking(s) as ${status}?` +
+      (noMoney ? `\n\n${noMoney} of them have no payment on record.` : "") +
+      (unpaid ? `\n\n${unpaid} unpaid booking(s) will be left as they are.` : "");
+    if (!window.confirm(question)) return;
+    setBulkBusy(true);
+    await runSave(async () => {
+      const res = await executeBulkTripAction({
+        trip_ids: eligible.map((r) => r.tripId!),
+        action: "update_status",
+        value: STATUS_CONFIG[status].dbStatus,
+      });
+      const skipped = res.skipped.map((s) => `${s.client_name} (${s.reason})`).join("; ");
+      return `Marked ${res.affected_count} as ${status}.${skipped ? ` Skipped: ${skipped}` : ""}`;
+    });
+    setBulkBusy(false);
+  };
+
+  const handleBatchWaiversSigned = async () => {
+    const unsigned = selectedRows.filter((r) => r.tripId && r.waiverStatus === "Pending");
+    if (unsigned.length === 0) {
+      setSaveState("error");
+      setSaveMessage("Every selected guest already has a waiver on record.");
+      return;
+    }
+    const names = unsigned.map((r) => r.name).join(", ");
+    if (!window.confirm(`Record a signed waiver for ${names}?\n\nOnly do this if you have each signed copy.`)) return;
+    setBulkBusy(true);
+    await runSave(async () => {
+      const res = await executeCopilotCrmAction({
+        form_type: "batch_crm_update",
+        action_type: "batch_crm_update",
+        fields: { batch_operation: "mark waivers signed", trip_ids: unsigned.map((r) => r.tripId!) },
+      });
+      if (!res.success) throw new Error(res.summary || "The waivers were not recorded.");
+      return `Recorded signed waivers for ${unsigned.length} guest(s).`;
+    });
+    setBulkBusy(false);
   };
 
   const handleBatchStageWelcomeEmails = async () => {
-    if (selectedRowIds.size === 0) return;
-    setSaveState("saving");
-    setSaveMessage(`Staging welcome emails for ${selectedRowIds.size} guest(s)...`);
-    const selectedTrips = rows.filter((r) => selectedRowIds.has(r.id) && r.tripId);
-    let stagedCount = 0;
-    for (const r of selectedTrips) {
-      if (r.tripId) {
+    setBulkBusy(true);
+    await runSave(async () => {
+      const failed: string[] = [];
+      for (const r of selectedRows) {
         try {
-          await automateCrmTripOutreach(r.tripId, "draft_welcome", "Kareena Islam");
-          stagedCount++;
-        } catch (e) {
-          console.error("Failed to stage welcome email for trip:", r.tripId, e);
+          if (!r.tripId) throw new Error("No booking");
+          await automateCrmTripOutreach(r.tripId, "draft_welcome");
+        } catch {
+          failed.push(r.name);
         }
       }
-    }
-    setSaveState("saved");
-    setSaveMessage(`Staged ${stagedCount} Welcome Letters in Action Review Queue`);
+      window.dispatchEvent(new Event("drafts-updated"));
+      const staged = selectedRows.length - failed.length;
+      if (failed.length > 0) throw new Error(`${staged} welcome letter(s) ready for review. Failed: ${failed.join(", ")}`);
+      return `${staged} welcome letter(s) ready for review.`;
+    });
+    setBulkBusy(false);
   };
 
-  const handleExportSelectedCSV = () => {
-    const targetRows = rows.filter((r) => selectedRowIds.has(r.id));
-    if (targetRows.length === 0) return;
-    const headers = [
-      "Guest Name",
-      "Email",
-      "Sanctuary",
-      "Room Tier",
-      "Booking Status",
-      "Total Price ($)",
-      "Amount Paid ($)",
-      "Balance Due ($)",
-      "Flight Details",
-      "Dietary & Health Notes",
-    ];
-    const csvRows = targetRows.map((r) => [
-      r.name,
-      r.email,
-      r.sanctuaryName,
-      r.roomTier,
-      r.bookingStatus,
-      r.totalPrice,
-      r.amountPaid,
-      r.balanceDue,
-      r.flightDetails,
-      r.dietaryNotes,
-    ]);
+  const exportCsv = (targetRows: AttendeeRow[], label: string) => {
     downloadCsvRows(
-      `KAI_Selected_Guests_${new Date().toISOString().slice(0, 10)}.csv`,
-      headers,
-      csvRows
+      `KAI_${label}_${officeToday()}.csv`,
+      [
+        "Guest Name",
+        "Email",
+        "Sanctuary",
+        "Room Tier",
+        "Booking Status",
+        "Total Price ($)",
+        "Amount Paid ($)",
+        "Balance Due ($)",
+        "Flight Details",
+        "Dietary Needs",
+        "Health Notes",
+      ],
+      targetRows.map((r) => [
+        r.name,
+        r.email,
+        r.sanctuaryName,
+        r.roomTier,
+        r.bookingStatus,
+        r.totalPrice,
+        r.amountPaid,
+        r.balanceDue,
+        r.flightDetails || "Not on file",
+        r.dietaryNotes || DIET_UNKNOWN,
+        r.healthNotes,
+      ])
     );
-  };
-
-  const handleOneClickConfirmAllPending = () => {
-    const pendingRows = rows.filter((r) => r.bookingStatus === "In Review" || r.bookingStatus === "Deposit Paid");
-    if (pendingRows.length === 0) return;
-
-    setSaveState("saving");
-    setSaveMessage(`Confirming ${pendingRows.length} guest(s)...`);
-
-    for (const r of pendingRows) {
-      handleUpdateRow(r.id, "bookingStatus", "Confirmed");
-    }
-
-    setSaveState("saved");
-    setSaveMessage(`Confirmed ${pendingRows.length} guest reservations in 1 click`);
-  };
-
-  const handleCopyEmails = () => {
-    const list = filteredRows
-      .map((r) => r.email)
-      .filter(Boolean)
-      .filter((e) => !e.includes("example.com") && !e.includes("guest@"));
-    const textToCopy = (list.length > 0 ? list : filteredRows.map((r) => r.email)).join(", ");
-    navigator.clipboard.writeText(textToCopy);
-    setCopiedEmails(true);
-    setTimeout(() => setCopiedEmails(false), 2400);
-  };
-
-  const handleAddDietaryTag = (rowId: string, currentNotes: string, tag: string) => {
-    const cleanNotes = currentNotes ? currentNotes.trim() : "";
-    const lower = cleanNotes.toLowerCase();
-    const tagLower = tag.toLowerCase();
-
-    let newNotes = "";
-    if (lower.includes(tagLower)) {
-      newNotes = cleanNotes
-        .split(/[,;|]/)
-        .map((s) => s.trim())
-        .filter((s) => s.toLowerCase() !== tagLower)
-        .join(", ");
-    } else {
-      newNotes = cleanNotes ? `${cleanNotes}, ${tag}` : tag;
-    }
-    handleUpdateRow(rowId, "dietaryNotes", newNotes);
   };
 
   // Always map live backend `trips` & `clients` so the board is 100% in sync with the database
   // Optimized O(N + M) index lookups (js-set-map-lookups)
   useEffect(() => {
-    const clientByEmailMap = new Map<string, CRMClientItem>();
-    const clientByNameMap = new Map<string, CRMClientItem>();
-    for (const c of clients) {
-      if (c.email) clientByEmailMap.set(c.email.toLowerCase().trim(), c);
-      if (c.full_name) clientByNameMap.set(c.full_name.toLowerCase().trim(), c);
-    }
+    const clientById = new Map(clients.map((c) => [c.id, c]));
+    const clientByEmail = new Map(clients.map((c) => [c.email.toLowerCase().trim(), c]));
 
-    const mappedRows: AttendeeRow[] = trips.map((trip, idx) => {
-      const emailKey = (trip.client_email || "").toLowerCase().trim();
-      const nameKey = (trip.client_name || "").toLowerCase().trim();
-      const matchedClient =
-        (emailKey ? clientByEmailMap.get(emailKey) : null) ||
-        (nameKey ? clientByNameMap.get(nameKey) : null);
-
-      const stUpper = (trip.status || "").toUpperCase();
-      let bookingStatus: AttendeeRow["bookingStatus"] = "Confirmed";
-      let group: AttendeeRow["groupCategory"] = "confirmed";
-
-      if (stUpper.includes("CANCEL")) {
-        bookingStatus = "Cancelled";
-        group = "waitlist";
-      } else if (stUpper.includes("FREEZE")) {
-        bookingStatus = "Medical Freeze";
-        group = "waitlist";
-      } else if (stUpper.includes("WAITLIST")) {
-        bookingStatus = "Waitlist";
-        group = "waitlist";
-      } else if (stUpper.includes("DEPOSIT") || stUpper.includes("HOLD")) {
-        bookingStatus = "Deposit Paid";
-        group = "in_review";
-      } else if (
-        stUpper.includes("PROPOSAL") ||
-        stUpper.includes("INQUIRY") ||
-        stUpper.includes("REVIEW") ||
-        stUpper.includes("PENDING")
-      ) {
-        bookingStatus = "In Review";
-        group = "in_review";
-      } else if (stUpper.includes("COMPLETE")) {
-        bookingStatus = "Completed";
-        group = "waitlist";
-      }
-
+    const mappedRows: AttendeeRow[] = trips.map((trip) => {
+      // Never matched by name: two guests can share one, and their diets would be swapped.
+      const guest =
+        (trip.client_id && clientById.get(trip.client_id)) ||
+        clientByEmail.get((trip.client_email || "").toLowerCase().trim());
+      const bookingStatus = toBookingStatus(trip.status);
       const total = Number(trip.total_investment ?? 0);
       const paid = Number(trip.paid_amount ?? 0);
-      const balance =
-        bookingStatus === "Cancelled" || bookingStatus === "Medical Freeze"
-          ? 0
-          : Math.max(0, Math.round((total - paid) * 100) / 100);
-
-      const hasFlightData = Boolean(
-        trip.smart_flight?.flight_number ||
-        trip.smart_flight?.airline ||
-        (trip.flight_details && !trip.flight_details.toLowerCase().includes("awaiting"))
-      );
-      const formattedFlight =
-        trip.smart_flight?.airline || trip.smart_flight?.flight_number
-          ? `${trip.smart_flight.airline || ""} ${trip.smart_flight.flight_number || ""}`.trim()
-          : trip.flight_details || "Awaiting Flight Details";
-
-      const normSlug = normalizeSanctuarySlug(trip.sanctuary_slug);
-      const sanctuary =
-        sanctuaryOptions.find((s) => s.slug === normSlug) ||
-        sanctuaryOptions[0] || { slug: normSlug, name: normSlug, flag: "MX" };
-
-      const computedWaiver =
-        matchedClient?.waiver_status === "SIGNED"
-          ? "Signed"
-          : matchedClient?.waiver_status === "EXEMPT"
-            ? "Exempt"
-            : "Pending";
-      const computedMed =
-        matchedClient?.medical_clearance_status === "CLEARED"
-          ? "Cleared"
-          : matchedClient?.medical_clearance_status === "ACTION_REQUIRED"
-            ? "Action Required"
-            : "Pending Review";
-      const dietStr =
-        matchedClient?.dietary_requirements ||
-        trip.dietary_notes ||
-        matchedClient?.health_notes ||
-        "No restrictions";
-
-      const fallbackMissing: string[] = [];
-      if (paid <= 0) fallbackMissing.push("Deposit Payment");
-      if (balance > 0) fallbackMissing.push(`Balance ($${balance.toLocaleString()})`);
-      if (!hasFlightData) fallbackMissing.push("Flight Itinerary");
-      if (computedWaiver === "Pending") fallbackMissing.push("Liability Waiver");
-      if (computedMed !== "Cleared") fallbackMissing.push("Medical Clearance");
-      const fallbackScore =
-        (paid > 0 ? 17 : 0) +
-        (balance <= 0 ? 17 : 0) +
-        (hasFlightData ? 17 : 0) +
-        (computedWaiver !== "Pending" ? 17 : 0) +
-        (computedMed === "Cleared" ? 16 : 0) +
-        (dietStr && dietStr !== "No restrictions" ? 16 : 10);
+      const inactive = ["Cancelled", "Medical Freeze", "Postponed"].includes(bookingStatus);
+      const waiver = guest?.waiver_status;
 
       return {
-        id: trip.id || `att_${idx + 1}`,
-        clientId: matchedClient?.id || trip.client_id,
+        id: trip.id,
+        clientId: guest?.id || trip.client_id,
         tripId: trip.id,
         crmTripId: trip.crm_trip_id,
-        name: trip.client_name || matchedClient?.full_name || "Sanctuary Guest",
-        email: trip.client_email || matchedClient?.email || "guest@example.com",
-        phone: trip.client_phone || matchedClient?.phone || "+1 (555) 019-2834",
-        sanctuarySlug: sanctuary.slug,
-        sanctuaryName: sanctuary.name,
+        name: trip.client_name || guest?.full_name || "Name missing",
+        email: realEmail(trip.client_email || guest?.email),
+        phone: trip.client_phone || guest?.phone || "",
+        sanctuarySlug: trip.sanctuary_slug,
+        sanctuaryName: sanctuaryOptions.find((s) => sameSlug(s.slug, trip.sanctuary_slug))?.name || trip.title,
         checkInDate: trip.dates || "TBD",
-        checkOutDate: trip.dates || "TBD",
-        nights: 3,
-        roomTier: trip.room_tier || "Oceanfront King Suite",
-        roomNumber: trip.assigned_room_number || `Suite ${idx + 1}`,
-        assignedHost: trip.created_by || "Kareena Islam",
-        groupCategory: group,
+        roomTier: trip.room_tier || "",
+        roomNumber: trip.assigned_room_number || "",
         bookingStatus,
         totalPrice: total,
         amountPaid: paid,
-        balanceDue: balance,
-        flightStatus: hasFlightData
-          ? "Flight Booked & Chauffeur Set"
-          : "Awaiting Flight Details",
-        flightDetails: formattedFlight,
-        dietaryNotes: dietStr,
+        balanceDue: inactive ? 0 : Math.max(0, Math.round((total - paid) * 100) / 100),
+        flightDetails: flightLabel(trip),
+        dietaryNotes: guest?.dietary_requirements || trip.dietary_notes || "",
+        healthNotes: guest?.health_notes || "",
         clinicalFlags: trip.clinical_flags || [],
-        wellnessClearance: "Confirmed",
-        waiverStatus: computedWaiver,
-        medicalClearance: computedMed,
-        companionName: matchedClient?.companion_name || undefined,
-        readinessScore: typeof trip.readiness_score === "number" ? trip.readiness_score : fallbackScore,
-        missingItems: Array.isArray(trip.missing_items) ? trip.missing_items : fallbackMissing,
+        waiverStatus: waiver === "SIGNED" ? "Signed" : waiver === "EXEMPT" ? "Exempt" : "Pending",
+        medicalClearance: medicalStatusLabel(guest?.medical_clearance_status),
+        companionName: guest?.companion_name || undefined,
+        readinessScore: trip.readiness_score ?? 0,
+        missingItems: trip.missing_items || [],
       };
     });
 
@@ -737,7 +619,13 @@ export default function AttendeeSpreadsheetTab({
     const handleCrmCmd = (e: Event) => {
       const ce = e as CustomEvent<Record<string, any>>;
       const lens = ce.detail?.lens;
-      if (lens === "ALL" || lens === "ALERTS" || lens === "BALANCE_DUE" || lens === "MISSING_FLIGHT") {
+      if (
+        lens === "ALL" ||
+        lens === "ALERTS" ||
+        lens === "BALANCE_DUE" ||
+        lens === "MISSING_FLIGHT" ||
+        lens === "PENDING_CLEARANCE"
+      ) {
         setActiveLens(lens);
       }
     };
@@ -745,122 +633,114 @@ export default function AttendeeSpreadsheetTab({
     return () => window.removeEventListener("kai:crm:command", handleCrmCmd);
   }, []);
 
-  // Persist row update to backend SQLite CRM database (debounced 450ms for typing)
-  const syncRowToBackend = (updatedRow: AttendeeRow) => {
-    if (saveTimerRef.current[updatedRow.id]) {
-      clearTimeout(saveTimerRef.current[updatedRow.id]);
-    }
-    setSaveState("saving");
-    saveTimerRef.current[updatedRow.id] = setTimeout(async () => {
-      try {
-        const statusCfg = STATUS_CONFIG[updatedRow.bookingStatus] || STATUS_CONFIG.Confirmed;
-        await executeCopilotCrmAction({
-          form_type: "crm_mutation",
-          action_type: "update_crm_record",
-          target_id: updatedRow.crmTripId || updatedRow.tripId,
-          sanctuary_slug: updatedRow.sanctuarySlug,
-          fields: {
-            client_name: updatedRow.name,
-            email: updatedRow.email,
-            phone: updatedRow.phone,
-            sanctuary_slug: updatedRow.sanctuarySlug,
-            room_tier: updatedRow.roomTier,
-            status: statusCfg.dbStatus,
-            total_investment: updatedRow.totalPrice,
-            amount_paid: updatedRow.amountPaid,
-            dietary_requirements: updatedRow.dietaryNotes,
-          },
-        });
-        setSaveState("saved");
-        setSaveMessage(`Saved ${updatedRow.name}`);
-      } catch (err) {
-        console.error("Failed to sync row to CRM:", err);
-        setSaveState("error");
-      }
-    }, 450);
+  /** Saves the one field that changed. Sending the whole row would write display defaults over real data. */
+  const saveRow = async (row: AttendeeRow, changes: Partial<AttendeeRow>, action: () => Promise<unknown>) => {
+    setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, ...changes } : r)));
+    const saved = await runSave(async () => {
+      await action();
+      return `Saved ${row.name}`;
+    });
+    if (!saved) setRows((prev) => prev.map((r) => (r.id === row.id ? row : r)));
   };
 
-  // Update a single field on a row & auto-sync to backend CRM
-  const handleUpdateRow = (rowId: string, field: keyof AttendeeRow, value: any) => {
-    setRows((prev) =>
-      prev.map((row) => {
-        if (row.id !== rowId) return row;
-        const updated: AttendeeRow = { ...row, [field]: value };
-
-        if (field === "totalPrice" || field === "amountPaid") {
-          const total = field === "totalPrice" ? Number(value) || 0 : row.totalPrice;
-          const paid = field === "amountPaid" ? Number(value) || 0 : row.amountPaid;
-          updated.balanceDue =
-            updated.bookingStatus === "Cancelled" || updated.bookingStatus === "Medical Freeze"
-              ? 0
-              : Math.max(0, Math.round((total - paid) * 100) / 100);
-        }
-
-        if (field === "bookingStatus") {
-          const conf = STATUS_CONFIG[value as AttendeeRow["bookingStatus"]];
-          if (conf) {
-            updated.groupCategory = conf.group;
-          }
-          updated.balanceDue =
-            value === "Cancelled" || value === "Medical Freeze"
-              ? 0
-              : Math.max(0, Math.round((updated.totalPrice - updated.amountPaid) * 100) / 100);
-        }
-
-        if (field === "sanctuarySlug") {
-          const found = SANCTUARY_OPTIONS.find((s) => s.slug === value);
-          if (found) {
-            updated.sanctuaryName = found.name;
-          }
-        }
-
-        syncRowToBackend(updated);
-        return updated;
-      })
+  const handleStatusChange = (row: AttendeeRow, status: BookingStatus) => {
+    const warning =
+      status === "Cancelled"
+        ? `Cancel ${row.name}'s booking? Their place goes back on sale.`
+        : status === "Medical Freeze"
+          ? `Put ${row.name} on a medical freeze? They leave the active roster until someone clears them.`
+          : (status === "Deposit Paid" || status === "Confirmed") && row.amountPaid <= 0
+            ? `${row.name} has no payment on record. Mark as ${status} anyway?`
+            : row.bookingStatus === "Medical Freeze"
+              ? `${row.name} is on a medical freeze. Move them back to ${status}?`
+              : null;
+    if (warning && !window.confirm(warning)) return;
+    void saveRow(row, { bookingStatus: status }, () =>
+      updateCrmTripItinerary(row.id, { status: STATUS_CONFIG[status].dbStatus })
     );
   };
 
-  // 1-Line K.I.S.S. Quick Add Guest Handler -> Directly writes to Backend CRM
+  const handleRetreatChange = (row: AttendeeRow, slug: string) => {
+    const target = cohorts.find((c) => c.slug === slug);
+    if (!target) return;
+    const spots = target.spots_remaining > 0 ? `${target.spots_remaining} place(s) are open.` : "That retreat is FULL.";
+    if (
+      !window.confirm(
+        `Move ${row.name} to ${target.title} (${target.dates})?\n\n${spots} The price, payments and flight stay as they are.`
+      )
+    ) {
+      return;
+    }
+    void saveRow(row, { sanctuarySlug: slug, sanctuaryName: target.title, checkInDate: target.dates }, () =>
+      updateCrmTripItinerary(row.id, { sanctuary_slug: slug, title: target.title, dates: target.dates })
+    );
+  };
+
+  const handlePaidCorrection = (row: AttendeeRow, input: string) => {
+    const paid = Number(input);
+    if (input === "" || !Number.isFinite(paid) || paid < 0) {
+      setSaveState("error");
+      setSaveMessage("Enter the total paid as a number, zero or more.");
+      return;
+    }
+    const change = Math.round((paid - row.amountPaid) * 100) / 100;
+    if (
+      !window.confirm(
+        `Correct ${row.name}'s total paid from ${usd(row.amountPaid)} to ${usd(paid)}?\n\n` +
+          `This adds a ${change < 0 ? "-" : "+"}${usd(Math.abs(change))} adjustment to the ledger. ` +
+          "For a new payment, use the amount due link instead, so its method and reference are kept."
+      )
+    ) {
+      return;
+    }
+    void saveRow(row, { amountPaid: paid, balanceDue: Math.max(0, row.totalPrice - paid) }, async () => {
+      const res = await executeCopilotCrmAction({
+        form_type: "crm_mutation",
+        action_type: "update_crm_record",
+        target_id: row.crmTripId || row.id,
+        fields: { amount_paid: paid },
+      });
+      if (!res.success) throw new Error(res.summary || "The amount was not saved.");
+    });
+  };
+
+  const quickCohort = cohorts.find((c) => c.slug === quickSanctuary) || cohorts[0];
+  const quickTotalPlaceholder = quickCohort?.room_tiers.find((tier) => tier.name === quickRoom)?.price;
+
   const handleQuickAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quickName.trim() || addingGuest) return;
+    if (addingGuest || !quickCohort) return;
+    const total = Number(quickTotal);
+    const paid = Number(quickPaid || 0);
+    if (!(total > 0) || !(paid >= 0) || paid > total) {
+      setSaveState("error");
+      setSaveMessage("Enter the total price, and a paid amount no larger than it.");
+      return;
+    }
 
     setAddingGuest(true);
-    setSaveState("saving");
-    try {
-      const cleanName = quickName.trim();
-      const cleanEmail =
-        quickEmail.trim() || `${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@example.com`;
-      const statusCfg = STATUS_CONFIG[quickStatus] || STATUS_CONFIG.Confirmed;
-      const paidVal = Number(quickPaid) || 0;
-
-      await executeCopilotCrmAction({
-        form_type: "crm_mutation",
-        action_type: "create_crm_record",
-        sanctuary_slug: quickSanctuary,
-        fields: {
-          client_name: cleanName,
-          email: cleanEmail,
-          sanctuary_slug: quickSanctuary,
-          room_tier: quickRoom,
-          status: statusCfg.dbStatus,
-          total_investment: 14500,
-          amount_paid: paidVal,
-        },
+    const saved = await runSave(async () => {
+      // An existing guest is matched by email and keeps their profile as it is.
+      await createCrmTrip({
+        client_name: quickName.trim(),
+        client_email: quickEmail.trim().toLowerCase(),
+        sanctuary_slug: quickCohort.slug,
+        title: quickCohort.title,
+        dates: quickCohort.dates,
+        room_tier: quickRoom,
+        total_investment: total,
+        ...(paid > 0 ? { deposit_amount: paid, deposit_paid: true } : {}),
       });
-
+      return `Added ${quickName.trim()} as ${paid > 0 ? "a paid booking" : "a proposal, with nothing paid yet"}`;
+    });
+    if (saved) {
       setQuickName("");
       setQuickEmail("");
+      setQuickTotal("");
+      setQuickPaid("");
       setShowQuickAdd(false);
-      setSaveState("saved");
-      setSaveMessage(`Added ${cleanName} to CRM`);
-      onRefreshData?.();
-    } catch (err) {
-      console.error("Failed to quick-add guest:", err);
-      setSaveState("error");
-    } finally {
-      setAddingGuest(false);
     }
+    setAddingGuest(false);
   };
 
   // Delete row from UI and Backend CRM (respects Financial Audit Guard for paid bookings)
@@ -893,92 +773,35 @@ export default function AttendeeSpreadsheetTab({
     }
   };
 
-  // Duplicate row in Backend CRM
-  const handleDuplicateRow = async (row: AttendeeRow) => {
-    setSaveState("saving");
-    try {
-      const baseName = row.name.replace(/\s*\(Guest\s+\d+\)$/i, "").trim();
-      const existingCopies = rows.filter((r) => r.name.startsWith(baseName)).length;
-      const copyName = `${baseName} (Guest ${existingCopies + 1})`;
-      const baseEmail = row.email.replace(/^guest\d+\./i, "");
-      await executeCopilotCrmAction({
-        form_type: "crm_mutation",
-        action_type: "create_crm_record",
-        sanctuary_slug: row.sanctuarySlug,
-        fields: {
-          client_name: copyName,
-          email: `guest${existingCopies + 1}.${baseEmail}`,
-          sanctuary_slug: row.sanctuarySlug,
-          room_tier: row.roomTier,
-          status: STATUS_CONFIG[row.bookingStatus]?.dbStatus || "CONFIRMED",
-          total_investment: row.totalPrice,
-          amount_paid: row.amountPaid,
-          dietary_requirements: row.dietaryNotes,
-        },
-      });
-      setSaveState("saved");
-      setSaveMessage(`Duplicated ${row.name}`);
-      onRefreshData?.();
-    } catch (err) {
-      console.error("Failed to duplicate row:", err);
-      setSaveState("error");
-    }
-  };
-
-  // Export to CSV
-  const handleExportCSV = () => {
-    const headers = [
-      "Guest Name",
-      "Email",
-      "Sanctuary",
-      "Room Tier",
-      "Booking Status",
-      "Total Price ($)",
-      "Amount Paid ($)",
-      "Balance Due ($)",
-      "Flight Details",
-      "Dietary & Health Notes",
-    ];
-    const csvRows = rows.map((r) => [
-      r.name,
-      r.email,
-      r.sanctuaryName,
-      r.roomTier,
-      r.bookingStatus,
-      r.totalPrice,
-      r.amountPaid,
-      r.balanceDue,
-      r.flightDetails,
-      r.dietaryNotes,
-    ]);
-    downloadCsvRows(
-      `KAI_Sanctuary_Guests_${new Date().toISOString().slice(0, 10)}.csv`,
-      headers,
-      csvRows
-    );
-  };
-
-  // Print Guest Dossier
   const handlePrintDossier = (row: AttendeeRow) => {
+    const cleared = row.medicalClearance === "Cleared";
     printGuestClinicalDossier({
       client_name: row.name,
       sanctuary: row.sanctuaryName,
       room_tier: row.roomTier,
-      overall_severity: row.wellnessClearance === "Confirmed" ? "LOW_CLEAR" : "MODERATE_HOLD",
-      blocked_modalities: [],
+      overall_severity: cleared ? "CLEARED" : `HOLD: ${row.medicalClearance}`,
+      blocked_modalities: cleared ? [] : ["All bodywork and movement sessions, until cleared"],
       clinical_findings: [
         {
-          category: "Dietary",
-          rule: row.dietaryNotes,
-          safe_alternative: "Organic chef-prepared low-inflammatory menu",
+          category: "Medical clearance",
+          rule: row.medicalClearance,
+          safe_alternative: cleared ? "None needed" : "No bodywork or movement sessions until a nurse clears this guest",
         },
         {
-          category: "Aviation & Ground",
-          rule: row.flightStatus,
-          safe_alternative: row.flightDetails,
+          category: "Dietary",
+          rule: row.dietaryNotes || DIET_UNKNOWN,
+          safe_alternative: "Confirm with the guest and the chef before arrival",
+        },
+        ...(row.healthNotes
+          ? [{ category: "Health notes", rule: row.healthNotes, safe_alternative: "Share with the host nurse" }]
+          : []),
+        {
+          category: "Arrival flight",
+          rule: row.flightDetails || "Not on file",
+          safe_alternative: row.checkInDate,
         },
       ],
-      dietary_notes: row.dietaryNotes,
+      dietary_notes: row.dietaryNotes || DIET_UNKNOWN,
       deterministic_hash: `GUEST-${row.id.slice(0, 8)}`,
     });
   };
@@ -995,39 +818,22 @@ export default function AttendeeSpreadsheetTab({
         r.roomTier.toLowerCase().includes(q) ||
         (r.roomNumber && r.roomNumber.toLowerCase().includes(q)) ||
         r.dietaryNotes.toLowerCase().includes(q) ||
-        (r.flightDetails && r.flightDetails.toLowerCase().includes(q)) ||
-        (r.flightStatus && r.flightStatus.toLowerCase().includes(q)) ||
+        r.healthNotes.toLowerCase().includes(q) ||
+        r.flightDetails.toLowerCase().includes(q) ||
         r.bookingStatus.toLowerCase().includes(q);
 
       const matchesDest =
-        destinationFilter === "ALL" || r.sanctuarySlug === destinationFilter;
+        destinationFilter === "ALL" || sameSlug(r.sanctuarySlug, destinationFilter);
 
       const matchesStatus =
         statusFilter === "ALL" || r.bookingStatus === statusFilter;
 
-      let matchesLens = true;
-      if (activeLens === "ALERTS") {
-        const diet = (r.dietaryNotes || "").toLowerCase();
-        matchesLens =
-          !isInactiveRow(r) &&
-          Boolean(
-            diet &&
-            !diet.includes("standard") &&
-            !diet.includes("none") &&
-            !diet.includes("no restrictions")
-          );
-      } else if (activeLens === "BALANCE_DUE") {
-        matchesLens = !isInactiveRow(r) && r.balanceDue > 0;
-      } else if (activeLens === "MISSING_FLIGHT") {
-        matchesLens =
-          !isInactiveRow(r) &&
-          (r.flightStatus === "Awaiting Flight Details" ||
-            !r.flightDetails ||
-            r.flightDetails.toLowerCase().includes("awaiting"));
-      } else if (activeLens === "PENDING_CLEARANCE") {
-        matchesLens =
-          !isInactiveRow(r) && (r.waiverStatus !== "Signed" || r.medicalClearance !== "Cleared");
-      }
+      const matchesLens =
+        activeLens === "ALL" ||
+        (activeLens === "ALERTS" && hasDietAlert(r)) ||
+        (activeLens === "BALANCE_DUE" && owesBalance(r)) ||
+        (activeLens === "MISSING_FLIGHT" && lacksFlight(r)) ||
+        (activeLens === "PENDING_CLEARANCE" && lacksClearance(r));
 
       return matchesSearch && matchesDest && matchesStatus && matchesLens;
     });
@@ -1047,7 +853,26 @@ export default function AttendeeSpreadsheetTab({
     return res;
   }, [rows, deferredSearchQuery, destinationFilter, statusFilter, activeLens, sortField, sortOrder]);
 
-  const activeFilteredRows = filteredRows.filter((r) => !isInactiveRow(r));
+  const handleCopyEmails = async () => {
+    const emails = [...new Set(filteredRows.filter((r) => !isInactiveRow(r)).map((r) => r.email).filter(Boolean))];
+    await navigator.clipboard.writeText(emails.join(", "));
+    setSaveState("saved");
+    setSaveMessage(`Copied ${emails.length} email address(es)`);
+  };
+
+  const handleToggleSelectAll = () => {
+    if (filteredRows.length > 0 && filteredRows.every((r) => selectedRowIds.has(r.id))) {
+      setSelectedRowIds(new Set());
+    } else {
+      setSelectedRowIds(new Set(filteredRows.map((r) => r.id)));
+    }
+  };
+
+  // Quotes and waitlisted guests owe nothing yet, so they stay out of the money totals and the printed sheets.
+  const travellingRows = filteredRows.filter(isBookedRow);
+  const activeFilteredRows = filteredRows.filter(
+    (r) => isBookedRow(r) || (r.amountPaid > 0 && !isInactiveRow(r))
+  );
   const totalAttendees = filteredRows.length;
   const totalBilled = activeFilteredRows.reduce((sum, r) => sum + r.totalPrice, 0);
   const totalCollected = activeFilteredRows.reduce((sum, r) => sum + r.amountPaid, 0);
@@ -1094,13 +919,14 @@ export default function AttendeeSpreadsheetTab({
 
             <div>
               <label className="block text-[10px] font-semibold uppercase text-[#5C6B5E] mb-1">
-                Email (Optional)
+                Email *
               </label>
               <input
                 type="email"
+                required
                 value={quickEmail}
                 onChange={(e) => setQuickEmail(e.target.value)}
-                placeholder="aria@example.com"
+                placeholder="Guest's own address"
                 className="w-full px-3 py-1.5 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2D3E35]"
               />
             </div>
@@ -1110,13 +936,13 @@ export default function AttendeeSpreadsheetTab({
                 Sanctuary
               </label>
               <select
-                value={quickSanctuary}
+                value={quickCohort?.slug || ""}
                 onChange={(e) => setQuickSanctuary(e.target.value)}
                 className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[#2D3E35] focus:bg-white focus:outline-none cursor-pointer"
               >
-                {sanctuaryOptions.map((s) => (
-                  <option key={s.slug} value={s.slug}>
-                    {s.flag} {s.name.split(",")[0]}
+                {cohorts.map((c) => (
+                  <option key={c.slug} value={c.slug}>
+                    {c.title} ({c.dates})
                   </option>
                 ))}
               </select>
@@ -1142,20 +968,18 @@ export default function AttendeeSpreadsheetTab({
             <div className="grid grid-cols-2 gap-1.5">
               <div>
                 <label className="block text-[10px] font-semibold uppercase text-[#5C6B5E] mb-1">
-                  Status
+                  Total ($) *
                 </label>
-                <select
-                  value={quickStatus}
-                  onChange={(e) =>
-                    setQuickStatus(e.target.value as AttendeeRow["bookingStatus"])
-                  }
-                  className="w-full px-2 py-1.5 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[#2D3E35] focus:bg-white focus:outline-none cursor-pointer"
-                >
-                  <option value="Confirmed">Confirmed</option>
-                  <option value="Deposit Paid">Deposit Paid</option>
-                  <option value="In Review">In Review</option>
-                  <option value="Waitlist">Waitlist</option>
-                </select>
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  step="0.01"
+                  value={quickTotal}
+                  onChange={(e) => setQuickTotal(e.target.value)}
+                  placeholder={quickTotalPlaceholder ? String(quickTotalPlaceholder) : "Price"}
+                  className="w-full px-2 py-1.5 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[#2D3E35] focus:bg-white focus:outline-none"
+                />
               </div>
               <div>
                 <label className="block text-[10px] font-semibold uppercase text-[#5C6B5E] mb-1">
@@ -1163,6 +987,9 @@ export default function AttendeeSpreadsheetTab({
                 </label>
                 <input
                   type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="0"
                   value={quickPaid}
                   onChange={(e) => setQuickPaid(e.target.value)}
                   className="w-full px-2 py-1.5 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[#2D3E35] focus:bg-white focus:outline-none"
@@ -1172,7 +999,7 @@ export default function AttendeeSpreadsheetTab({
 
             <button
               type="submit"
-              disabled={addingGuest || !quickName.trim()}
+              disabled={addingGuest || !quickName.trim() || !quickEmail.trim() || !quickCohort}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 bg-[#2D3E35] hover:bg-[#1f2c25] disabled:opacity-50 text-white text-xs font-bold rounded-lg shadow-xs transition-colors cursor-pointer h-[32px]"
             >
               <Plus className="w-4 h-4 text-emerald-400" />
@@ -1227,13 +1054,11 @@ export default function AttendeeSpreadsheetTab({
               className="text-xs bg-[#FAF7F2] border border-[#E5DDD0] rounded-lg px-2.5 py-1.5 text-[#2D3E35] focus:outline-none cursor-pointer"
             >
               <option value="ALL">All Statuses</option>
-              <option value="Confirmed">Confirmed</option>
-              <option value="Deposit Paid">Deposit Paid</option>
-              <option value="In Review">In Review</option>
-              <option value="Waitlist">Waitlist</option>
-              <option value="Completed">Completed</option>
-              <option value="Cancelled">Cancelled</option>
-              <option value="Medical Freeze">Medical Freeze</option>
+              {BOOKING_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {status}
+                </option>
+              ))}
             </select>
 
             {saveState === "saving" && (
@@ -1242,8 +1067,13 @@ export default function AttendeeSpreadsheetTab({
               </span>
             )}
             {saveState === "saved" && (
-              <span className="text-[11px] text-emerald-700 flex items-center gap-1">
+              <span role="status" className="text-[11px] text-emerald-700 flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3" /> {saveMessage || "Saved"}
+              </span>
+            )}
+            {saveState === "error" && (
+              <span role="alert" className="text-[11px] text-rose-700 font-semibold flex items-center gap-1">
+                <AlertCircle className="w-3 h-3 shrink-0" /> {saveMessage || "Not saved"}
               </span>
             )}
           </div>
@@ -1273,7 +1103,7 @@ export default function AttendeeSpreadsheetTab({
                   type="button"
                   onClick={() => {
                     setShowExportMenu(false);
-                    handleExportCSV();
+                    exportCsv(filteredRows, "Guests");
                   }}
                   className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#2D3E35] flex items-center gap-2 cursor-pointer"
                 >
@@ -1285,15 +1115,15 @@ export default function AttendeeSpreadsheetTab({
                   onClick={() => {
                     setShowExportMenu(false);
                     const target = selectedRowIds.size > 0
-                      ? filteredRows.filter((r) => selectedRowIds.has(r.id))
-                      : filteredRows;
+                      ? travellingRows.filter((r) => selectedRowIds.has(r.id))
+                      : travellingRows;
                     const matchedCohort = cohorts.find((c) => c.slug === destinationFilter);
                     printResortRoomingList({
-                      resortName: matchedCohort?.resort_name || "Marival Armony Luxury Resort & Suites",
+                      resortName: matchedCohort?.resort_name || "All retreats",
                       sanctuaryName:
                         matchedCohort?.title ||
                         (destinationFilter !== "ALL" ? destinationFilter : "KAI Wellness Retreats"),
-                      dates: matchedCohort?.dates || "2026 – 2027 Season",
+                      dates: matchedCohort?.dates || "All dates",
                       groupCode: "KAI-GTC-BLOCK",
                       rows: target.map((r) => ({
                         legalName: r.name,
@@ -1302,8 +1132,8 @@ export default function AttendeeSpreadsheetTab({
                         roomNumber: r.roomNumber,
                         companionName: r.companionName,
                         checkIn: r.checkInDate,
-                        flightDetails: r.flightDetails,
-                        dietaryNotes: r.dietaryNotes,
+                        flightDetails: r.flightDetails || "Not on file",
+                        dietaryNotes: careNotes(r.dietaryNotes, r.healthNotes) || DIET_UNKNOWN,
                         waiverStatus: r.waiverStatus,
                         readinessScore: r.readinessScore,
                       })),
@@ -1322,17 +1152,16 @@ export default function AttendeeSpreadsheetTab({
                       title: "Kitchen Dietary & Allergy Sheet",
                       dates: "Active Retreat Service",
                       location: destinationFilter !== "ALL" ? destinationFilter : "Retreat Kitchen",
-                      capacity: filteredRows.length,
-                      guests: filteredRows.map((r) => ({
+                      capacity: travellingRows.length,
+                      guests: travellingRows.map((r) => ({
                         guest_name: r.name,
                         room_tier: r.roomTier,
-                        dietary_notes: r.dietaryNotes || "No restrictions",
-                        // Allergies written in the health notes are not in dietaryNotes, so the backend's flags come first.
+                        dietary_notes: careNotes(r.dietaryNotes, r.healthNotes) || DIET_UNKNOWN,
                         clinical_flags: [
                           ...(r.clinicalFlags || []).filter((flag) => !flag.startsWith("MEDICAL_")),
-                          ...(r.dietaryNotes && !r.dietaryNotes.toLowerCase().includes("no restrictions") ? ["SPECIAL_DIET"] : []),
+                          ...(hasDietAlert(r) ? ["SPECIAL_DIET"] : []),
                         ],
-                        flight: r.flightDetails,
+                        flight: r.flightDetails || "Not on file",
                         arrival: r.checkInDate,
                       })),
                       kitchen_protocols: [
@@ -1354,12 +1183,12 @@ export default function AttendeeSpreadsheetTab({
                       title: "Airport Transfer & Flight Arrival Sheet",
                       dates: "Inbound & Outbound Transfers",
                       location: destinationFilter !== "ALL" ? destinationFilter : "Gateway Airport",
-                      capacity: filteredRows.length,
-                      guests: filteredRows.map((r) => ({
+                      capacity: travellingRows.length,
+                      guests: travellingRows.map((r) => ({
                         guest_name: r.name,
                         room_tier: r.roomTier,
-                        dietary_notes: r.dietaryNotes,
-                        flight: r.flightDetails || "Awaiting Flight Details",
+                        dietary_notes: r.dietaryNotes || DIET_UNKNOWN,
+                        flight: r.flightDetails || "Not on file: ask guest",
                         arrival: r.checkInDate,
                       })),
                       kitchen_protocols: ["Private airport pickup with direct resort transfer."],
@@ -1379,7 +1208,7 @@ export default function AttendeeSpreadsheetTab({
                   className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-[#FAF7F2] text-[#2D3E35] flex items-center gap-2 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5 text-[#5C6B5E]" />
-                  <span>{copiedEmails ? "Copied!" : "Copy Guest Emails"}</span>
+                  <span>Copy Guest Emails</span>
                 </button>
               </div>
             )}
@@ -1444,16 +1273,7 @@ export default function AttendeeSpreadsheetTab({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={async () => {
-                setShowAutoChasePanel((prev) => !prev);
-                await executeCopilotCrmAction({
-                  form_type: "auto_chase_missing",
-                  action_type: "auto_chase_missing",
-                  sanctuary_slug: destinationFilter === "ALL" ? "puerto-vallarta-2027" : destinationFilter,
-                });
-                setSaveState("saved");
-                setSaveMessage("Audited missing items");
-              }}
+              onClick={() => setShowAutoChasePanel((prev) => !prev)}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer border ${showAutoChasePanel
                 ? "bg-[#2D3E35] text-[#FAF7F2] border-[#2D3E35]"
                 : "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200"
@@ -1462,16 +1282,6 @@ export default function AttendeeSpreadsheetTab({
               <Sparkles className="w-3 h-3 text-amber-600" />
               <span>Chase Missing ({needsChaseRows.length})</span>
             </button>
-            {pendingCount > 0 && (
-              <button
-                type="button"
-                onClick={handleOneClickConfirmAllPending}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold transition cursor-pointer"
-              >
-                <Check className="w-3 h-3" />
-                <span>Confirm ({pendingCount})</span>
-              </button>
-            )}
           </div>
         </div>
 
@@ -1510,48 +1320,36 @@ export default function AttendeeSpreadsheetTab({
                   type="button"
                   disabled={stagingChaserBatch}
                   onClick={async () => {
-                    setStagingChaserBatch(true);
-                    try {
-                      const slug = destinationFilter === "ALL" ? "puerto-vallarta-2027" : destinationFilter;
-                      const res = await stageCohortChaserBatch(slug, {
-                        milestone: chaserMilestone,
-                        trip_ids: selectedRowIds.size > 0
-                          ? rows.filter((r) => selectedRowIds.has(r.id) && r.tripId).map((r) => r.tripId!)
-                          : undefined,
-                      });
-                      setSaveState("saved");
-                      setSaveMessage(
-                        `Staged ${res.staged_count} ${chaserMilestone} chaser draft(s) in Action Review Queue (${res.skipped_ready_count} already 100% ready)`
-                      );
-                      if (typeof window !== "undefined") {
-                        window.dispatchEvent(new Event("drafts-updated"));
-                      }
-                    } catch (err) {
-                      setSaveState("error");
-                      setSaveMessage(err instanceof Error ? err.message : "Failed to stage chasers");
-                    } finally {
-                      setStagingChaserBatch(false);
+                    const chosen = selectedRowIds.size > 0 ? selectedRows : needsChaseRows;
+                    const byRetreat = new Map<string, string[]>();
+                    for (const r of chosen) {
+                      if (!isBookedRow(r)) continue;
+                      if (destinationFilter !== "ALL" && !sameSlug(r.sanctuarySlug, destinationFilter)) continue;
+                      byRetreat.set(r.sanctuarySlug, [...(byRetreat.get(r.sanctuarySlug) || []), r.id]);
                     }
+                    setStagingChaserBatch(true);
+                    await runSave(async () => {
+                      let staged = 0;
+                      let ready = 0;
+                      let waiting = 0;
+                      for (const [slug, trip_ids] of byRetreat) {
+                        const res = await stageCohortChaserBatch(slug, { milestone: chaserMilestone, trip_ids });
+                        staged += res.staged_count;
+                        ready += res.skipped_ready_count;
+                        waiting += res.skipped_pending_count;
+                      }
+                      window.dispatchEvent(new Event("drafts-updated"));
+                      return (
+                        `${staged} ${chaserMilestone} reminder(s) ready for review` +
+                        (waiting ? `, ${waiting} already waiting there` : "") +
+                        (ready ? `, ${ready} guest(s) need nothing` : "")
+                      );
+                    });
+                    setStagingChaserBatch(false);
                   }}
                   className="px-2.5 py-1 rounded-md bg-[#2D3E35] hover:bg-[#1f2c25] disabled:opacity-50 text-white text-[11px] font-semibold cursor-pointer"
                 >
                   {stagingChaserBatch ? "Staging..." : `Stage ${chaserMilestone} Chaser Drafts`}
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await executeCopilotCrmAction({
-                      form_type: "batch_crm_update",
-                      action_type: "batch_crm_update",
-                      fields: { batch_operation: "mark all waivers signed" },
-                    });
-                    setSaveState("saved");
-                    setSaveMessage("Marked all cohort waivers signed");
-                    onRefreshData?.();
-                  }}
-                  className="px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold cursor-pointer"
-                >
-                  Mark All Waivers Signed
                 </button>
                 <button
                   type="button"
@@ -1568,22 +1366,14 @@ export default function AttendeeSpreadsheetTab({
                 .slice(0, 6)
                 .map((r) => {
                   const missingList: string[] = [];
-                  if (r.balanceDue > 0) missingList.push(`$${r.balanceDue.toLocaleString()} balance`);
-                  if (
-                    r.flightStatus === "Awaiting Flight Details" ||
-                    !r.flightDetails ||
-                    r.flightDetails.toLowerCase().includes("awaiting")
-                  ) {
-                    missingList.push("flight #");
-                  }
-                  if (r.waiverStatus !== "Signed") missingList.push("waiver");
-                  const cleanDigits = normalizeWhatsAppPhone(r.phone);
-                  const checkInPath = `/my-retreat?ref=${encodeURIComponent(r.crmTripId || r.tripId || r.id)}`;
-                  const checkInUrl =
-                    typeof window !== "undefined" ? `${window.location.origin}${checkInPath}` : checkInPath;
-                  const msgBody = encodeURIComponent(
-                    `Hi ${r.name.split(" ")[0]}, warm greetings from KAI Sanctuary! Quick check-in for your ${r.sanctuaryName.split(",")[0]} stay (${r.roomTier}): could you confirm your ${missingList.join(" & ")} on your 60-second arrival pass here: ${checkInUrl} ? Thank you!`
-                  );
+                  if (owesBalance(r)) missingList.push(`${usd(r.balanceDue)} balance`);
+                  if (lacksFlight(r)) missingList.push("flight number");
+                  if (lacksWaiver(r)) missingList.push("waiver");
+                  const checkInPath = `/my-retreat?ref=${encodeURIComponent(r.crmTripId || r.id)}`;
+                  const message =
+                    `Hi ${r.name.split(" ")[0]}, a quick check-in from KAI about ${r.sanctuaryName.split("(")[0].trim()}. ` +
+                    `Could you send us your ${missingList.join(" and ")} here: ${window.location.origin}${checkInPath} ? Thank you!`;
+                  const whatsApp = whatsAppLink(r.phone, message);
                   return (
                     <div
                       key={r.id}
@@ -1599,24 +1389,28 @@ export default function AttendeeSpreadsheetTab({
                         <a
                           href={checkInPath}
                           className="px-2 py-1 rounded bg-[#2D3E35] hover:bg-[#1f2c25] text-[#FAF7F2] text-[10px] font-bold"
-                          title="Open Guest Self-Service Magic Check-In Pass"
+                          title="Open the guest's own check-in page"
                         >
                           Pass
                         </a>
-                        <a
-                          href={`https://wa.me/${cleanDigits}?text=${msgBody}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px] font-bold"
-                        >
-                          WhatsApp
-                        </a>
-                        <a
-                          href={`mailto:${r.email}?subject=${encodeURIComponent(`KAI Sanctuary Quick Check-In: ${r.name}`)}&body=${msgBody}`}
-                          className="px-2 py-1 rounded bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] text-[10px] font-semibold"
-                        >
-                          Email
-                        </a>
+                        {whatsApp && (
+                          <a
+                            href={whatsApp}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px] font-bold"
+                          >
+                            WhatsApp
+                          </a>
+                        )}
+                        {r.email && (
+                          <a
+                            href={`mailto:${r.email}?subject=${encodeURIComponent("Your KAI retreat: a quick check-in")}&body=${encodeURIComponent(message)}`}
+                            className="px-2 py-1 rounded bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] text-[10px] font-semibold"
+                          >
+                            Email
+                          </a>
+                        )}
                       </div>
                     </div>
                   );
@@ -1637,20 +1431,31 @@ export default function AttendeeSpreadsheetTab({
             <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                onClick={handleBatchConfirmSelected}
+                disabled={bulkBusy}
+                onClick={() => handleBatchStatus("Confirmed")}
                 className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-600 rounded-md font-semibold text-white transition-colors cursor-pointer"
               >
                 Mark as Confirmed
               </button>
               <button
                 type="button"
-                onClick={handleBatchDepositPaidSelected}
+                disabled={bulkBusy}
+                onClick={() => handleBatchStatus("Deposit Paid")}
                 className="px-2.5 py-1 bg-white/10 hover:bg-white/20 rounded-md font-semibold text-white transition-colors cursor-pointer"
               >
                 Mark as Deposit Paid
               </button>
               <button
                 type="button"
+                disabled={bulkBusy}
+                onClick={handleBatchWaiversSigned}
+                className="px-2.5 py-1 bg-white/10 hover:bg-white/20 rounded-md font-semibold text-white transition-colors cursor-pointer"
+              >
+                Waivers Signed
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
                 onClick={handleBatchStageWelcomeEmails}
                 className="px-2.5 py-1 bg-white/10 hover:bg-white/20 rounded-md font-semibold text-white transition-colors cursor-pointer"
               >
@@ -1658,7 +1463,7 @@ export default function AttendeeSpreadsheetTab({
               </button>
               <button
                 type="button"
-                onClick={handleExportSelectedCSV}
+                onClick={() => exportCsv(selectedRows, "Selected_Guests")}
                 className="px-2.5 py-1 bg-white/10 hover:bg-white/20 rounded-md font-semibold text-white transition-colors cursor-pointer"
               >
                 Export CSV
@@ -1676,17 +1481,16 @@ export default function AttendeeSpreadsheetTab({
                   type="button"
                   disabled={bulkBusy}
                   onClick={async () => {
-                    const tripIds = rows.filter((r) => selectedRowIds.has(r.id) && r.tripId).map((r) => r.tripId!);
-                    if (!tripIds.length) return;
                     setBulkBusy(true);
-                    try {
-                      await executeBulkTripAction({ trip_ids: tripIds, action: "assign_host", value: bulkHost });
-                      setSaveState("saved");
-                      setSaveMessage(`Assigned ${bulkHost} to ${tripIds.length} guest(s)`);
-                      onRefreshData?.();
-                    } finally {
-                      setBulkBusy(false);
-                    }
+                    await runSave(async () => {
+                      const res = await executeBulkTripAction({
+                        trip_ids: selectedTripIds,
+                        action: "assign_host",
+                        value: bulkHost,
+                      });
+                      return `Assigned ${bulkHost} to ${res.affected_count} guest(s)`;
+                    });
+                    setBulkBusy(false);
                   }}
                   className="px-2 py-0.5 bg-amber-500/80 hover:bg-amber-500 text-[#2D3E35] rounded text-[10px] font-bold cursor-pointer"
                 >
@@ -1721,23 +1525,21 @@ export default function AttendeeSpreadsheetTab({
                   type="button"
                   disabled={bulkBusy || !bulkBroadcastMsg.trim()}
                   onClick={async () => {
-                    const tripIds = rows.filter((r) => selectedRowIds.has(r.id) && r.tripId).map((r) => r.tripId!);
-                    if (!tripIds.length || !bulkBroadcastMsg.trim()) return;
                     setBulkBusy(true);
-                    try {
+                    const saved = await runSave(async () => {
                       const res = await executeBulkTripAction({
-                        trip_ids: tripIds,
+                        trip_ids: selectedTripIds,
                         action: "stage_broadcast",
                         message: bulkBroadcastMsg.trim(),
                       });
-                      setSaveState("saved");
-                      setSaveMessage(`Staged ${res.staged_draft_ids.length} group update draft(s) for review`);
+                      window.dispatchEvent(new Event("drafts-updated"));
+                      return `${res.staged_draft_ids.length} group note(s) ready for review`;
+                    });
+                    if (saved) {
                       setBulkBroadcastMsg("");
                       setShowBulkBroadcast(false);
-                      if (typeof window !== "undefined") window.dispatchEvent(new Event("drafts-updated"));
-                    } finally {
-                      setBulkBusy(false);
                     }
+                    setBulkBusy(false);
                   }}
                   className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-md font-bold text-xs cursor-pointer"
                 >
@@ -1838,8 +1640,7 @@ export default function AttendeeSpreadsheetTab({
                 </tr>
               ) : (
                 filteredRows.map((row) => {
-                  const statusConfig =
-                    STATUS_CONFIG[row.bookingStatus] || STATUS_CONFIG.Confirmed;
+                  const statusConfig = STATUS_CONFIG[row.bookingStatus];
                   const initials = row.name
                     .split(" ")
                     .map((n) => n[0])
@@ -1901,14 +1702,9 @@ export default function AttendeeSpreadsheetTab({
                               </span>
                             </div>
                             <div className="flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                value={row.email}
-                                onChange={(e) =>
-                                  handleUpdateRow(row.id, "email", e.target.value)
-                                }
-                                className="w-full text-[11px] text-[#5C6B5E] bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1 rounded border border-transparent hover:border-[#E5DDD0]"
-                              />
+                              <span className="text-[11px] text-[#5C6B5E] truncate px-1">
+                                {row.email || "No email on file"}
+                              </span>
                               {row.companionName && (
                                 <span className="text-[10px] text-amber-900 bg-amber-50 px-1.5 rounded border border-amber-200 whitespace-nowrap shrink-0">
                                   + {row.companionName}
@@ -1923,13 +1719,16 @@ export default function AttendeeSpreadsheetTab({
                       <td className="py-2.5 px-3">
                         <select
                           value={row.sanctuarySlug}
-                          onChange={(e) =>
-                            handleUpdateRow(row.id, "sanctuarySlug", e.target.value)
-                          }
+                          aria-label={`Retreat for ${row.name}`}
+                          onChange={(e) => handleRetreatChange(row, e.target.value)}
                           className="w-full text-xs bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1.5 py-1 rounded border border-transparent hover:border-[#E5DDD0] text-[#2D3E35] font-medium cursor-pointer"
                         >
                           {sanctuaryOptions.map((s) => (
-                            <option key={s.slug} value={s.slug}>
+                            <option
+                              key={s.slug}
+                              value={s.slug}
+                              disabled={s.slug !== row.sanctuarySlug && !cohorts.some((c) => c.slug === s.slug)}
+                            >
                               {s.flag} {s.name.split(",")[0]}
                             </option>
                           ))}
@@ -1940,13 +1739,17 @@ export default function AttendeeSpreadsheetTab({
                       <td className="py-2.5 px-3">
                         <select
                           value={row.roomTier}
-                          onChange={(e) =>
-                            handleUpdateRow(row.id, "roomTier", e.target.value)
-                          }
+                          aria-label={`Room for ${row.name}`}
+                          onChange={(e) => {
+                            const roomTier = e.target.value;
+                            void saveRow(row, { roomTier }, () =>
+                              updateCrmTripItinerary(row.id, { room_tier: roomTier })
+                            );
+                          }}
                           className="w-full text-xs bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1.5 py-1 rounded border border-transparent hover:border-[#E5DDD0] text-[#2D3E35] font-medium cursor-pointer"
                         >
                           {!ROOM_TIER_OPTIONS.includes(row.roomTier) && (
-                            <option value={row.roomTier}>{row.roomTier}</option>
+                            <option value={row.roomTier}>{row.roomTier || "Not chosen"}</option>
                           )}
                           {ROOM_TIER_OPTIONS.map((room) => (
                             <option key={room} value={room}>
@@ -1960,36 +1763,15 @@ export default function AttendeeSpreadsheetTab({
                       <td className="py-2 px-3">
                         <select
                           value={row.bookingStatus}
-                          onChange={(e) =>
-                            handleUpdateRow(
-                              row.id,
-                              "bookingStatus",
-                              e.target.value
-                            )
-                          }
-                          className={`w-full py-1 px-2 rounded-md font-semibold text-center text-xs cursor-pointer transition-colors border-0 ${statusConfig.bg} ${statusConfig.text}`}
+                          aria-label={`Status for ${row.name}`}
+                          onChange={(e) => handleStatusChange(row, e.target.value as BookingStatus)}
+                          className={`w-full py-1 px-2 rounded-md font-semibold text-center text-xs text-white cursor-pointer transition-colors border-0 ${statusConfig.bg}`}
                         >
-                          <option value="Confirmed" className="bg-white text-emerald-800 font-bold">
-                            Confirmed
-                          </option>
-                          <option value="Deposit Paid" className="bg-white text-amber-800 font-bold">
-                            Deposit Paid
-                          </option>
-                          <option value="In Review" className="bg-white text-sky-800 font-bold">
-                            In Review
-                          </option>
-                          <option value="Waitlist" className="bg-white text-purple-800 font-bold">
-                            Waitlist
-                          </option>
-                          <option value="Completed" className="bg-white text-stone-800 font-bold">
-                            Completed
-                          </option>
-                          <option value="Cancelled" className="bg-white text-rose-800 font-bold">
-                            Cancelled
-                          </option>
-                          <option value="Medical Freeze" className="bg-white text-indigo-800 font-bold">
-                            Medical Freeze
-                          </option>
+                          {BOOKING_STATUSES.map((status) => (
+                            <option key={status} value={status} className={`bg-white font-bold ${STATUS_CONFIG[status].option}`}>
+                              {status}
+                            </option>
+                          ))}
                         </select>
                       </td>
 
@@ -1997,16 +1779,11 @@ export default function AttendeeSpreadsheetTab({
                       <td className="py-2 px-3 text-right">
                         <div className="flex items-center justify-end gap-0.5">
                           <span className="text-[11px] text-[#5C6B5E]">$</span>
-                          <input
+                          <EditableCell
                             type="number"
-                            value={row.amountPaid}
-                            onChange={(e) =>
-                              handleUpdateRow(
-                                row.id,
-                                "amountPaid",
-                                Number(e.target.value)
-                              )
-                            }
+                            label={`Total paid by ${row.name}`}
+                            value={String(row.amountPaid)}
+                            onCommit={(value) => handlePaidCorrection(row, value)}
                             className="w-18 text-right font-semibold text-emerald-800 bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1 py-0.5 rounded border border-transparent hover:border-[#E5DDD0]"
                           />
                         </div>
@@ -2014,7 +1791,9 @@ export default function AttendeeSpreadsheetTab({
                           <span className="text-[#5C6B5E]">
                             / ${row.totalPrice.toLocaleString()}
                           </span>
-                          {row.balanceDue <= 0 ? (
+                          {isInactiveRow(row) ? (
+                            <span className="text-[#5C6B5E]">{row.bookingStatus}</span>
+                          ) : row.balanceDue <= 0 ? (
                             <span className="text-emerald-700 font-semibold">Paid</span>
                           ) : (
                             <button
@@ -2031,18 +1810,27 @@ export default function AttendeeSpreadsheetTab({
 
                       {/* 6. Dietary & Flight Notes */}
                       <td className="py-2 px-3">
-                        <input
-                          type="text"
+                        <EditableCell
+                          label={`Dietary needs of ${row.name}`}
                           value={row.dietaryNotes}
-                          onChange={(e) =>
-                            handleUpdateRow(row.id, "dietaryNotes", e.target.value)
-                          }
-                          placeholder="Dietary notes…"
+                          placeholder={DIET_UNKNOWN}
+                          onCommit={(value) => {
+                            if (!row.clientId) return;
+                            const clientId = row.clientId;
+                            void saveRow(row, { dietaryNotes: value }, () =>
+                              updateCrmClient(clientId, { dietary_requirements: value })
+                            );
+                          }}
                           className="w-full text-xs text-[#2D3E35] bg-transparent hover:bg-white focus:bg-white focus:outline-none px-1 py-0.5 rounded border border-transparent hover:border-[#E5DDD0]"
                         />
+                        {row.healthNotes && (
+                          <div className="text-[10px] text-amber-900 px-1 truncate" title={row.healthNotes}>
+                            Health: {row.healthNotes}
+                          </div>
+                        )}
                         <div className="text-[10px] text-[#5C6B5E] px-1 truncate flex items-center gap-1">
                           <Plane className="w-3 h-3 text-[#5C6B5E] shrink-0" />
-                          <span>{row.flightDetails}</span>
+                          <span>{row.flightDetails || "No flight on file"}</span>
                         </div>
                       </td>
 

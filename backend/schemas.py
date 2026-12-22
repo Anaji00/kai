@@ -265,5 +265,6 @@ class HealthResponse(BaseModel):
     status: str
     version: str
     databaseConnected: bool
+    databasePersistent: bool
     totalRetreats: int
     hostAgency: str

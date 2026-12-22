@@ -26,6 +26,8 @@ from backend.services.email_service import (
     send_email_with_smtp_fallback,
 )
 from backend.sidecar.services.crm_client import KaiTravelCRMClient, crm_client
+from backend.sidecar.services.guest_links import is_placeholder_email
+from backend.sidecar.services.guest_profile import trim_activity_log
 from backend.sidecar.services.messaging import authorize_and_dispatch_sms
 from backend.sidecar.services.whatsapp_dispatcher import build_drafts_digest_card
 from backend.config import settings
@@ -230,7 +232,7 @@ def _log_outbound_draft_to_crm(
             "draft_id": draft.id,
             "timestamp": now_iso,
         })
-        client.activity_log = log_entries[:100]
+        client.activity_log = trim_activity_log(log_entries)
 
     return matched_clients[0].id
 
@@ -372,6 +374,8 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
 
         recipient_list = [e.strip() for e in recipient_email.replace(";", ",").split(",") if e.strip()]
         if is_live_email:
+            if all(is_placeholder_email(e) for e in recipient_list):
+                raise RuntimeError(f"{draft.guest_name} has no real email address on file. Add one to the guest profile, then approve this again.")
             email_res = send_email_with_smtp_fallback(
                 to_emails=recipient_list,
                 subject=subject,

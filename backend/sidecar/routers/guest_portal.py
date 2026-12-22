@@ -23,6 +23,7 @@ from sqlalchemy import or_
 import uuid
 import secrets
 from datetime import datetime, timedelta, timezone
+from backend.sidecar.services.guest_profile import trim_activity_log
 from backend.sidecar.services.guest_portal_service import (
     get_guest_portal_data,
     validate_guest_token,
@@ -1218,7 +1219,7 @@ async def upload_guest_travel_document(
         "operator_name": "Guest Self-Service",
         "timestamp": uploaded_at,
     })
-    client.activity_log = activity[:100]
+    client.activity_log = trim_activity_log(activity)
 
     display_name = client.full_name or guest_name or guest_email
     draft = ActionDraft(

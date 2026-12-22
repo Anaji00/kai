@@ -42,6 +42,7 @@ from backend.sidecar.routers import (
     guest_portal as sidecar_guest_portal,
     crm as sidecar_crm,
     crm_enhancements as sidecar_crm_enhancements,
+    crm_today as sidecar_crm_today,
 )
 
 from fastapi import Request
@@ -178,6 +179,7 @@ app.include_router(sidecar_vendors.router, prefix=f"{settings.API_V1_PREFIX}/sid
 app.include_router(sidecar_system.router, prefix=f"{settings.API_V1_PREFIX}/sidecar", dependencies=[Depends(get_current_admin)])
 app.include_router(sidecar_continuity.router, prefix=f"{settings.API_V1_PREFIX}/sidecar", dependencies=[Depends(get_current_admin)])
 app.include_router(sidecar_crm_enhancements.cron_router, prefix=f"{settings.API_V1_PREFIX}/sidecar")
+app.include_router(sidecar_crm_today.router, prefix=f"{settings.API_V1_PREFIX}/sidecar", dependencies=[Depends(get_current_admin)])
 app.include_router(sidecar_crm_enhancements.router, prefix=f"{settings.API_V1_PREFIX}/sidecar", dependencies=[Depends(get_current_admin)])
 app.include_router(sidecar_crm.router, prefix=f"{settings.API_V1_PREFIX}/sidecar", dependencies=[Depends(get_current_admin)])
 

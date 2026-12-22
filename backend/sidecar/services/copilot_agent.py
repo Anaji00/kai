@@ -2,7 +2,12 @@ import difflib
 import json
 import logging
 import re
+import uuid
+from datetime import datetime
 from typing import Dict, Any, List, Optional
+
+from sqlalchemy import func
+
 from backend.config import settings
 from backend.sidecar.services.llm_service import query_llm_chat
 from backend.sidecar.services.thesis_rag import SANCTUARY_KNOWLEDGE_SEEDS
@@ -14,7 +19,13 @@ from backend.sidecar.services.dining_service import search_dining_spots, seed_de
 from backend.sidecar.services.reviews_service import get_sanctuary_reviews, seed_default_reviews_if_empty
 from backend.sidecar.services.destination_service import get_destination_guide, seed_default_destination_guides_if_empty
 from backend.sidecar.services.sales_agent import sales_agent
-from backend.sidecar.services.crm_ledger import refresh_client_totals
+from backend.sidecar.services.crm_ledger import (
+    compute_trip_paid,
+    refresh_client_totals,
+    refresh_trip_balance,
+    set_trip_total,
+)
+from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
 from backend.models import ActionDraft
 logger = logging.getLogger("kai_copilot_agent")
 
@@ -110,6 +121,17 @@ TOOL_DESCRIPTIONS_LAYMAN = {
         "why_it_matters": "Tracks commission percentages, booking codes, and lead times so you can book trusted suppliers with 1 click without digging through old contracts."
     }
 }
+
+def _ledger_entry(amount: float, method: str, when: datetime, operator: str) -> Dict[str, Any]:
+    return {
+        "payment_id": str(uuid.uuid4()),
+        "amount": amount,
+        "currency": "USD",
+        "payment_method": method,
+        "processed_by": operator,
+        "timestamp": when.isoformat(),
+    }
+
 
 class ClinicalCopilotAgent:
     """
@@ -1960,19 +1982,17 @@ class ClinicalCopilotAgent:
             preset = self.VAX_PACKAGE_PRESETS.get(res_num)
             travelers = fields.get("travelers") or (preset["travelers"] if preset else [])
             if not travelers:
-                travelers = [
-                    {
-                        "full_name": str(fields.get("client_name") or f"VAX Traveler #{res_num[-4:]}"),
-                        "email": f"vax.{res_num[-4:]}@kai-guest.com",
-                        "phone": "+1 (312) 555-0190",
-                        "origin_airport": "ORD",
-                        "airline": "United Airlines",
-                        "flight_number": "UA-1422",
-                        "cabin": "First Class",
-                        "dietary": "Whole-Food Organic",
-                        "is_primary": True,
-                    }
-                ]
+                return {
+                    "success": False,
+                    "entity_type": "VAXPackageImport",
+                    "record_id": None,
+                    "title": f"VAX #{res_num} Not Imported",
+                    "summary": (
+                        f"KAI has no traveler details for VAX #{res_num}, so nothing was saved. "
+                        "Paste the full confirmation text into Paste VAX on the Guests page."
+                    ),
+                    "changes": {},
+                }
             pkg_sanctuary = self.resolve_sanctuary_slug(
                 str(fields.get("sanctuary_slug") or (preset["sanctuary_slug"] if preset else sanctuary_slug)),
                 default=sanctuary_slug,
@@ -2001,9 +2021,9 @@ class ClinicalCopilotAgent:
                         crm_contact_id=f"kai_cnt_{uuid.uuid4().hex[:8]}",
                         full_name=t_name,
                         email=t_email,
-                        phone=str(trv.get("phone") or "+1 (312) 555-0184"),
-                        dietary_requirements=str(trv.get("dietary") or "Standard Whole Foods"),
-                        health_notes=f"VAX #{res_num} ({pkg_supplier}) · Origin: {trv.get('origin_airport', 'ORD')} ({trv.get('airline', 'Air')} {trv.get('flight_number', 'TBD')}) · Transfer: {pkg_transfer}",
+                        phone=trv.get("phone") or None,
+                        dietary_requirements=trv.get("dietary") or None,
+                        notes=f"VAX #{res_num} ({pkg_supplier}) · Origin: {trv.get('origin_airport', 'ORD')} ({trv.get('airline', 'Air')} {trv.get('flight_number', 'TBD')}) · Transfer: {pkg_transfer}",
                         tags=tags,
                         total_lifetime_spend=pkg_dep if idx == 0 else 0.0,
                         total_trips_count=1,
@@ -2179,10 +2199,8 @@ class ClinicalCopilotAgent:
                 dep_paid = min(total_inv, labeled_deposit)
             elif labeled_balance is not None and labeled_balance <= total_inv:
                 dep_paid = round(max(0.0, total_inv - labeled_balance), 2)
-            elif len(money_vals) >= 2:
-                dep_paid = min(total_inv, money_vals[1])
             else:
-                dep_paid = round(total_inv * 0.30, 2)
+                dep_paid = 0.0  # The text states no payment, so none is recorded.
             bal_due = round(max(0.0, total_inv - dep_paid), 2)
 
             diets = []
@@ -2196,7 +2214,7 @@ class ClinicalCopilotAgent:
             ]:
                 if re.search(pat, lower_text):
                     diets.append(label)
-            diet_str = str(fields.get("dietary_requirements") or (", ".join(diets) if diets else "Whole-Food Organic"))
+            diet_str = str(fields.get("dietary_requirements") or ", ".join(diets)) or None
 
             flight_num = " / ".join(f"{a.upper()}-{n}" for a, n in fl_matches) if fl_matches else str(fields.get("flight_number") or "")
             airline_map = {"UA": "United Airlines", "AA": "American Airlines", "DL": "Delta Air Lines", "B6": "JetBlue Mint", "WN": "Southwest Airlines", "AS": "Alaska Airlines"}
@@ -2226,7 +2244,10 @@ class ClinicalCopilotAgent:
             else:
                 if g_phone:
                     client.phone = g_phone
-                client.dietary_requirements = diet_str
+                known_diet = (client.dietary_requirements or "").strip()
+                if diet_str and diet_str.lower() not in known_diet.lower():
+                    # Added to what is on file: replacing it could drop an allergy the text does not repeat.
+                    client.dietary_requirements = f"{known_diet}; {diet_str}" if known_diet else diet_str
                 if comp_name:
                     client.companion_name = comp_name
                 client.tags = list(dict.fromkeys(list(client.tags or []) + tags))
@@ -2241,8 +2262,6 @@ class ClinicalCopilotAgent:
                         crm_contact_id=f"kai_cnt_{uuid.uuid4().hex[:8]}",
                         full_name=comp_name,
                         email=comp_email,
-                        phone=g_phone or None,
-                        dietary_requirements=diet_str,
                         companion_id=client.id,
                         companion_name=client.full_name,
                         tags=["KAI_GUEST", "SMART_PASTE_COMPANION"],
@@ -2259,6 +2278,7 @@ class ClinicalCopilotAgent:
                 **({"flight_number": flight_num} if flight_num else {}),
                 **({"vax_reservation_number": vax_num} if vax_num else {}),
             }
+            paste_status = "CONFIRMED" if bal_due == 0 else "DEPOSIT_PAID" if dep_paid > 0 else "PROPOSED_ITINERARY"
             if not trip:
                 trip = CRMTrip(
                     id=str(uuid.uuid4()),
@@ -2270,9 +2290,9 @@ class ClinicalCopilotAgent:
                     title=trip_title,
                     dates="Upcoming Retreat",
                     room_tier=room_tier,
-                    status="CONFIRMED" if bal_due == 0 else "DEPOSIT_PAID",
+                    status=paste_status,
                     total_investment=total_inv,
-                    deposit_amount=dep_paid,
+                    deposit_amount=dep_paid or round(total_inv * 0.30, 2),
                     deposit_status="PAID" if dep_paid > 0 else "PENDING_CLIENT_AUTHORIZATION",
                     final_balance=bal_due,
                     final_balance_status="PAID" if bal_due == 0 else "SCHEDULED",
@@ -2281,12 +2301,15 @@ class ClinicalCopilotAgent:
                 db.add(trip)
             else:
                 trip.room_tier = room_tier
-                trip.total_investment = total_inv
-                trip.deposit_amount = dep_paid
-                trip.final_balance = bal_due
-                trip.deposit_status = "PAID" if dep_paid > 0 else trip.deposit_status
-                trip.final_balance_status = "PAID" if bal_due == 0 else "SCHEDULED"
-                trip.status = "CONFIRMED" if bal_due == 0 else "DEPOSIT_PAID"
+                if trip.payment_history or dep_paid <= 0:
+                    set_trip_total(trip, total_inv)  # The recorded payments outrank what the pasted text says.
+                else:
+                    trip.total_investment = total_inv
+                    trip.deposit_amount = dep_paid
+                    trip.final_balance = bal_due
+                    trip.deposit_status = "PAID"
+                    trip.final_balance_status = "PAID" if bal_due == 0 else "SCHEDULED"
+                    trip.status = paste_status
                 if smart_flight_obj:
                     trip.smart_flight = {**(trip.smart_flight or {}), **smart_flight_obj}
                 trip.updated_at = datetime.now(timezone.utc)
@@ -2338,30 +2361,34 @@ class ClinicalCopilotAgent:
             share_b_cents = total_cents - share_a_cents
             share_a = share_a_cents / 100.0
             share_b = share_b_cents / 100.0
-            dep_a = round(share_a * 0.3, 2)
-            dep_b = round(share_b * 0.3, 2)
+            if compute_trip_paid(trip) > share_a + 0.005:
+                raise ValueError(
+                    f"{trip.client_name} has already paid ${compute_trip_paid(trip):,.2f}, more than a half share of "
+                    f"${share_a:,.2f}. Refund or reassign that payment before splitting."
+                )
 
             clean_title = re.sub(r"\s*\(50%\s*Split[^)]*\)", "", trip.title or "Retreat Package", flags=re.I).strip()
             trip.title = f"{clean_title} (50% Split Folio A)"
-            trip.total_investment = share_a
-            trip.deposit_amount = dep_a
-            trip.final_balance = round(max(0.0, share_a - dep_a), 2)
+            set_trip_total(trip, share_a)
             trip.updated_at = datetime.now(timezone.utc)
 
-            comp_client = db.query(CRMClient).filter(CRMClient.full_name.ilike(f"%{companion_name}%")).first()
+            companion_email = str(fields.get("companion_email") or "").strip().lower()
+            comp_client = db.query(CRMClient).filter(
+                CRMClient.email == companion_email if companion_email
+                else func.lower(CRMClient.full_name) == companion_name.lower()
+            ).first()
             if not comp_client:
                 slug_email = re.sub(r"[^a-z0-9.]", "", companion_name.lower().replace(" ", ".")) or "companion"
                 comp_client = CRMClient(
                     id=str(uuid.uuid4()),
                     crm_contact_id=f"kai_cnt_{uuid.uuid4().hex[:8]}",
                     full_name=companion_name,
-                    email=f"{slug_email}@kai-guest.com",
+                    email=companion_email or f"{slug_email}.{uuid.uuid4().hex[:4]}@kai-guest.com",
                     phone=None,
-                    dietary_requirements="Whole-Food Organic",
                     tags=["KAI_GUEST", "SPLIT_FOLIO_50_50"],
                     companion_id=trip.client_id,
                     companion_name=trip.client_name,
-                    total_lifetime_spend=dep_b,
+                    total_lifetime_spend=0.0,
                     total_trips_count=1,
                     source="SPLIT_FOLIO_AUTOMATION",
                     notes=f"50/50 shared room companion folio paired with {trip.client_name}.",
@@ -2384,20 +2411,18 @@ class ClinicalCopilotAgent:
                     sanctuary_slug=trip.sanctuary_slug,
                     title=f"{clean_title} (50% Split Folio B)",
                     dates=trip.dates,
-                    status="DEPOSIT_PAID",
+                    status="PROPOSED_ITINERARY",
                     room_tier=trip.room_tier,
                     total_investment=share_b,
-                    deposit_amount=dep_b,
-                    final_balance=round(max(0.0, share_b - dep_b), 2),
-                    deposit_status="PAID",
+                    deposit_amount=round(share_b * 0.3, 2),
+                    final_balance=share_b,
+                    deposit_status="PENDING_CLIENT_AUTHORIZATION",
                     final_balance_status="SCHEDULED",
                 )
                 db.add(comp_trip)
                 db.flush()
             else:
-                comp_trip.total_investment = share_b
-                comp_trip.deposit_amount = dep_b
-                comp_trip.final_balance = round(max(0.0, share_b - dep_b), 2)
+                set_trip_total(comp_trip, share_b)
                 comp_trip.companion_trip_id = trip.id
                 comp_trip.updated_at = datetime.now(timezone.utc)
 
@@ -2418,8 +2443,9 @@ class ClinicalCopilotAgent:
 
         # 0C. Auto-Chase Missing Flights, Waivers & Balances
         if form_type == "auto_chase_missing":
-            trips = db.query(CRMTrip).all()
-            clients = db.query(CRMClient).all()
+            trips = [t for t in db.query(CRMTrip) if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES]
+            travelling = {t.client_id for t in trips}
+            clients = [c for c in db.query(CRMClient) if c.id in travelling]
             missing_flights = sum(
                 1
                 for t in trips
@@ -2446,55 +2472,65 @@ class ClinicalCopilotAgent:
         # 0D. VAX / ALGV Commission Reconciliation & Batch Updates
         if form_type in ("reconcile_commissions", "batch_crm_update"):
             trips = db.query(CRMTrip).all()
-            clients = db.query(CRMClient).all()
             batch_op = str(fields.get("batch_operation") or raw_instruction or "").lower()
             updated_count = 0
 
             if form_type == "batch_crm_update":
                 now_utc = datetime.now(timezone.utc)
+                operator_label = getattr(admin, "full_name", None) or "KAI Assistant"
+                records_money_or_consent = any(word in batch_op for word in ("settle", "balance", "waiver"))
+                wanted_ids = {str(i) for i in fields.get("trip_ids") or []}
+                cohort_slug = str(fields.get("sanctuary_slug") or "").strip().lower()
+                if wanted_ids:
+                    trips = [t for t in trips if t.id in wanted_ids or t.crm_trip_id in wanted_ids]
+                elif cohort_slug and not records_money_or_consent:
+                    trips = [t for t in trips if (t.sanctuary_slug or "").strip().lower() == cohort_slug]
+                else:
+                    return {
+                        "success": False,
+                        "entity_type": "BatchCrmUpdate",
+                        "record_id": None,
+                        "title": "Choose the Guests First",
+                        "summary": (
+                            "Nothing was changed. Payments and signed waivers are recorded only for guests you select: "
+                            "tick them in the Roster, then run the action."
+                        ),
+                        "changes": {"updated_records": 0},
+                    }
+                trips = [t for t in trips if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES]
                 if "settle" in batch_op or "balance" in batch_op:
                     for t in trips:
-                        if (t.status or "").upper() in ("CANCELLED", "MEDICAL_FREEZE"):
+                        paid = compute_trip_paid(t)
+                        delta = round(float(t.total_investment or 0) - paid, 2)
+                        if delta <= 0:
                             continue
-                        rem_bal = round(float(t.final_balance or 0), 2)
-                        if rem_bal > 0:
-                            hist = list(t.payment_history or [])
-                            current_paid = round(sum(float(p.get("amount", p.get("amount_usd", 0.0))) for p in hist), 2)
-                            delta = round(float(t.total_investment or 0) - current_paid, 2)
-                            if delta > 0:
-                                hist.append({
-                                    "id": f"pay_{uuid.uuid4().hex[:6]}",
-                                    "amount": delta,
-                                    "amount_usd": delta,
-                                    "currency": "USD",
-                                    "method": "Batch Balance Settlement",
-                                    "recorded_at": now_utc.isoformat(),
-                                    "recorded_by": "Advisor Portal",
-                                })
-                                t.payment_history = hist
-                            t.deposit_amount = float(t.total_investment or 0)
-                            t.deposit_status = "PAID"
-                            t.final_balance = 0.0
-                            t.final_balance_status = "SETTLED_IN_FULL"
-                            t.status = "CONFIRMED"
-                            t.updated_at = now_utc
-                            updated_count += 1
-                    db.commit()
+                        hist = list(t.payment_history or [])
+                        if not hist and paid > 0:
+                            # Money recorded before the ledger existed; without this line the total would fall short.
+                            hist.append(_ledger_entry(paid, "Balance Brought Forward", now_utc, operator_label))
+                        hist.append(_ledger_entry(delta, "Batch Balance Settlement", now_utc, operator_label))
+                        t.payment_history = hist
+                        refresh_trip_balance(t)
+                        refresh_client_totals(db, db.query(CRMClient).filter(CRMClient.id == t.client_id).first())
+                        updated_count += 1
                 elif "waiver" in batch_op:
-                    for c in clients:
-                        if getattr(c, "waiver_status", "PENDING") != "SIGNED":
+                    client_ids = {t.client_id for t in trips}
+                    for c in db.query(CRMClient).filter(CRMClient.id.in_(client_ids)):
+                        if c.waiver_status not in ("SIGNED", "EXEMPT"):
                             c.waiver_status = "SIGNED"
                             c.waiver_signed_at = now_utc
-                            c.updated_at = now_utc
                             updated_count += 1
-                    db.commit()
                 elif "confirm" in batch_op:
                     for t in trips:
                         if t.status in ("DEPOSIT_PAID", "PROPOSED_ITINERARY"):
                             t.status = "CONFIRMED"
                             t.updated_at = now_utc
                             updated_count += 1
-                    db.commit()
+                self._audit_action(
+                    db, admin, "COPILOT_BATCH_UPDATE", "crm_trips", f"{updated_count}_records",
+                    {"operation": batch_op[:120], "trip_ids": [t.id for t in trips], "updated": updated_count},
+                )
+                db.commit()
 
             gross_total = round(sum(float(t.total_investment or 0) for t in trips), 2)
             collected = round(sum(max(0.0, float(t.total_investment or 0) - float(t.final_balance or 0)) for t in trips), 2)
@@ -2674,7 +2710,7 @@ class ClinicalCopilotAgent:
             guest_name = str(fields.get("name") or fields.get("client_name") or fields.get("full_name") or "New Retreat Guest").strip()
             clean_slug = re.sub(r'[^a-z0-9\.]', '', guest_name.lower().replace(' ', '.')) or "guest"
             email = str(fields.get("email") or f"{clean_slug}@kai-guest.com").strip().lower()
-            phone = str(fields.get("phone") or "+1 (555) 019-2834")
+            phone = str(fields.get("phone") or "") or None
             room_tier = str(fields.get("room_tier") or s_cfg["villa_tier"])
             total_amt = _parse_money(fields.get("total_amount") or fields.get("total_investment"), float(s_cfg["standard_6night_villa"]))
             dep_amt = _parse_money(fields.get("deposit_30") or fields.get("deposit_amount"), round(total_amt * 0.30, 2))
@@ -2691,10 +2727,10 @@ class ClinicalCopilotAgent:
                     full_name=guest_name,
                     email=email,
                     phone=phone,
-                    dietary_requirements=str(fields.get("dietary_requirements") or "Organic, Seed-Oil-Free, Anti-Inflammatory"),
-                    health_notes=str(fields.get("clinical_notes") or fields.get("health_notes") or "Cleared for restorative somatic itinerary."),
+                    dietary_requirements=fields.get("dietary_requirements") or None,
+                    health_notes=fields.get("clinical_notes") or fields.get("health_notes") or None,
                     tags=["KAI_GUEST", "AI_CONCIERGE_ADDED"],
-                    total_lifetime_spend=dep_amt if trip_status == "CONFIRMED" else 0.0,
+                    total_lifetime_spend=0.0,
                     total_trips_count=1,
                     source="KAI_AI_ASSISTANT",
                 )
@@ -2762,7 +2798,14 @@ class ClinicalCopilotAgent:
         if action_subtype == "cohort_update":
             cohort = db.query(SanctuaryCohort).filter(SanctuaryCohort.slug.ilike(f"%{sanctuary_slug}%")).first()
             if not cohort:
-                cohort = db.query(SanctuaryCohort).first()
+                return {
+                    "success": False,
+                    "entity_type": "SanctuaryCohort",
+                    "record_id": None,
+                    "title": "Retreat Not Found",
+                    "summary": f"No retreat matches '{sanctuary_slug}'. Nothing was changed.",
+                    "changes": {},
+                }
             if cohort:
                 changes = {}
                 if "capacity_limit" in fields:
@@ -2786,19 +2829,16 @@ class ClinicalCopilotAgent:
                 }
 
         if action_subtype == "approve_records":
-            pending_drafts = db.query(ActionDraft).filter(ActionDraft.status == "pending_review").all()
-            count_drafts = len(pending_drafts)
-            for d in pending_drafts:
-                d.status = "approved"
-                d.reviewed_at = datetime.now(timezone.utc)
-            db.commit()
+            # Approving a letter emails the guest, so each one is read and approved in the review queue.
+            count_drafts = db.query(ActionDraft).filter(ActionDraft.status == "pending_review").count()
             return {
-                "success": True,
+                "success": False,
                 "entity_type": "ActionDraft",
-                "record_id": f"{count_drafts}_drafts",
-                "title": f"Approved {count_drafts} Pending Action Draft(s)",
-                "summary": f"Marked {count_drafts} pending draft(s) as approved in the Action Review Queue.",
-                "changes": {"approved_drafts_count": count_drafts, "status": "approved"},
+                "record_id": None,
+                "title": f"{count_drafts} Draft(s) Await Your Review",
+                "summary": "Approving a draft sends it to the guest, so nothing was approved here. Open the Action Review Queue to read and send each one.",
+                "target_url": "/portal/drafts",
+                "changes": {"approved_drafts_count": 0, "pending_drafts_count": count_drafts},
             }
 
         if action_subtype == "calendar_event":
@@ -2899,6 +2939,7 @@ class ClinicalCopilotAgent:
                 db.delete(intake)
             if client and not db.query(CRMTrip).filter(CRMTrip.client_id == client.id).count():
                 db.delete(client)
+            self._audit_action(db, admin, "COPILOT_DELETE_RECORD", "crm_trips", deleted_id, {"guest": deleted_label})
             db.commit()
             return {
                 "success": True,
@@ -2917,9 +2958,9 @@ class ClinicalCopilotAgent:
                 crm_contact_id=f"kai_cnt_{uuid.uuid4().hex[:8]}",
                 full_name=t_name,
                 email=clean_e,
-                phone=str(fields.get("phone") or "+1-310-555-0199"),
-                dietary_requirements=str(fields.get("dietary_requirements") or "Organic, Whole Foods"),
-                health_notes=str(fields.get("health_notes") or "Standard restorative wellness profile."),
+                phone=fields.get("phone") or None,
+                dietary_requirements=fields.get("dietary_requirements") or None,
+                health_notes=fields.get("health_notes") or None,
                 tags=["KAI_GUEST"],
                 total_lifetime_spend=0.0,
                 total_trips_count=1,
@@ -2940,7 +2981,8 @@ class ClinicalCopilotAgent:
 
         if client and not trip:
             trip = db.query(CRMTrip).filter(CRMTrip.client_id == client.id).order_by(CRMTrip.updated_at.desc()).first()
-            if not trip:
+            booking_fields = ("sanctuary_slug", "room_tier", "total_investment", "dates", "amount_paid", "deposit_amount", "payment_amount")
+            if not trip and any(fields.get(key) for key in booking_fields):
                 init_total = _parse_money(fields.get("total_investment"), float(s_cfg["standard_6night_villa"]))
                 trip = CRMTrip(
                     id=str(uuid.uuid4()),
@@ -2952,11 +2994,11 @@ class ClinicalCopilotAgent:
                     title=s_cfg["name"],
                     dates="Upcoming Cohort",
                     room_tier=str(fields.get("room_tier") or s_cfg["villa_tier"]),
-                    status=str(fields.get("status") or "CONFIRMED"),
+                    status=str(fields.get("status") or "PROPOSED_ITINERARY"),
                     total_investment=init_total,
                     deposit_amount=round(init_total * 0.30, 2),
-                    deposit_status="PAID",
-                    final_balance=round(init_total * 0.70, 2),
+                    deposit_status="PENDING_CLIENT_AUTHORIZATION",
+                    final_balance=init_total,
                     final_balance_status="SCHEDULED",
                 )
                 db.add(trip)
@@ -2984,12 +3026,10 @@ class ClinicalCopilotAgent:
                 client.notes = str(fields["notes"])
                 applied_changes["notes"] = client.notes
             if fields.get("companion_name"):
-                comp_str = f"Companion: {fields['companion_name']}"
-                client.notes = f"{client.notes + ' · ' if client.notes else ''}{comp_str}"
+                client.companion_name = str(fields["companion_name"])
                 applied_changes["companion"] = str(fields["companion_name"])
             if fields.get("passport_number"):
-                pass_str = f"Passport: {fields['passport_number']}"
-                client.health_notes = f"{client.health_notes + ' · ' if client.health_notes else ''}{pass_str}"
+                client.passport_number = str(fields["passport_number"])
                 applied_changes["passport_number"] = str(fields["passport_number"])
             if fields.get("add_tag"):
                 tags_list = list(client.tags or [])
@@ -3015,16 +3055,16 @@ class ClinicalCopilotAgent:
                     s_slug_cur = trip.sanctuary_slug or sanctuary_slug
                     s_cfg_cur = self.SANCTUARY_CONFIG.get(s_slug_cur, s_cfg)
                     rt_lower = trip.room_tier.lower()
+                    new_total = float(trip.total_investment or 0.0)
                     if "penthouse" in rt_lower:
-                        trip.total_investment = float(s_cfg_cur.get("standard_6night_villa", 12600.0))
+                        new_total = float(s_cfg_cur.get("standard_6night_villa", 12600.0))
                     elif "cliffside" in rt_lower or "plunge" in rt_lower or "villa" in rt_lower:
-                        trip.total_investment = float(s_cfg_cur.get("standard_6night_villa", 12600.0))
+                        new_total = float(s_cfg_cur.get("standard_6night_villa", 12600.0))
                     elif "suite" in rt_lower or "king" in rt_lower:
-                        trip.total_investment = float(s_cfg_cur.get("standard_6night_suite", 9600.0))
+                        new_total = float(s_cfg_cur.get("standard_6night_suite", 9600.0))
                     elif "shared" in rt_lower or "pavilion" in rt_lower:
-                        trip.total_investment = float(s_cfg_cur.get("standard_6night_shared", 7500.0))
-                    trip.deposit_amount = round(trip.total_investment * 0.30, 2)
-                    trip.final_balance = round(trip.total_investment - trip.deposit_amount, 2)
+                        new_total = float(s_cfg_cur.get("standard_6night_shared", 7500.0))
+                    set_trip_total(trip, new_total)
                     applied_changes["total_investment"] = f"${trip.total_investment:,.2f}"
                     applied_changes["deposit_30"] = f"${trip.deposit_amount:,.2f}"
             if fields.get("status"):
@@ -3037,10 +3077,7 @@ class ClinicalCopilotAgent:
                 trip.final_balance_status = str(fields["final_balance_status"])
                 applied_changes["final_balance_status"] = trip.final_balance_status
             if fields.get("total_investment") is not None:
-                trip.total_investment = _parse_money(fields["total_investment"], float(trip.total_investment or 0.0))
-                if fields.get("amount_paid") is None and fields.get("deposit_amount") is None and fields.get("deposit_30") is None:
-                    trip.deposit_amount = round(trip.total_investment * 0.30, 2)
-                    trip.final_balance = round(trip.total_investment - trip.deposit_amount, 2)
+                set_trip_total(trip, _parse_money(fields["total_investment"], float(trip.total_investment or 0.0)))
                 applied_changes["total_investment"] = f"${trip.total_investment:,.2f}"
             if fields.get("amount_paid") is not None or fields.get("deposit_amount") is not None or fields.get("deposit_30") is not None:
                 raw_paid = (
@@ -3063,11 +3100,7 @@ class ClinicalCopilotAgent:
                         "recorded_by": "Advisor Roster",
                     })
                     trip.payment_history = hist
-                trip.deposit_amount = paid_val
-                trip.deposit_status = "PAID" if paid_val > 0 else "PENDING_CLIENT_AUTHORIZATION"
-                trip.final_balance = max(0.0, round(float(trip.total_investment or 0.0) - paid_val, 2))
-                if trip.final_balance == 0 and paid_val > 0:
-                    trip.final_balance_status = "PAID"
+                refresh_trip_balance(trip)
                 if client:
                     refresh_client_totals(db, client)
                 applied_changes["amount_paid"] = f"${paid_val:,.2f}"
@@ -3105,7 +3138,6 @@ class ClinicalCopilotAgent:
                 if fields.get("flight_airline"):
                     sf["airline"] = str(fields["flight_airline"])
                     applied_changes["flight_airline"] = sf["airline"]
-                sf["status"] = "TRACKED_BY_CIRIUM"
                 trip.smart_flight = sf
             trip.updated_at = datetime.now(timezone.utc)
 
@@ -3123,6 +3155,10 @@ class ClinicalCopilotAgent:
                 intake.clinical_profile = cp
             intake.updated_at = datetime.now(timezone.utc)
 
+        self._audit_action(
+            db, admin, "COPILOT_UPDATE_RECORD", "crm_trips" if trip else "crm_clients", trip.id if trip else client.id,
+            {k: v for k, v in applied_changes.items() if k not in ("health_notes", "dietary_requirements", "notes", "passport_number")},
+        )
         db.commit()
         guest_display = client.full_name if client else "Sanctuary Guest"
         rec_id = (trip.crm_trip_id if trip else (client.crm_contact_id if client else "crm_record"))
@@ -3136,6 +3172,13 @@ class ClinicalCopilotAgent:
             "summary": summary_str,
             "changes": applied_changes,
         }
+
+    @staticmethod
+    def _audit_action(db: Any, admin: Optional[Any], action: str, entity_type: str, entity_id: Any, details: Dict[str, Any]) -> None:
+        """Chat replies run without a signed-in operator to name, so only confirmed actions are attributed."""
+        from backend.sidecar.services.copilot_toolkit import _audit_copilot
+        if admin is not None:
+            _audit_copilot(db, admin, action, entity_type, entity_id, details)
 
     @staticmethod
     def _query_with_session(db, query_fn):

@@ -1204,39 +1204,16 @@ function isValidPersonNameCandidate(candidate: string): boolean {
   return tokens.some((t) => /^[A-Za-zÀ-ÖØ-öø-ÿ'-]{2,}$/.test(t));
 }
 
+/**
+ * Reads booking details out of pasted text. A detail the text does not state comes back empty (or 0),
+ * so staff fill it in: a plausible stand-in would be saved to a real guest's booking.
+ */
 export function parseSmartPasteText(
   rawText: string,
-  defaultSanctuary: string = "puerto-vallarta-2027"
+  defaultSanctuary: string = ""
 ): SmartPasteExtractedData {
   const cleaned = (rawText || "").trim();
   const lower = cleaned.toLowerCase();
-
-  // Check if a VAX 8-digit code is embedded and matches a preset
-  const vaxMatch = cleaned.match(/\b(?:vax[\s\-#:]*)?(\d{8})\b/i);
-  if (vaxMatch && VAX_CLIENT_PRESETS[vaxMatch[1]]) {
-    const p = VAX_CLIENT_PRESETS[vaxMatch[1]];
-    const t0 = p.travelers[0];
-    const t1 = p.travelers[1];
-    return {
-      guest_name: t0.full_name,
-      companion_name: t1?.full_name,
-      email: t0.email,
-      phone: t0.phone,
-      vax_reservation_number: p.reservation_number,
-      sanctuary_slug: p.sanctuary_slug,
-      room_tier: p.room_tier,
-      airline: t0.airline,
-      flight_number: p.travelers.map((t) => `${t.flight_number} (${t.origin_airport})`).join(" / "),
-      origin_airport: t0.origin_airport,
-      arrival_airport: p.sanctuary_slug.includes("riviera") ? "CUN" : p.sanctuary_slug.includes("nosara") ? "LIR" : "PVR",
-      dietary_requirements: t0.dietary,
-      total_investment: p.package_total_usd,
-      deposit_paid: p.deposit_paid_usd,
-      balance_due: p.balance_due_usd,
-      status: p.balance_due_usd === 0 ? "CONFIRMED" : "DEPOSIT_PAID",
-      summary_note: `Extracted VAX #${p.reservation_number} (${p.supplier})`,
-    };
-  }
 
   // Extract email
   const emailMatch = cleaned.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
@@ -1246,7 +1223,7 @@ export function parseSmartPasteText(
   const phoneMatch =
     cleaned.match(/(\+\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4})/) ||
     cleaned.match(/(\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4})\b/);
-  const extractedPhone = phoneMatch ? phoneMatch[1].trim() : "+1 (713) 555-0194";
+  const extractedPhone = phoneMatch ? phoneMatch[1].trim() : "";
 
   // Extract guest name (handles GDS slash "VANCE/CAMILA", lowercase, apostrophes, hyphens, accents)
   const gdsSlashMatch = cleaned.match(
@@ -1281,7 +1258,6 @@ export function parseSmartPasteText(
     const prefix = extractedEmail.split("@")[0].replace(/[._-]+/g, " ");
     guestName = normalizeExtractedPersonName(prefix);
   }
-  if (!guestName) guestName = "Serena Vance";
 
   // Companion name
   const compMatch = cleaned.match(
@@ -1308,7 +1284,7 @@ export function parseSmartPasteText(
   else if (/vallarta|marival|punta de mita|pvr\b/i.test(lower)) sanctuarySlug = "puerto-vallarta-2027";
 
   // Room tier
-  let roomTier = "Oceanfront King Suite";
+  let roomTier = "";
   if (/penthouse|two-bedroom|2-bedroom/i.test(lower)) roomTier = "Two-Bedroom Oceanfront Penthouse Villa";
   else if (/cliffside|plunge/i.test(lower)) roomTier = "Private Cliffside Plunge Villa";
   else if (/shared|pavilion|double/i.test(lower)) roomTier = "Shared Ocean Pavilion";
@@ -1319,8 +1295,8 @@ export function parseSmartPasteText(
   const flightNumber =
     flightMatches.length > 0
       ? flightMatches.map((m) => `${m[1].toUpperCase()}-${m[2]}`).join(" / ")
-      : "UA-1582";
-  const airlineCode = flightMatches[0]?.[1]?.toUpperCase() || "UA";
+      : "";
+  const airlineCode = flightMatches[0]?.[1]?.toUpperCase() || "";
   const airlineMap: Record<string, string> = {
     UA: "United Airlines",
     AA: "American Airlines",
@@ -1334,12 +1310,12 @@ export function parseSmartPasteText(
     LH: "Lufthansa",
     AM: "Aeromexico",
   };
-  const airline = airlineMap[airlineCode] || "United Airlines";
+  const airline = airlineMap[airlineCode] || "";
 
   const airportMatches = Array.from(
     cleaned.matchAll(/\b(IAH|ORD|JFK|EWR|LAX|DFW|SFO|MIA|BOS|AUS|ATL|DEN|SEA|YYZ|LHR)\b/gi)
   );
-  const originAirport = airportMatches[0]?.[1]?.toUpperCase() || "IAH";
+  const originAirport = airportMatches[0]?.[1]?.toUpperCase() || "";
   const arrivalAirport =
     sanctuarySlug === "riviera-maya"
       ? "CUN"
@@ -1349,7 +1325,9 @@ export function parseSmartPasteText(
       ? "NAP"
       : sanctuarySlug === "bali"
       ? "DPS"
-      : "PVR";
+      : sanctuarySlug.startsWith("puerto-vallarta")
+      ? "PVR"
+      : "";
 
   // Dietary
   const diets: string[] = [];
@@ -1362,7 +1340,7 @@ export function parseSmartPasteText(
   if (/shellfish|no shrimp/i.test(lower)) diets.push("No Shellfish");
   if (/halal/i.test(lower)) diets.push("Halal");
   if (/kosher/i.test(lower)) diets.push("Kosher");
-  const dietaryRequirements = diets.length > 0 ? diets.join(", ") : "Whole-Food Organic";
+  const dietaryRequirements = diets.join(", ");
 
   // Money amounts: extract explicitly labeled Total, Deposit, and Balance Due first
   // so VAX confirmations listing all three never confuse Balance Due for Deposit Paid.
@@ -1376,8 +1354,8 @@ export function parseSmartPasteText(
     extractLabeledUsd(/(?:package\s+total|total\s+(?:package|investment|price|cost|amount)|grand\s+total)[\s:$USD]*\$?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i) ??
     extractLabeledUsd(/\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:usd\s+)?(?:total|package)/i);
   const labeledDeposit =
-    extractLabeledUsd(/(?:deposit(?:\s+paid)?|amount\s+paid|paid\s+to\s+date)[\s:$USD]*\$?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i) ??
-    extractLabeledUsd(/\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:usd\s+)?(?:deposit|dep|paid)/i);
+    extractLabeledUsd(/(?:deposit\s+(?:paid|received)|amount\s+paid|paid\s+to\s+date)[\s:$USD]*\$?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i) ??
+    extractLabeledUsd(/\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:usd\s+)?(?:deposit\s+|dep\s+)?(?:paid|received)\b/i);
   const labeledBalance =
     extractLabeledUsd(/(?:balance\s+due|remaining\s+balance|final\s+balance)[\s:$USD]*\$?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
 
@@ -1399,54 +1377,39 @@ export function parseSmartPasteText(
     }
   }
 
-  let totalInvestment = roomTier.includes("Penthouse") ? 12600 : roomTier.includes("Shared") ? 7200 : 9500;
-  let depositPaid = Math.round(totalInvestment * 0.3 * 100) / 100;
+  // Only amounts the text states. A deposit that is due, or an unlabeled second amount, is not money received.
+  let totalInvestment = 0;
   if (labeledTotal !== null && labeledTotal >= 250) {
     totalInvestment = labeledTotal;
-    if (labeledDeposit !== null) {
-      depositPaid = Math.min(totalInvestment, labeledDeposit);
-    } else if (labeledBalance !== null && labeledBalance <= totalInvestment) {
-      depositPaid = Math.round(Math.max(0, totalInvestment - labeledBalance) * 100) / 100;
-    } else {
-      depositPaid = Math.round(totalInvestment * 0.3 * 100) / 100;
-    }
-  } else if (parsedAmounts.length >= 2) {
-    const sorted = [...parsedAmounts].sort((a, b) => b - a);
-    totalInvestment = sorted[0];
-    depositPaid =
-      labeledDeposit !== null
-        ? Math.min(totalInvestment, labeledDeposit)
-        : labeledBalance !== null && labeledBalance <= totalInvestment
-        ? Math.round(Math.max(0, totalInvestment - labeledBalance) * 100) / 100
-        : Math.min(totalInvestment, sorted[1]);
-  } else if (parsedAmounts.length === 1) {
-    const val = parsedAmounts[0];
-    const isExplicitDeposit = /\b(?:deposit|dep)\b/i.test(lower) && !/\bpaid in full\b/i.test(lower);
-    if (val >= 5500 && !isExplicitDeposit) {
-      totalInvestment = val;
-      depositPaid = /paid in full/i.test(lower) ? val : Math.round(val * 0.3 * 100) / 100;
-    } else {
-      depositPaid = val;
-      totalInvestment = Math.max(val, Math.round((val / 0.3) * 100) / 100);
-    }
+  } else if (labeledDeposit === null && labeledBalance === null && !/\bdeposit\b/i.test(lower) && parsedAmounts.length === 1) {
+    totalInvestment = parsedAmounts[0];
   }
-  if (/paid in full|100%\s*paid|zero balance/i.test(lower)) {
+  let depositPaid = 0;
+  if (labeledDeposit !== null) {
+    depositPaid = totalInvestment > 0 ? Math.min(totalInvestment, labeledDeposit) : labeledDeposit;
+  } else if (labeledBalance !== null && labeledBalance <= totalInvestment) {
+    depositPaid = Math.round((totalInvestment - labeledBalance) * 100) / 100;
+  }
+  if (totalInvestment > 0 && /(?<!\b(?:be|not)\s)paid in full|100%\s*paid|zero balance/i.test(lower)) {
     depositPaid = totalInvestment;
   }
   const balanceDue = Math.max(0, Math.round((totalInvestment - depositPaid) * 100) / 100);
 
-  const finalEmail =
-    extractedEmail || `${guestName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@example.com`;
-
   const explicitVaxMatch = cleaned.match(/\b(?:vax(?:\s+reservation)?[\s\-#:]*)(\d{8})\b/i);
+
+  const summary = [
+    guestName || "Unnamed guest",
+    [airline, flightNumber].filter(Boolean).join(" "),
+    roomTier,
+    dietaryRequirements,
+  ].filter(Boolean);
 
   return {
     guest_name: guestName,
     companion_name: companionName,
-    email: finalEmail,
+    email: extractedEmail,
     phone: extractedPhone,
-    vax_reservation_number:
-      explicitVaxMatch?.[1] || (vaxMatch && VAX_CLIENT_PRESETS[vaxMatch[1]] ? vaxMatch[1] : undefined),
+    vax_reservation_number: explicitVaxMatch?.[1],
     sanctuary_slug: sanctuarySlug,
     room_tier: roomTier,
     airline,
@@ -1457,8 +1420,8 @@ export function parseSmartPasteText(
     total_investment: totalInvestment,
     deposit_paid: depositPaid,
     balance_due: balanceDue,
-    status: balanceDue === 0 ? "CONFIRMED" : "DEPOSIT_PAID",
-    summary_note: `Smart-parsed ${guestName} (${flightNumber} from ${originAirport} · ${roomTier} · ${dietaryRequirements})`,
+    status: depositPaid <= 0 ? "PROPOSED_ITINERARY" : totalInvestment > 0 && balanceDue === 0 ? "CONFIRMED" : "DEPOSIT_PAID",
+    summary_note: `Read from the pasted text: ${summary.join(" · ")}`,
   };
 }
 
@@ -4721,6 +4684,8 @@ export interface CRMActivityItem {
   trip_id?: string;
 }
 
+export type PassportStatus = "MISSING" | "REJECTED" | "EXPIRED" | "TOO_SHORT" | "EXPIRING" | "VALID";
+
 export interface CRMClientItem {
   id: string;
   crm_contact_id: string;
@@ -4732,12 +4697,16 @@ export interface CRMClientItem {
   health_notes?: string;
   medical_notes?: string;
   kitchen_protocols?: string[];
+  notes?: string;
+  date_of_birth?: string;
   passport_number?: string;
+  passport_issuing_country?: string;
   preferred_sanctuary?: string;
   preferred_room_tier?: string;
   movement_experience?: string;
   intentions?: string;
   passport_valid_6mo?: boolean;
+  passport_status?: PassportStatus;
   waiver_status?: "PENDING" | "SIGNED" | "EXEMPT";
   waiver_signed_at?: string;
   medical_clearance_status?: "PENDING_REVIEW" | "CLEARED" | "ACTION_REQUIRED";
@@ -4749,7 +4718,7 @@ export interface CRMClientItem {
   alumni_cohorts?: string[];
   uploaded_documents?: import("./api/guest-docs").UploadedGuestDocument[];
   passport_expiry?: string;
-  emergency_contact?: { name?: string; phone?: string; relation?: string };
+  emergency_contact?: { name?: string; phone?: string; relationship?: string; email?: string };
   total_lifetime_spend: number;
   total_trips_count: number;
   source?: string;
@@ -4779,6 +4748,9 @@ export interface CRMTripItem {
   currency?: string;
   paid_amount?: number;
   activities_count?: number;
+  /** First and last day, when `dates` can be read as real dates. */
+  starts_on?: string | null;
+  ends_on?: string | null;
   smart_flight?: Record<string, any>;
   ground_transfer?: Record<string, any>;
   vax_reservation_number?: string;
@@ -4807,10 +4779,25 @@ export interface CRMClientDetailResponse {
     activity_log?: CRMActivityItem[];
   };
   activities?: CRMActivityItem[];
+  history?: {
+    last_contacted_at: string | null;
+    last_travelled_on: string | null;
+    next_trip_on: string | null;
+    guest_since: string | null;
+  };
   trips: CRMTripItem[];
   intakes_count: number;
   bookings_count: number;
   flight_requests_count: number;
+}
+
+export interface CRMPaymentRecord {
+  payment_id?: string;
+  amount: number;
+  payment_method?: string;
+  transaction_reference?: string;
+  notes?: string;
+  timestamp?: string;
 }
 
 export interface CRMTripDetailResponse {
@@ -4836,6 +4823,7 @@ export interface CRMTripDetailResponse {
     clinical_thesis?: Record<string, any>;
     suggested_plan?: Record<string, any>;
     itinerary_blocks: Array<Record<string, any>>;
+    payment_history?: CRMPaymentRecord[];
     deep_link?: string;
     proposal_url?: string;
     created_by?: string;
@@ -4885,6 +4873,8 @@ export interface CRMClientCreatePayload {
   intentions?: string;
   tags?: string[];
   notes?: string;
+  /** Refuse, instead of overwriting, when the email already has a profile. */
+  create_only?: boolean;
   emergency_contact?: {
     name?: string;
     relationship?: string;
@@ -5042,7 +5032,7 @@ export async function createCrmClient(
 
 export async function updateCrmClient(
   clientId: string,
-  payload: Partial<CRMClientCreatePayload> & Record<string, any>
+  payload: { [Field in keyof CRMClientCreatePayload]?: CRMClientCreatePayload[Field] | null }
 ): Promise<{ success: boolean; client_id: string; [key: string]: any }> {
   try {
     const res = await sidecarFetch(`/crm/clients/${encodeURIComponent(clientId)}`, {
@@ -5072,7 +5062,7 @@ export async function updateCrmClient(
   const existing = getLocalCrmClients();
   const idx = existing.findIndex((c) => c.id === clientId);
   if (idx >= 0) {
-    existing[idx] = { ...existing[idx], ...payload };
+    existing[idx] = { ...existing[idx], ...payload } as CRMClientItem;
     saveLocalCrmClients(existing);
   }
   return { success: true, client_id: clientId, ...payload };
@@ -5209,6 +5199,9 @@ export async function updateCrmTripItinerary(
     status?: string;
     dates?: string;
     room_tier?: string;
+    title?: string;
+    sanctuary_slug?: string;
+    total_investment?: number;
     smart_flight?: any;
   }
 ): Promise<{ success: boolean; trip_id: string; status: string; [key: string]: any }> {
@@ -6489,6 +6482,8 @@ export async function stageCohortChaserBatch(
   milestone: string;
   staged_count: number;
   skipped_ready_count: number;
+  /** Guests who already have an unsent reminder waiting for review. */
+  skipped_pending_count: number;
   drafts: Array<{ draft_id: number; trip_id: string; guest_name: string; readiness_score: number; missing_items: string[] }>;
 }> {
   const res = await sidecarFetch(`/crm/cohorts/${encodeURIComponent(sanctuarySlug)}/chaser-batch`, {
@@ -6674,6 +6669,58 @@ export interface CRMAdvisorTaskItem {
   created_at?: string | null;
 }
 
+interface CRMTodayGuest {
+  client_id: string;
+  client_name: string;
+  days_until: number;
+}
+
+interface CRMTodayTrip extends CRMTodayGuest {
+  trip_id: string;
+  retreat: string;
+  dates: string;
+}
+
+export interface CRMTodayPayment extends CRMTodayTrip {
+  kind: "Deposit" | "Balance";
+  amount: number;
+  due_date: string;
+}
+
+export interface CRMTodayDeparture extends CRMTodayTrip {
+  start_date: string;
+  end_date: string;
+  readiness_score: number;
+  missing_items: string[];
+}
+
+export interface CRMTodayPassport extends CRMTodayTrip {
+  status: PassportStatus;
+  blocks_travel: boolean;
+  passport_expiry: string | null;
+}
+
+export type CRMTaskBucket = "overdue" | "today" | "soon" | "later";
+
+export interface CRMTodayResponse {
+  date: string;
+  timezone: string;
+  tasks: Record<CRMTaskBucket, CRMAdvisorTaskItem[]>;
+  payments: CRMTodayPayment[];
+  arrivals: CRMTodayDeparture[];
+  on_retreat: CRMTodayDeparture[];
+  missing_flights: CRMTodayDeparture[];
+  passports: CRMTodayPassport[];
+  birthdays: Array<CRMTodayGuest & { date: string }>;
+  drafts_awaiting_review: number;
+}
+
+export async function fetchCrmToday(): Promise<CRMTodayResponse> {
+  const res = await sidecarFetch(`/crm/today`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Could not load today's list (${res.status})`);
+  return await res.json();
+}
+
 export async function fetchCrmTasks(params?: {
   status?: string;
   client_id?: string;
@@ -6732,7 +6779,13 @@ export async function executeBulkTripAction(payload: {
   action: "assign_host" | "update_status" | "stage_broadcast";
   value?: string;
   message?: string;
-}): Promise<{ success: boolean; action: string; affected_count: number; staged_draft_ids: number[] }> {
+}): Promise<{
+  success: boolean;
+  action: string;
+  affected_count: number;
+  staged_draft_ids: number[];
+  skipped: Array<{ trip_id: string; client_name: string; reason: string }>;
+}> {
   const res = await sidecarFetch(`/crm/trips/bulk-action`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -6747,6 +6800,7 @@ export async function executeBulkTripAction(payload: {
 
 export interface DuplicateClientPair {
   confidence: number;
+  confidence_level: "HIGH" | "MEDIUM" | "LOW";
   reasons: string[];
   primary: {
     id: string;

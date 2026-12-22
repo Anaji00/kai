@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import json
 import re
 
+from backend.config import settings
 from backend.database import get_db
 from backend.sidecar.models import StagingIntake
 from backend.models import ActionDraft
@@ -342,6 +343,8 @@ def seed_demo_intakes(db: Session = Depends(get_db)):
     Seeds rich demonstration intakes into staging_intakes with conversation guides,
     clinical profiles, and flight requests for operator cockpit testing.
     """
+    if settings.is_public_deployment:
+        raise HTTPException(status_code=404, detail="Demo intakes are disabled in production.")
     seed_sanctuary_knowledge(db)
 
     demo_specs = [

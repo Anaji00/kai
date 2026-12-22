@@ -2,25 +2,14 @@
 
 import React, { useState, useEffect } from "react";
 import {
-  Layers,
-  CloudRain,
-  Plane,
-  AlertTriangle,
-  ShieldAlert,
   Utensils,
   BedDouble,
   CheckCircle2,
   Users,
   Calendar,
-  Sparkles,
   Printer,
-  ShieldCheck,
-  ChevronDown,
-  ChevronUp,
   Clock,
   UserCheck,
-  User,
-  Compass,
 } from "lucide-react";
 import { printCohortManifest } from "@/lib/print-export";
 import {
@@ -29,11 +18,6 @@ import {
   CRMCohortItem,
   RoommateSoloGuest,
   fetchSanctuaryDietaryManifest,
-  pivotCohortWeatherItinerary,
-  resequenceCohortFlightDisruptions,
-  triggerAllergenQuarantineProtocol,
-  resolveRoomAllocationConflict,
-  postponeCohortForceMajeure,
   scheduleBodyworkSession,
   executeCopilotCrmAction,
   createCrmCohort,
@@ -42,6 +26,7 @@ import {
   pairCohortRoommates,
 } from "@/lib/sidecar-api";
 import { RETREATS } from "@/lib/retreats";
+import { DIET_UNKNOWN, careNotes, flightLabel, holdsPlace, isWaitlistedTrip, realEmail, sameSlug, tripStatusLabel, usd } from "@/lib/crm-display";
 
 interface CohortCommandTabProps {
   trips: CRMTripItem[];
@@ -60,14 +45,13 @@ const FALLBACK_COHORTS = RETREATS.map((r) => ({
   dates: r.dates,
   capacity: r.spotsTotal || 14,
   location: `${r.destination}, ${r.country}`,
-  defaultDate: r.startDate || "2027-01-28",
+  defaultDate: r.startDate || "",
   resort_name: r.locationDetails || r.destination,
   deposit_due_date: null as string | null,
   final_payment_due_date: null as string | null,
   supplier_deposit_cutoff: null as string | null,
   rooming_list_cutoff: null as string | null,
   attrition_cutoff: null as string | null,
-  avg_readiness_pct: 100,
 }));
 
 export default function CohortCommandTab({
@@ -88,25 +72,25 @@ export default function CohortCommandTab({
         dates: c.dates,
         capacity: c.capacity_limit || 14,
         location: `${c.destination}, ${c.country}${c.gateway_airport ? ` (${c.gateway_airport})` : ""}`,
-        defaultDate: `${c.year || 2027}-01-29`,
+        // The first day this retreat's bookings start on.
+        defaultDate: trips.find((t) => sameSlug(t.sanctuary_slug, c.slug) && t.starts_on)?.starts_on || "",
         resort_name: c.resort_name || c.destination,
         deposit_due_date: c.deposit_due_date || null,
         final_payment_due_date: c.final_payment_due_date || null,
         supplier_deposit_cutoff: c.supplier_deposit_cutoff || null,
         rooming_list_cutoff: c.rooming_list_cutoff || null,
         attrition_cutoff: c.attrition_cutoff || null,
-        avg_readiness_pct: c.avg_readiness_pct ?? 100,
       }));
     }
     return FALLBACK_COHORTS;
-  }, [cohorts]);
+  }, [cohorts, trips]);
 
-  const [selectedSlug, setSelectedSlug] = useState<string>(cohortCards[0]?.slug || "puerto-vallarta-2027");
+  const [selectedSlug, setSelectedSlug] = useState<string>(cohortCards[0]?.slug || "");
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [showOperationsDrawer, setShowOperationsDrawer] = useState<boolean>(false);
   const [rosterViewMode, setRosterViewMode] = useState<"guests" | "suite_board">("guests");
   const [pairingPrimaryTripId, setPairingPrimaryTripId] = useState<string>("");
   const [pairingCompanionName, setPairingCompanionName] = useState<string>("");
+  const [pairingCompanionEmail, setPairingCompanionEmail] = useState<string>("");
 
   // New Retreat Cohort Modal State
   const [showNewCohortModal, setShowNewCohortModal] = useState(false);
@@ -147,58 +131,23 @@ export default function CohortCommandTab({
     }>;
   } | null>(null);
 
-  const [fleetRunsResult, setFleetRunsResult] = useState<{
-    fleet_runs_count: number;
-    active_passengers_count: number;
-    cancelled_passengers_count: number;
-    fleet_runs: Array<{
-      run_id: string;
-      vehicle_type: string;
-      chauffeur_name: string;
-      estimated_departure_time: string;
-      passenger_count: number;
-      passengers: Array<{ name: string; flight: string; arrival: string; terminal: string }>;
-      vehicle_amenities: string;
-    }>;
-  } | null>(null);
-
-  const [allergenAlertResult, setAllergenAlertResult] = useState<{
-    contaminated_item: string;
-    safe_alternative: string;
-    high_risk_count: number;
-    precautionary_count: number;
-    high_risk_guests: Array<{ guest_name: string; room_tier: string; dietary_notes: string }>;
-  } | null>(null);
-
   const [bodyworkFeedback, setBodyworkFeedback] = useState<{
     success: boolean;
     message: string;
   } | null>(null);
 
-  const matchesCohortSlug = (tripSlug: string | undefined, cohortSlug: string) => {
-    const a = (tripSlug || "").toLowerCase().trim();
-    const b = cohortSlug.toLowerCase().trim();
-    if (!a) return false;
-    if (a === b) return true;
-    if (b === "puerto-vallarta-2027" && (a.includes("puerto") || a.includes("vallarta") || a.includes("marival"))) {
-      return true;
-    }
-    return a.includes(b);
-  };
-
-  const isActiveCohortTrip = (t: CRMTripItem) => {
-    const st = (t.status || "").toUpperCase();
-    return st !== "CANCELLED" && st !== "MEDICAL_FREEZE";
-  };
-
-  const cohortTrips = trips.filter(
-    (t) => matchesCohortSlug(t.sanctuary_slug, selectedSlug) && isActiveCohortTrip(t)
+  const tripsIn = (slug: string) => trips.filter((t) => sameSlug(t.sanctuary_slug, slug));
+  const cohortTrips = tripsIn(selectedSlug).filter((t) => holdsPlace(t.status));
+  const waitlistTrips = tripsIn(selectedSlug).filter((t) => isWaitlistedTrip(t.status));
+  const unlinkedTrips = trips.filter(
+    (t) => holdsPlace(t.status) && !cohortCards.some((c) => sameSlug(t.sanctuary_slug, c.slug))
   );
-  const waitlistTrips = trips.filter(
-    (t) =>
-      matchesCohortSlug(t.sanctuary_slug, selectedSlug) &&
-      ["WAITLIST", "WAITLIST_PRIORITY"].includes((t.status || "").toUpperCase())
-  );
+  /** Diet, plus the health notes when the allergy is written there. Other health notes stay out of resort lists. */
+  const dietFor = (trip: CRMTripItem): string => {
+    const hasAllergy = (trip.clinical_flags || []).some((flag) => /ANAPHYLAXIS|ALLERGY/.test(flag));
+    const health = hasAllergy ? clients.find((c) => c.id === trip.client_id)?.health_notes : null;
+    return careNotes(trip.dietary_notes, health) || DIET_UNKNOWN;
+  };
   const currentCohortMeta =
     cohortCards.find((c) => c.slug === selectedSlug) || cohortCards[0] || FALLBACK_COHORTS[0];
 
@@ -348,169 +297,62 @@ export default function CohortCommandTab({
     }
   };
 
-  // 1. Weather Pivot
-  const handleWeatherPivot = async () => {
-    setBusyAction("weather");
+  const handlePairAndSplit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trip = cohortTrips.find((t) => t.id === pairingPrimaryTripId);
+    const companion = pairingCompanionName.trim();
+    const companionEmail = pairingCompanionEmail.trim();
+    if (!trip) {
+      onNotify("Notice: Choose the guest who is sharing their room.");
+      return;
+    }
+    if (
+      companion.toLowerCase() === trip.client_name.trim().toLowerCase() ||
+      companionEmail.toLowerCase() === trip.client_email.trim().toLowerCase()
+    ) {
+      onNotify("Notice: The roommate must be a different person from the guest.");
+      return;
+    }
+    const confirmed = window.confirm(
+      `Split ${trip.client_name}'s ${usd(trip.total_investment)} booking in half with ${companion} (${companionEmail})?\n\n` +
+        `Each of them will owe ${usd(trip.total_investment / 2)}. No payment is recorded.`
+    );
+    if (!confirmed) return;
+    setBusyAction("pair_split");
     try {
-      const res = await pivotCohortWeatherItinerary(selectedSlug, {
-        weather_event: "Tropical Squall & 95% Coastal Rain Warning",
-        precipitation_probability: 95,
-        wind_gust_kmh: 58,
-        severity: "HIGH",
-        affected_date: "Day 3 Morning & Sunset Sessions",
-        operator_name: "Kareena Islam",
+      const res = await executeCopilotCrmAction({
+        form_type: "split_companion_folio",
+        action_type: "split_companion_folio",
+        target_id: trip.id,
+        sanctuary_slug: selectedSlug,
+        fields: {
+          primary_name: trip.client_name,
+          companion_name: companion,
+          companion_email: companionEmail,
+          total_investment: trip.total_investment,
+          room_tier: trip.room_tier,
+        },
       });
-      notifyDraftUpdate(
-        `Weather Pivot Executed for ${currentCohortMeta.title}: ${res.updated_trips_count} guests moved indoors to covered pavilion & spa suites (Draft #${res.draft_id}).`
-      );
+      if (!res.success) throw new Error(res.summary || "The booking was not split");
+      setPairingPrimaryTripId("");
+      setPairingCompanionName("");
+      setPairingCompanionEmail("");
+      notifyDraftUpdate(res.summary || `Split ${trip.client_name}'s booking with ${companion}.`);
       onRefresh();
-    } catch (err: unknown) {
-      onNotify(`Notice: ${err instanceof Error ? err.message : "Failed weather pivot"}`);
+    } catch (err) {
+      onNotify(`Notice: ${err instanceof Error ? err.message : "The booking was not split"}`);
     } finally {
       setBusyAction(null);
     }
   };
 
-  // 2. Batch Flight Disruption Fleet Re-Sequencing
-  const handleBatchFlightResequence = async () => {
-    setBusyAction("fleet");
-    try {
-      const sampleDisruptions =
-        cohortTrips.length > 0
-          ? cohortTrips.slice(0, 4).map((t, idx) => {
-              const matchedCode =
-                t.smart_flight?.flight_number ||
-                (t.flight_details
-                  ? t.flight_details.match(/([A-Z]{2,}\s*[-]?\s*\d{1,4})/i)?.[0]?.replace(/\s+/g, "-")
-                  : null) ||
-                (idx % 2 === 0 ? "AA-1040" : "UA-882");
-              return {
-                client_name: t.client_name,
-                client_email: t.client_email,
-                flight_number: matchedCode,
-                original_arrival_time: "14:15",
-                updated_arrival_time: idx === 0 ? "15:40" : idx === 1 ? "15:55" : "17:20",
-                delay_minutes: idx === 0 ? 85 : idx === 1 ? 100 : 185,
-                status: "DELAYED",
-                connecting_airport: "DFW",
-                terminal: "Terminal 2 VIP Gate",
-              };
-            })
-          : [
-              {
-                client_name: "Clara Vance",
-                client_email: "clara.vance@example.com",
-                flight_number: "AA-1142",
-                original_arrival_time: "14:00",
-                updated_arrival_time: "15:35",
-                delay_minutes: 95,
-                status: "DELAYED",
-                connecting_airport: "DFW",
-                terminal: "T2",
-              },
-              {
-                client_name: "Sienna Thorne",
-                client_email: "sienna.thorne@example.com",
-                flight_number: "UA-491",
-                original_arrival_time: "14:20",
-                updated_arrival_time: "15:50",
-                delay_minutes: 90,
-                status: "DELAYED",
-                connecting_airport: "IAH",
-                terminal: "T2",
-              },
-            ];
-
-      const res = await resequenceCohortFlightDisruptions(selectedSlug, {
-        disruptions: sampleDisruptions,
-        operator_name: "Kareena Islam",
-      });
-      setFleetRunsResult(res);
-      notifyDraftUpdate(
-        `Chauffeur Fleet Re-Sequenced: ${res.fleet_runs_count} luxury vehicle dispatches clustered (≤35m wait window), ${res.cancelled_passengers_count} cancelled flight isolated (Draft #${res.draft_id}).`
-      );
-    } catch (err: unknown) {
-      onNotify(`Notice: ${err instanceof Error ? err.message : "Failed fleet re-sequencing"}`);
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  // 3. Allergen Quarantine Protocol
-  const handleAllergenQuarantine = async () => {
-    setBusyAction("allergen");
-    try {
-      const res = await triggerAllergenQuarantineProtocol(selectedSlug, {
-        contaminated_item: "Tree Nut / Peanut Kitchen Alert",
-        allergen_category: "TREE_NUT_PEANUT_CROSS_CONTAMINATION",
-        safe_alternative: "Dedicated Nut-Free Kitchen Prep",
-        action_notes: "Separate prep stations and verify nut-free plating for flagged guests.",
-        operator_name: "Kareena Islam",
-      });
-      setAllergenAlertResult(res);
-      notifyDraftUpdate(
-        `Allergen Quarantine Triggered: Audited ${res.total_guests_audited} guests (${res.high_risk_count} anaphylaxis high-risk). Kitchen directive staged (Draft #${res.draft_id}).`
-      );
-    } catch (err: unknown) {
-      onNotify(`Notice: ${err instanceof Error ? err.message : "Failed allergen quarantine"}`);
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  // 4. Double-Booking Suite Conflict Resolver
-  const handleResolveRoomConflict = async () => {
-    setBusyAction("conflict");
-    try {
-      const res = await resolveRoomAllocationConflict(selectedSlug, {
-        conflicted_room_tier: "Oceanfront King Suite",
-        upgrade_room_tier: "Private Cliffside Plunge Villa",
-        complimentary_spa_credit: 500,
-        operator_name: "Kareena Islam",
-      });
-      if (res.conflict_detected && res.reallocated_guest) {
-        notifyDraftUpdate(
-          `Suite Conflict Arbitrated: ${res.primary_guest?.name} retained ${res.conflicted_tier}; ${res.reallocated_guest.name} upgraded to ${res.reallocated_guest.new_room} at $0 fee + $${res.reallocated_guest.complimentary_credit_usd} spa credit (Draft #${res.draft_id}).`
-        );
-      } else {
-        onNotify(res.message || "No duplicate room tier conflict detected in this cohort.");
-      }
-      onRefresh();
-    } catch (err: unknown) {
-      onNotify(`Notice: ${err instanceof Error ? err.message : "Failed room conflict arbitration"}`);
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  // 5. Force Majeure Postponement
-  const handleForceMajeure = async () => {
-    setBusyAction("forcemajeure");
-    try {
-      const res = await postponeCohortForceMajeure(
-        selectedSlug,
-        "Category 4 Hurricane Preventive Sanctuary Closure & Civil Aviation Ground Stop",
-        18
-      );
-      notifyDraftUpdate(
-        `Force Majeure Postponement Executed: ${res.affected_trips_count} trips protected with 100% transferable vouchers ($${res.total_protected_credits_usd.toLocaleString()} total credit, 0% forfeiture fee).`
-      );
-      onRefresh();
-    } catch (err: unknown) {
-      onNotify(`Notice: ${err instanceof Error ? err.message : "Failed force majeure"}`);
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  // 6. Executive Chef Dietary Manifest
   const handleLoadDietaryManifest = async () => {
     setBusyAction("manifest");
     try {
       const res = await fetchSanctuaryDietaryManifest(selectedSlug);
       setDietaryManifest(res);
       onNotify(
-        `Loaded Executive Chef Allergen Matrix for ${selectedSlug} (${res.total_guests} guests analyzed).`
+        `Loaded diets and allergies for ${res.total_guests} guests.`
       );
     } catch (err: unknown) {
       onNotify(`Notice: ${err instanceof Error ? err.message : "Failed to load dietary manifest"}`);
@@ -519,7 +361,6 @@ export default function CohortCommandTab({
     }
   };
 
-  // 7. 1:1 Bodywork Slot Scheduler
   const handleScheduleBodywork = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bodyworkGuestName.trim() || !bodyworkGuestEmail.trim()) {
@@ -541,7 +382,7 @@ export default function CohortCommandTab({
       if (res.allocated) {
         setBodyworkFeedback({
           success: true,
-          message: `Slot Locked: ${bodyworkGuestName} confirmed with ${res.practitioner} at ${res.time} on ${res.date}.`,
+          message: `Booked: ${bodyworkGuestName} confirmed with ${res.practitioner} at ${res.time} on ${res.date}.`,
         });
         notifyDraftUpdate(
           `Locked 1:1 Bodywork Slot: ${bodyworkGuestName} with ${res.practitioner} at ${res.time} on ${res.date} (Draft #${res.draft_id}).`
@@ -688,9 +529,7 @@ export default function CohortCommandTab({
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
         {cohortCards.map((cohort) => {
-          const count = trips.filter(
-            (t) => matchesCohortSlug(t.sanctuary_slug, cohort.slug) && isActiveCohortTrip(t)
-          ).length;
+          const count = tripsIn(cohort.slug).filter((t) => holdsPlace(t.status)).length;
           const pct = Math.min(100, Math.round((count / cohort.capacity) * 100));
           const isSelected = selectedSlug === cohort.slug;
 
@@ -717,13 +556,28 @@ export default function CohortCommandTab({
                   className={`h-full rounded-full transition-all duration-300 ${
                     isSelected ? "bg-[#C07D63]" : "bg-[#2D3E35]"
                   }`}
-                  style={{ width: `${Math.max(8, pct)}%` }}
+                  style={{ width: `${pct}%` }}
                 />
               </div>
             </button>
           );
         })}
       </div>
+
+      {unlinkedTrips.length > 0 && (
+        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950">
+          <strong>Not counted in any retreat ({unlinkedTrips.length}):</strong>{" "}
+          {unlinkedTrips.map((t, i) => (
+            <React.Fragment key={t.id}>
+              {i > 0 && ", "}
+              <button type="button" onClick={() => onInspectTrip?.(t.id)} className="underline font-semibold cursor-pointer">
+                {t.client_name}
+              </button>
+            </React.Fragment>
+          ))}
+          . Open each booking and choose its retreat.
+        </div>
+      )}
 
       {/* 2. Master Cohort Command & Manifest Header */}
       <div className="bg-white p-5 rounded-xl border border-[#E5DDD0] shadow-xs space-y-5">
@@ -766,11 +620,11 @@ export default function CohortCommandTab({
                   capacity: currentCohortMeta.capacity,
                   guests: cohortTrips.map((t) => ({
                     guest_name: t.client_name,
-                    room_tier: t.room_tier || "Sanctuary Master Villa",
-                    dietary_notes: t.dietary_notes || "None recorded",
+                    room_tier: t.room_tier || "Not assigned",
+                    dietary_notes: dietFor(t),
                     clinical_flags: t.clinical_flags || [],
-                    flight: t.flight_details || "Arriving Private/Commercial PVR",
-                    arrival: "Scheduled",
+                    flight: flightLabel(t) || undefined,
+                    arrival: t.smart_flight?.arrival_time || undefined,
                   })),
                   kitchen_protocols: dietaryManifest?.kitchen_manifest?.map(
                     (k) => `${k.guest_name}: ${k.chef_kitchen_protocol.join("; ")}`
@@ -789,7 +643,7 @@ export default function CohortCommandTab({
               className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] transition-colors cursor-pointer"
             >
               <Utensils className="w-3.5 h-3.5 text-[#C07D63]" />
-              <span>Chef Matrix</span>
+              <span>Diets and allergies</span>
             </button>
           </div>
         </div>
@@ -959,52 +813,20 @@ export default function CohortCommandTab({
                   </div>
                 </div>
                 <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    const targetTrip =
-                      cohortTrips.find((t) => t.id === pairingPrimaryTripId) || cohortTrips[0];
-                    if (!targetTrip) return;
-                    const comp =
-                      pairingCompanionName.trim() ||
-                      `${targetTrip.client_name.split(" ")[0]}'s Roommate`;
-                    if (comp.toLowerCase() === targetTrip.client_name.trim().toLowerCase()) {
-                      notifyDraftUpdate("Notice: Roommate name must be different from the primary traveler.");
-                      return;
-                    }
-                    setBusyAction("pair_split");
-                    try {
-                      const res = await executeCopilotCrmAction({
-                        form_type: "split_companion_folio",
-                        action_type: "split_companion_folio",
-                        target_id: targetTrip.id,
-                        sanctuary_slug: selectedSlug,
-                        fields: {
-                          primary_name: targetTrip.client_name,
-                          companion_name: comp,
-                          total_investment: targetTrip.total_investment,
-                          room_tier: targetTrip.room_tier,
-                        },
-                      });
-                      setPairingCompanionName("");
-                      notifyDraftUpdate(
-                        res.summary ||
-                          `Paired ${targetTrip.client_name} & ${comp} and split folio 50/50.`
-                      );
-                      onRefresh();
-                    } finally {
-                      setBusyAction(null);
-                    }
-                  }}
+                  onSubmit={handlePairAndSplit}
                   className="flex flex-wrap items-center gap-2"
                 >
                   <select
-                    value={pairingPrimaryTripId || cohortTrips[0]?.id || ""}
+                    value={pairingPrimaryTripId}
+                    aria-label="Guest sharing their room"
+                    required
                     onChange={(e) => setPairingPrimaryTripId(e.target.value)}
                     className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white text-xs font-semibold text-[#2D3E35]"
                   >
+                    <option value="">Choose a guest</option>
                     {cohortTrips.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.client_name} ({t.room_tier})
+                        {t.client_name} ({t.room_tier || "no room"})
                       </option>
                     ))}
                   </select>
@@ -1012,7 +834,18 @@ export default function CohortCommandTab({
                     type="text"
                     value={pairingCompanionName}
                     onChange={(e) => setPairingCompanionName(e.target.value)}
-                    placeholder="Roommate / Companion Name..."
+                    placeholder="Roommate's full name"
+                    aria-label="Roommate's full name"
+                    required
+                    className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white text-xs text-[#2D3E35]"
+                  />
+                  <input
+                    type="email"
+                    value={pairingCompanionEmail}
+                    onChange={(e) => setPairingCompanionEmail(e.target.value)}
+                    placeholder="Roommate's email"
+                    aria-label="Roommate's email"
+                    required
                     className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white text-xs text-[#2D3E35]"
                   />
                   <button
@@ -1029,7 +862,7 @@ export default function CohortCommandTab({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {Array.from(
                   cohortTrips.reduce((acc, t) => {
-                    const tier = t.room_tier || "Sanctuary Master Villa";
+                    const tier = t.room_tier || "Room not assigned";
                     acc.set(tier, [...(acc.get(tier) || []), t]);
                     return acc;
                   }, new Map<string, CRMTripItem[]>())
@@ -1060,7 +893,7 @@ export default function CohortCommandTab({
                             </span>
                           </div>
                           <span className="font-mono text-[10px] text-emerald-800 font-semibold">
-                            {t.title?.includes("50% Split") ? "50/50 Split Active" : "Single Folio"}
+                            {/50%\s*Split/i.test(t.title || "") ? "Split 50/50" : "One bill"}
                           </span>
                         </div>
                       ))}
@@ -1078,7 +911,7 @@ export default function CohortCommandTab({
                 No guests registered in this cohort yet
               </div>
               <p className="text-xs text-[#5C6B5E]">
-                Use the &quot;+ New Reservation&quot; modal in the top header to assign a guest to {currentCohortMeta.title}.
+                Use New Booking at the top of the page to add a guest to {currentCohortMeta.title}.
               </p>
             </div>
           ) : (
@@ -1099,9 +932,7 @@ export default function CohortCommandTab({
                                 onInspectGuest(trip.client_id);
                               } else {
                                 const matched = clients.find(
-                                  (c) =>
-                                    c.email.toLowerCase() === trip.client_email.toLowerCase() ||
-                                    c.full_name.toLowerCase() === trip.client_name.toLowerCase()
+                                  (c) => c.email.toLowerCase() === trip.client_email.toLowerCase()
                                 );
                                 if (matched) onInspectGuest(matched.id);
                               }
@@ -1116,10 +947,10 @@ export default function CohortCommandTab({
                             {trip.client_name}
                           </div>
                         )}
-                        <div className="text-[11px] text-[#5C6B5E]">{trip.client_email}</div>
+                        <div className="text-[11px] text-[#5C6B5E]">{realEmail(trip.client_email) || "No email"}</div>
                       </div>
                       <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-white border border-[#E5DDD0] text-[#2D3E35]">
-                        {trip.status}
+                        {tripStatusLabel(trip.status)}
                       </span>
                     </div>
 
@@ -1131,21 +962,19 @@ export default function CohortCommandTab({
                         title="Click to view or edit reservation itinerary"
                       >
                         <BedDouble className="w-3.5 h-3.5 text-[#C07D63] shrink-0" />
-                        <span className="line-clamp-1">{trip.room_tier || "Sanctuary Master Villa"}</span>
+                        <span className="line-clamp-1">{trip.room_tier || "Room not assigned"}</span>
                       </button>
                     ) : (
                       <div className="mt-2 text-xs font-semibold text-[#2D3E35] flex items-center space-x-1.5">
                         <BedDouble className="w-3.5 h-3.5 text-[#C07D63] shrink-0" />
-                        <span className="line-clamp-1">{trip.room_tier || "Sanctuary Master Villa"}</span>
+                        <span className="line-clamp-1">{trip.room_tier || "Room not assigned"}</span>
                       </div>
                     )}
 
-                    {trip.dietary_notes && (
-                      <div className="mt-1 text-[11px] text-[#5C6B5E] flex items-center space-x-1">
-                        <Utensils className="w-3 h-3 text-amber-700 shrink-0" />
-                        <span className="line-clamp-1">{trip.dietary_notes}</span>
-                      </div>
-                    )}
+                    <div className="mt-1 text-[11px] text-[#5C6B5E] flex items-start space-x-1">
+                      <Utensils className="w-3 h-3 mt-0.5 text-amber-700 shrink-0" />
+                      <span className="line-clamp-3">{dietFor(trip)}</span>
+                    </div>
                   </div>
 
                   <div className="pt-2 border-t border-[#E5DDD0]/70 flex items-center justify-between">
@@ -1173,13 +1002,13 @@ export default function CohortCommandTab({
           <div className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] space-y-3 animate-in fade-in">
             <div className="flex items-center justify-between">
               <div className="font-serif font-bold text-sm text-[#2D3E35]">
-                Executive Chef Dietary Matrix ({dietaryManifest.sanctuary_slug})
+                Diets and allergies ({dietaryManifest.total_guests} guests)
               </div>
               <button
                 onClick={() => setDietaryManifest(null)}
                 className="text-xs text-[#5C6B5E] hover:text-[#2D3E35] font-semibold cursor-pointer"
               >
-                Close Matrix
+                Close
               </button>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1188,7 +1017,7 @@ export default function CohortCommandTab({
                   key={cat}
                   className="px-2.5 py-1 rounded-md bg-white border border-[#E5DDD0] text-xs font-mono font-semibold text-[#2D3E35]"
                 >
-                  {cat}: {count}
+                  {cat.replace(/_/g, " ").toLowerCase()}: {count}
                 </span>
               ))}
             </div>
@@ -1219,66 +1048,6 @@ export default function CohortCommandTab({
           </div>
         )}
 
-        {fleetRunsResult && (
-          <div className="p-4 rounded-xl bg-blue-50/50 border border-blue-200 space-y-3 animate-in fade-in">
-            <div className="flex items-center justify-between">
-              <div className="font-serif font-bold text-sm text-blue-950">
-                Chauffeur Transfer Wave Re-Sequencing ({fleetRunsResult.fleet_runs_count} Runs Dispatched)
-              </div>
-              <button
-                onClick={() => setFleetRunsResult(null)}
-                className="text-xs text-blue-800 hover:underline font-semibold cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {fleetRunsResult.fleet_runs.map((run) => (
-                <div key={run.run_id} className="p-3 rounded-lg bg-white border border-blue-200 text-xs space-y-1.5">
-                  <div className="flex items-center justify-between font-bold text-[#2D3E35]">
-                    <span>
-                      {run.run_id}: {run.vehicle_type}
-                    </span>
-                    <span className="text-blue-800 font-mono">Departs {run.estimated_departure_time}</span>
-                  </div>
-                  <div className="text-[11px] text-[#5C6B5E]">
-                    Chauffeur: {run.chauffeur_name} &middot; {run.vehicle_amenities}
-                  </div>
-                  <div className="pt-1 space-y-1 border-t border-blue-100">
-                    {run.passengers.map((p, idx) => (
-                      <div key={idx} className="flex items-center justify-between text-[11px]">
-                        <span className="font-semibold text-[#2D3E35]">{p.name}</span>
-                        <span className="font-mono text-[#5C6B5E]">
-                          {p.flight} (ETA {p.arrival} · {p.terminal})
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {allergenAlertResult && (
-          <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-300 space-y-2 animate-in fade-in">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-xs uppercase text-amber-950">
-                Allergen Quarantine Active: {allergenAlertResult.contaminated_item}
-              </span>
-              <button
-                onClick={() => setAllergenAlertResult(null)}
-                className="text-xs text-amber-900 font-semibold cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-            <p className="text-xs text-amber-900">
-              Safe Substitute Deployed: <strong>{allergenAlertResult.safe_alternative}</strong> &middot;{" "}
-              High-Risk Anaphylaxis Guests Isolated: <strong>{allergenAlertResult.high_risk_count}</strong>
-            </p>
-          </div>
-        )}
       </div>
 
       {/* 5. 1:1 Spa & Wellness Session Scheduling */}
@@ -1397,6 +1166,7 @@ export default function CohortCommandTab({
               <input
                 type="date"
                 value={bodyworkDate}
+                required
                 onChange={(e) => setBodyworkDate(e.target.value)}
                 className="w-full px-2 py-1.5 text-xs rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] text-[#2D3E35]"
               />

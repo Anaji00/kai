@@ -103,7 +103,7 @@ def test_e2e_emergency_medical_freeze_frees_spot_and_blocks_chasers(r6_env):
         deposit_amount=1500.0,
         final_balance=3500.0,
     )
-    c2 = CRMClient(id=str(uuid.uuid4()), full_name="Healthy Two", email="healthy2@example.com", waiver_status="SIGNED", medical_clearance_status="CLEARED")
+    c2 = CRMClient(id=str(uuid.uuid4()), full_name="Healthy Two", email="healthy2@example.com", passport_expiry="2032-01-01", waiver_status="SIGNED", medical_clearance_status="CLEARED")
     t2 = CRMTrip(
         id=str(uuid.uuid4()),
         client_id=c2.id,

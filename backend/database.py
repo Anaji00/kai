@@ -3,7 +3,7 @@ import logging
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.engine import make_url
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import NullPool, QueuePool
 from backend.config import settings
 
 logger = logging.getLogger("kai_database")
@@ -92,14 +92,25 @@ def init_db():
     """
     if engine.dialect.name == "postgresql":
         from sqlalchemy import text
-        with engine.begin() as lock_conn:
-            lock_conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _SCHEMA_INIT_LOCK_KEY})
-            _init_db_schema()
+        # The serverless engine opens a new connection per statement. Schema checks run about a hundred of
+        # them on every cold start, so they share a short-lived pool instead.
+        init_engine = create_engine(db_url, poolclass=QueuePool, pool_size=2, max_overflow=2)
+        try:
+            with init_engine.begin() as lock_conn:
+                lock_conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _SCHEMA_INIT_LOCK_KEY})
+                _apply_schema(init_engine)
+        finally:
+            init_engine.dispose()
     else:
         _init_db_schema()
 
 
 def _init_db_schema():
+    _apply_schema(engine)
+
+
+def _apply_schema(engine):
+    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     import backend.models as core_models  # noqa: F401
     import backend.sidecar.models as sidecar_models  # noqa: F401
     Base.metadata.create_all(bind=engine)
@@ -250,6 +261,23 @@ def _init_db_schema():
         db_cols = inspector.get_columns(table_name)
         extra_cols = [c["name"] for c in db_cols if c["name"] not in model_col_set]
         if not extra_cols:
+            continue
+
+        if engine.dialect.name == "postgresql":
+            # A column this code doesn't know usually belongs to a newer deployment: after a rollback, or while
+            # two versions run side by side, dropping it would destroy live data. Keep it, and only lift
+            # NOT NULL so this version can still insert rows.
+            primary_key = set(inspector.get_pk_constraint(table_name).get("constrained_columns") or [])
+            for col in db_cols:
+                if col["name"] not in extra_cols or col["name"] in primary_key:
+                    continue
+                if not col["nullable"] and col.get("default") is None:
+                    try:
+                        with engine.begin() as conn:
+                            conn.execute(text(f'ALTER TABLE {table_name} ALTER COLUMN "{col["name"]}" DROP NOT NULL'))
+                    except Exception as e:
+                        logger.error(f"Could not relax unknown column {table_name}.{col['name']}: {e}")
+            logger.warning(f"Kept columns unknown to this version on {table_name}: {', '.join(extra_cols)}")
             continue
 
         # Drop any indexes referencing obsolete columns first

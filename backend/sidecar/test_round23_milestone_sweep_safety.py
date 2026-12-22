@@ -96,6 +96,7 @@ def test_milestone_sweep_never_chases_paid_in_full_guest_for_balance(db_session)
         id=f"cli-ms2-{uuid.uuid4().hex[:6]}",
         full_name="Paid Fully Priya",
         email="priya@example.com",
+        passport_expiry="2032-01-01",
         waiver_status="SIGNED",
         medical_clearance_status="CLEARED",
         passport_valid_6mo=True,

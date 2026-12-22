@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import {
   CRMClientItem,
-  CRMClientCreatePayload,
   createCrmClient,
   updateCrmClient,
 } from "@/lib/sidecar-api";
@@ -49,116 +48,67 @@ const DIETARY_QUICK_PRESETS = [
   "Vegetarian",
 ];
 
-export default function ClientFormModal({
-  isOpen,
+const MOVEMENT_LEVELS = [
+  { value: "all-levels", label: "Not asked yet" },
+  { value: "Beginner / All Levels", label: "Beginner / All Levels" },
+  { value: "Reformer Intermediate", label: "Reformer Intermediate (1-3 yrs)" },
+  { value: "Advanced Classical Reformer", label: "Advanced Classical Reformer" },
+  { value: "Restorative Only", label: "Restorative & Gentle Only" },
+];
+
+export default function ClientFormModal(props: ClientFormModalProps) {
+  if (!props.isOpen) return null;
+  // Mounted fresh for each guest, so one guest's typing never carries into another's profile.
+  return <ClientForm key={props.clientToEdit?.id || "new"} {...props} />;
+}
+
+function ClientForm({
   onClose,
   onSuccess,
   clientToEdit,
 }: ClientFormModalProps) {
   const isEditing = Boolean(clientToEdit);
 
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [dateOfBirth, setDateOfBirth] = useState("");
-  const [passportNumber, setPassportNumber] = useState("");
-  const [passportCountry, setPassportCountry] = useState("USA");
-  const [passportExpiry, setPassportExpiry] = useState("");
-  const [dietaryRequirements, setDietaryRequirements] = useState("");
-  const [healthNotes, setHealthNotes] = useState("");
-  const [movementExperience, setMovementExperience] = useState("Reformer Intermediate");
-  const [intentions, setIntentions] = useState("");
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const savedContact = clientToEdit?.emergency_contact || {};
+  const savedMovement = clientToEdit?.movement_experience || "all-levels";
+
+  const [fullName, setFullName] = useState(clientToEdit?.full_name || "");
+  const [email, setEmail] = useState(clientToEdit?.email || "");
+  const [phone, setPhone] = useState(clientToEdit?.phone || "");
+  const [dateOfBirth, setDateOfBirth] = useState(clientToEdit?.date_of_birth || "");
+  const [passportNumber, setPassportNumber] = useState(clientToEdit?.passport_number || "");
+  const [passportCountry, setPassportCountry] = useState(clientToEdit ? clientToEdit.passport_issuing_country || "" : "United States");
+  const [passportExpiry, setPassportExpiry] = useState(clientToEdit?.passport_expiry || "");
+  const [dietaryRequirements, setDietaryRequirements] = useState(clientToEdit?.dietary_requirements || "");
+  const [healthNotes, setHealthNotes] = useState(clientToEdit?.health_notes || "");
+  const [movementExperience, setMovementExperience] = useState(savedMovement);
+  const [intentions, setIntentions] = useState(clientToEdit?.intentions || "");
+  const [selectedTags, setSelectedTags] = useState<string[]>(clientToEdit?.tags || []);
   const [customTagInput, setCustomTagInput] = useState("");
-  const [notes, setNotes] = useState("");
-  const [referredBy, setReferredBy] = useState("");
-  const [alumniCohortsText, setAlumniCohortsText] = useState("");
-  const [seekingRoommate, setSeekingRoommate] = useState(false);
+  const [notes, setNotes] = useState(clientToEdit?.notes || "");
+  const [referredBy, setReferredBy] = useState(clientToEdit?.referred_by || "");
+  const [alumniCohortsText, setAlumniCohortsText] = useState((clientToEdit?.alumni_cohorts || []).join(", "));
+  const [seekingRoommate, setSeekingRoommate] = useState(Boolean(clientToEdit?.seeking_roommate));
 
-  // Emergency contact
-  const [emgName, setEmgName] = useState("");
-  const [emgRelation, setEmgRelation] = useState("");
-  const [emgPhone, setEmgPhone] = useState("");
-  const [emgEmail, setEmgEmail] = useState("");
+  const [emgName, setEmgName] = useState(savedContact.name || "");
+  const [emgRelation, setEmgRelation] = useState(savedContact.relationship || "");
+  const [emgPhone, setEmgPhone] = useState(savedContact.phone || "");
+  const [emgEmail, setEmgEmail] = useState(savedContact.email || "");
 
-  // Collapsible progressive disclosure sections
-  const [showPassportSection, setShowPassportSection] = useState(false);
-  const [showEmergencySection, setShowEmergencySection] = useState(false);
-  const [showMovementSection, setShowMovementSection] = useState(false);
+  const [showPassportSection, setShowPassportSection] = useState(Boolean(clientToEdit?.passport_number || clientToEdit?.passport_expiry));
+  const [showEmergencySection, setShowEmergencySection] = useState(Boolean(savedContact.name || savedContact.phone));
+  const [showMovementSection, setShowMovementSection] = useState(savedMovement !== "all-levels" || Boolean(clientToEdit?.intentions));
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Keyboard Escape listener
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen) {
-        onClose();
-      }
+      if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
-
-  useEffect(() => {
-    if (clientToEdit) {
-      setFullName(clientToEdit.full_name || "");
-      setEmail(clientToEdit.email || "");
-      setPhone(clientToEdit.phone || "");
-      setDateOfBirth((clientToEdit as any).date_of_birth || "");
-      setPassportNumber((clientToEdit as any).passport_number || "");
-      setPassportCountry((clientToEdit as any).passport_issuing_country || "United States");
-      setPassportExpiry(clientToEdit.passport_expiry || "");
-      setDietaryRequirements(clientToEdit.dietary_requirements || "");
-      setHealthNotes(clientToEdit.health_notes || "");
-      setMovementExperience(clientToEdit.movement_experience || "Reformer Intermediate");
-      setIntentions(clientToEdit.intentions || "");
-      setSelectedTags(clientToEdit.tags || []);
-      setNotes((clientToEdit as any).notes || "");
-      setReferredBy(clientToEdit.referred_by || "");
-      setAlumniCohortsText((clientToEdit.alumni_cohorts || []).join(", "));
-      setSeekingRoommate(Boolean(clientToEdit.seeking_roommate));
-
-      const ec = (clientToEdit as any).emergency_contact || {};
-      setEmgName(ec.name || "");
-      setEmgRelation(ec.relationship || "");
-      setEmgPhone(ec.phone || "");
-      setEmgEmail(ec.email || "");
-
-      // Auto-open sections if data exists
-      if ((clientToEdit as any).passport_number || clientToEdit.passport_expiry) setShowPassportSection(true);
-      if (ec.name || ec.phone) setShowEmergencySection(true);
-      if (clientToEdit.movement_experience || clientToEdit.intentions) setShowMovementSection(true);
-    } else {
-      setFullName("");
-      setEmail("");
-      setPhone("");
-      setDateOfBirth("");
-      setPassportNumber("");
-      setPassportCountry("USA");
-      setPassportExpiry("");
-      setDietaryRequirements("");
-      setHealthNotes("");
-      setMovementExperience("Reformer Intermediate");
-      setIntentions("");
-      setSelectedTags(["VIP Guest"]);
-      setCustomTagInput("");
-      setNotes("");
-      setReferredBy("");
-      setAlumniCohortsText("");
-      setSeekingRoommate(false);
-      setEmgName("");
-      setEmgRelation("");
-      setEmgPhone("");
-      setEmgEmail("");
-      setShowPassportSection(false);
-      setShowEmergencySection(false);
-      setShowMovementSection(false);
-    }
-    setErrorMsg(null);
-  }, [clientToEdit, isOpen]);
-
-  if (!isOpen) return null;
+  }, [onClose]);
 
   const toggleTag = (tag: string) => {
     setSelectedTags((prev) =>
@@ -208,42 +158,45 @@ export default function ClientFormModal({
         .map((s) => s.trim())
         .filter(Boolean);
 
-      if (isEditing && clientToEdit) {
+      const contact = {
+        name: emgName.trim(),
+        relationship: emgRelation.trim(),
+        phone: emgPhone.trim(),
+        email: emgEmail.trim(),
+      };
+      const hasContact = Object.values(contact).some(Boolean);
+
+      if (clientToEdit) {
+        // A cleared box is sent as null, so deleting a wrong allergy or phone number really removes it.
+        const text = (value: string) => value.trim() || null;
         await updateCrmClient(clientToEdit.id, {
           full_name: fullName.trim(),
-          phone: phone.trim() || undefined,
-          date_of_birth: dateOfBirth.trim() || undefined,
-          dietary_requirements: dietaryRequirements.trim() || undefined,
-          health_notes: healthNotes.trim() || undefined,
+          phone: text(phone),
+          date_of_birth: text(dateOfBirth),
+          dietary_requirements: text(dietaryRequirements),
+          health_notes: text(healthNotes),
           movement_experience: movementExperience,
-          intentions: intentions.trim() || undefined,
+          intentions: text(intentions),
           tags: selectedTags,
-          notes: notes.trim() || undefined,
-          referred_by: referredBy.trim() || undefined,
+          notes: text(notes),
+          referred_by: text(referredBy),
           alumni_cohorts: parsedAlumni,
           seeking_roommate: seekingRoommate,
-          passport_number: passportNumber.trim() || undefined,
-          passport_issuing_country: passportCountry.trim() || undefined,
-          passport_expiry: passportExpiry.trim() || undefined,
-          emergency_contact: emgName.trim() || emgPhone.trim()
-            ? {
-                name: emgName.trim(),
-                relationship: emgRelation.trim() || "Spouse / Partner",
-                phone: emgPhone.trim() || undefined,
-                email: emgEmail.trim() || undefined,
-              }
-            : undefined,
+          passport_number: text(passportNumber),
+          passport_issuing_country: text(passportCountry),
+          passport_expiry: text(passportExpiry),
+          emergency_contact: hasContact ? contact : {},
         });
-        onSuccess(`Saved profile changes for ${fullName.trim()}.`);
+        onSuccess(`Saved ${fullName.trim()}'s profile.`);
       } else {
-        const payload: CRMClientCreatePayload = {
+        const res = await createCrmClient({
           full_name: fullName.trim(),
           email: email.trim().toLowerCase(),
           phone: phone.trim() || undefined,
-          date_of_birth: dateOfBirth.trim() || undefined,
+          date_of_birth: dateOfBirth || undefined,
           passport_number: passportNumber.trim() || undefined,
           passport_issuing_country: passportCountry.trim() || undefined,
-          passport_expiry: passportExpiry.trim() || undefined,
+          passport_expiry: passportExpiry || undefined,
           dietary_requirements: dietaryRequirements.trim() || undefined,
           health_notes: healthNotes.trim() || undefined,
           movement_experience: movementExperience,
@@ -253,19 +206,10 @@ export default function ClientFormModal({
           referred_by: referredBy.trim() || undefined,
           alumni_cohorts: parsedAlumni,
           seeking_roommate: seekingRoommate,
-          emergency_contact: emgName.trim()
-            ? {
-                name: emgName.trim(),
-                relationship: emgRelation.trim() || "Spouse / Partner",
-                phone: emgPhone.trim() || undefined,
-                email: emgEmail.trim() || undefined,
-              }
-            : undefined,
-        };
-        const res = await createCrmClient(payload);
-        onSuccess(
-          `Saved guest profile for ${res.client.full_name}.`
-        );
+          emergency_contact: hasContact ? contact : undefined,
+          create_only: true,
+        });
+        onSuccess(`Added ${res.client.full_name}.`);
       }
       onClose();
     } catch (err: unknown) {
@@ -355,7 +299,7 @@ export default function ClientFormModal({
 
               <div>
                 <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">
-                  Mobile Phone (WhatsApp Verified)
+                  Mobile phone
                 </label>
                 <input
                   type="tel"
@@ -423,13 +367,13 @@ export default function ClientFormModal({
 
               <div>
                 <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">
-                  Hospitality &amp; Villa Notes
+                  Health notes (reviewed by the nurse)
                 </label>
                 <textarea
                   value={healthNotes}
                   onChange={(e) => setHealthNotes(e.target.value)}
                   rows={2}
-                  placeholder="e.g. Quiet villa preference, morning sound bath, lavender aromatherapy."
+                  placeholder="Conditions, medication, injuries, pregnancy"
                   className="w-full px-3 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2D3E35]"
                 />
               </div>
@@ -440,7 +384,7 @@ export default function ClientFormModal({
                   Tags &amp; Badges
                 </label>
                 <div className="flex flex-wrap gap-1.5">
-                  {COMMON_TAGS.map((tag) => {
+                  {[...COMMON_TAGS, ...selectedTags.filter((tag) => !COMMON_TAGS.includes(tag))].map((tag) => {
                     const isSelected = selectedTags.includes(tag);
                     return (
                       <button
@@ -457,6 +401,15 @@ export default function ClientFormModal({
                       </button>
                     );
                   })}
+                  <input
+                    type="text"
+                    value={customTagInput}
+                    onChange={(e) => setCustomTagInput(e.target.value)}
+                    onKeyDown={handleAddCustomTag}
+                    aria-label="Add your own tag"
+                    placeholder="Your own tag, then Enter"
+                    className="px-2.5 py-1 rounded text-[11px] bg-[#FAF7F2] border border-[#E5DDD0]"
+                  />
                 </div>
               </div>
             </div>
@@ -545,7 +498,7 @@ export default function ClientFormModal({
                 <span>Emergency Contact &amp; Next of Kin</span>
                 {emgName && (
                   <span className="text-[10px] font-normal bg-amber-50 text-amber-800 px-2 py-0.5 rounded-full border border-amber-200">
-                    {emgName} ({emgRelation || "Spouse"})
+                    {emgRelation ? `${emgName} (${emgRelation})` : emgName}
                   </span>
                 )}
               </div>
@@ -601,6 +554,16 @@ export default function ClientFormModal({
                     className="w-full px-3 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none"
                   />
                 </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">Emergency Email</label>
+                  <input
+                    type="email"
+                    value={emgEmail}
+                    onChange={(e) => setEmgEmail(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none"
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -644,10 +607,12 @@ export default function ClientFormModal({
                     onChange={(e) => setMovementExperience(e.target.value)}
                     className="w-full px-3 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none cursor-pointer"
                   >
-                    <option value="Beginner / All Levels">Beginner / All Levels</option>
-                    <option value="Reformer Intermediate">Reformer Intermediate (1-3 yrs)</option>
-                    <option value="Advanced Classical Reformer">Advanced Classical Reformer</option>
-                    <option value="Restorative Only">Restorative &amp; Gentle Only</option>
+                    {!MOVEMENT_LEVELS.some((level) => level.value === savedMovement) && <option value={savedMovement}>{savedMovement}</option>}
+                    {MOVEMENT_LEVELS.map((level) => (
+                      <option key={level.value} value={level.value}>
+                        {level.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
 

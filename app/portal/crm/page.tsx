@@ -5,30 +5,17 @@ import {
   Users,
   Search,
   RefreshCw,
-  Plane,
   CreditCard,
+  AlertTriangle,
   CheckCircle2,
-  Sparkles,
-  Mail,
   Compass,
-  FileCheck2,
-  SendHorizontal,
-  ChevronDown,
-  ChevronUp,
   Layers,
-  ArrowRight,
-  User,
-  HeartPulse,
   ShieldCheck,
   UserPlus,
-  Bot,
   Plus,
-  Edit3,
-  CalendarPlus,
-  SlidersHorizontal,
   FileSpreadsheet,
+  ListTodo,
   X,
-  ExternalLink,
 } from "lucide-react";
 import {
   fetchCrmClients,
@@ -36,38 +23,53 @@ import {
   fetchCrmClientDetail,
   fetchCrmTripDetail,
   automateCrmTripOutreach,
-  atomicReserveSanctuaryCohort,
-  executeCopilotCrmAction,
-  approveEmailAction,
   fetchCrmCohorts,
-  fetchCrmTasks,
-  updateCrmTask,
   fetchDuplicateClients,
-  mergeDuplicateClients,
   fetchCrmAuditLog,
   CRMClientItem,
   CRMTripItem,
   CRMCohortItem,
-  CRMAdvisorTaskItem,
   DuplicateClientPair,
   CRMAuditEventItem,
   CRMClientDetailResponse,
-  CRMTripDetailResponse,
 } from "@/lib/sidecar-api";
-import { authFetch } from "@/lib/auth-fetch";
+
 import AttendeeSpreadsheetTab from "@/components/portal/crm/AttendeeSpreadsheetTab";
 import CohortCommandTab from "@/components/portal/crm/CohortCommandTab";
 import BillingFolioTab from "@/components/portal/crm/BillingFolioTab";
 import dynamic from "next/dynamic";
 import { GuestDetailDrawer } from "@/components/portal/crm/GuestDetailDrawer";
+import TodayTab from "@/components/portal/crm/TodayTab";
+import DuplicateReviewPanel from "@/components/portal/crm/DuplicateReviewPanel";
+import type { EditableTrip } from "@/components/portal/crm/TripBuilderModal";
+import {
+  careNotes,
+  flightLabel,
+  holdsPlace,
+  isCancelledTrip,
+  isQuotedTrip,
+  passportLabel,
+  passportNeedsAction,
+  realEmail,
+  sameSlug,
+  usd,
+} from "@/lib/crm-display";
 import { onFormFill } from "@/lib/portal-form-bus";
 
 const ClientFormModal = dynamic(() => import("@/components/portal/crm/ClientFormModal"), { ssr: false });
 const TripBuilderModal = dynamic(() => import("@/components/portal/crm/TripBuilderModal"), { ssr: false });
 const VaxReservationImporterModal = dynamic(() => import("@/components/portal/crm/VaxReservationImporterModal"), { ssr: false });
 
+type CrmTab = "today" | "attendees" | "cohorts" | "billing";
+type RosterLens = "ALL" | "ALERTS" | "BALANCE_DUE" | "MISSING_FLIGHT" | "PENDING_CLEARANCE";
+
+const CRM_TABS: readonly string[] = ["today", "attendees", "cohorts", "billing"];
+const ROSTER_LENSES: readonly string[] = ["ALL", "ALERTS", "BALANCE_DUE", "MISSING_FLIGHT", "PENDING_CLEARANCE"];
+
+const failureText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
+
 export default function NativeTravelCRMPage() {
-  const [activeTab, setActiveTab] = useState<"attendees" | "cohorts" | "billing">("attendees");
+  const [activeTab, setActiveTab] = useState<CrmTab>("today");
   const [guestViewMode, setGuestViewMode] = useState<"table" | "cards">("table");
   const [cohortFilterSlug, setCohortFilterSlug] = useState<string>("ALL");
   const [initialRosterSearch, setInitialRosterSearch] = useState<string>("");
@@ -79,7 +81,10 @@ export default function NativeTravelCRMPage() {
       }
       const params = new URLSearchParams(window.location.search);
       const q = params.get("search");
-      if (q) setInitialRosterSearch(q);
+      if (q) {
+        setInitialRosterSearch(q);
+        setActiveTab("attendees");
+      }
       const openGuest = params.get("open_guest");
       if (openGuest) {
         handleOpenClientDetail(openGuest);
@@ -89,13 +94,12 @@ export default function NativeTravelCRMPage() {
   const [clients, setClients] = useState<CRMClientItem[]>([]);
   const [trips, setTrips] = useState<CRMTripItem[]>([]);
   const [cohorts, setCohorts] = useState<CRMCohortItem[]>([]);
-  const [openTasks, setOpenTasks] = useState<CRMAdvisorTaskItem[]>([]);
+  // Counts finished loads, so views that fetch their own data know when to reload.
+  const [dataRevision, setDataRevision] = useState(0);
   const [duplicatePairs, setDuplicatePairs] = useState<DuplicateClientPair[]>([]);
   const [auditEvents, setAuditEvents] = useState<CRMAuditEventItem[]>([]);
   const [showDuplicatesPanel, setShowDuplicatesPanel] = useState(false);
   const [showAuditPanel, setShowAuditPanel] = useState(false);
-  const [showTasksPanel, setShowTasksPanel] = useState(false);
-  const [mergingPairKey, setMergingPairKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -110,7 +114,7 @@ export default function NativeTravelCRMPage() {
   const [clientToEdit, setClientToEdit] = useState<CRMClientItem | null>(null);
 
   const [tripModalOpen, setTripModalOpen] = useState(false);
-  const [tripToEdit, setTripToEdit] = useState<CRMTripItem | null>(null);
+  const [tripToEdit, setTripToEdit] = useState<EditableTrip | null>(null);
   const [preselectedClientId, setPreselectedClientId] = useState<string | undefined>(undefined);
   const [vaxModalOpen, setVaxModalOpen] = useState(false);
 
@@ -119,9 +123,7 @@ export default function NativeTravelCRMPage() {
   const [loadingClientDetail, setLoadingClientDetail] = useState(false);
 
   // Operational Lens State
-  const [spreadsheetLens, setSpreadsheetLens] = useState<
-    "ALL" | "ALERTS" | "BALANCE_DUE" | "MISSING_FLIGHT"
-  >("ALL");
+  const [spreadsheetLens, setSpreadsheetLens] = useState<RosterLens>("ALL");
 
   // Automation state
   const [automatingTripId, setAutomatingTripId] = useState<string | null>(null);
@@ -134,16 +136,14 @@ export default function NativeTravelCRMPage() {
       setIsRefreshing(true);
     }
     try {
-      const [clientsData, tripsData, cohortsData, tasksData] = await Promise.all([
-        fetchCrmClients(searchQuery.trim() || undefined),
+      const [clientsData, tripsData, cohortsData] = await Promise.all([
+        fetchCrmClients(),
         fetchCrmTrips(),
-        fetchCrmCohorts().catch(() => []),
-        fetchCrmTasks({ status: "OPEN" }).catch(() => []),
+        fetchCrmCohorts(),
       ]);
       setClients(clientsData);
       setTrips(tripsData);
       setCohorts(cohortsData);
-      setOpenTasks(tasksData);
       setSyncError(null);
       dataLoadedRef.current = true;
     } catch (err) {
@@ -152,8 +152,9 @@ export default function NativeTravelCRMPage() {
     } finally {
       setLoading(false);
       setIsRefreshing(false);
+      setDataRevision((n) => n + 1);
     }
-  }, [searchQuery]);
+  }, []);
 
   useEffect(() => {
     loadData();
@@ -211,23 +212,16 @@ export default function NativeTravelCRMPage() {
     const handleCrmCommand = (e: Event) => {
       const ce = e as CustomEvent<Record<string, any>>;
       const cmd = ce.detail || {};
-      if (cmd.crm_tab === "attendees" || cmd.crm_tab === "cohorts" || cmd.crm_tab === "billing") {
-        setActiveTab(cmd.crm_tab);
+      if (CRM_TABS.includes(cmd.crm_tab)) {
+        setActiveTab(cmd.crm_tab as CrmTab);
       }
       if (cmd.view_mode === "table" || cmd.view_mode === "cards") {
         setGuestViewMode(cmd.view_mode);
       }
-      if (
-        cmd.lens === "ALL" ||
-        cmd.lens === "ALERTS" ||
-        cmd.lens === "BALANCE_DUE" ||
-        cmd.lens === "MISSING_FLIGHT"
-      ) {
+      if (ROSTER_LENSES.includes(cmd.lens)) {
         setActiveTab("attendees");
-        setSpreadsheetLens(cmd.lens);
-      } else if (cmd.lens === "PENDING_CLEARANCE") {
-        setActiveTab("attendees");
-        setSpreadsheetLens("ALERTS");
+        setGuestViewMode("table");
+        setSpreadsheetLens(cmd.lens as RosterLens);
       }
       if (cmd.open_modal === "vax") {
         setVaxModalOpen(true);
@@ -256,9 +250,9 @@ export default function NativeTravelCRMPage() {
     return () => window.removeEventListener("kai:crm:command", handleCrmCommand);
   }, []);
 
-  // Auto-dismiss floating toast notification after 4 seconds
+  // A failure stays until it is dismissed: four seconds is easy to miss.
   useEffect(() => {
-    if (automationFeedback) {
+    if (automationFeedback && !automationFeedback.startsWith("Notice:")) {
       const timer = setTimeout(() => {
         setAutomationFeedback(null);
       }, 4000);
@@ -266,19 +260,14 @@ export default function NativeTravelCRMPage() {
     }
   }, [automationFeedback]);
 
-  // Safe Escape-only dismissal (no accidental bare single-letter modal triggers for non-technical staff)
+  // Each modal closes itself on Escape. The guest drawer closes only when nothing is open on top of it.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (vaxModalOpen) setVaxModalOpen(false);
-        if (clientModalOpen) setClientModalOpen(false);
-        if (tripModalOpen) setTripModalOpen(false);
-        if (selectedClientDetail) setSelectedClientDetail(null);
-      }
+      if (e.key === "Escape" && !vaxModalOpen && !clientModalOpen && !tripModalOpen) setSelectedClientDetail(null);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedClientDetail, vaxModalOpen, clientModalOpen, tripModalOpen]);
+  }, [vaxModalOpen, clientModalOpen, tripModalOpen]);
 
   const handleOpenClientDetail = async (clientId: string) => {
     setLoadingClientDetail(true);
@@ -286,28 +275,30 @@ export default function NativeTravelCRMPage() {
       const detail = await fetchCrmClientDetail(clientId);
       setSelectedClientDetail(detail);
     } catch (err) {
-      console.error("Failed to fetch client detail:", err);
+      setAutomationFeedback(`Notice: ${failureText(err, "Could not open this guest")}`);
     } finally {
       setLoadingClientDetail(false);
     }
   };
 
-  // 0-Hop: Jump straight into the Trip Editor instead of a read-only middleman modal
+  /** Reloads the CRM and the open guest, so the drawer never shows what was there before a save. */
+  const refreshAll = async () => {
+    const openId = selectedClientDetail?.client.id;
+    await loadData(true);
+    if (!openId) return;
+    const fresh = await fetchCrmClientDetail(openId).catch(() => null);
+    // Staff may have closed the drawer or opened someone else while this loaded.
+    if (fresh) setSelectedClientDetail((current) => (current?.client.id === openId ? fresh : current));
+  };
+
+  // The list rows carry no itinerary, so the editor always opens on the full booking.
   const handleOpenTripDetail = async (tripId: string) => {
-    const match = trips.find((t) => t.id === tripId || t.crm_trip_id === tripId);
-    if (match) {
-      setTripToEdit(match);
-      setTripModalOpen(true);
-      return;
-    }
     try {
       const detail = await fetchCrmTripDetail(tripId);
-      if (detail?.trip) {
-        setTripToEdit(detail.trip as any);
-        setTripModalOpen(true);
-      }
+      setTripToEdit(detail.trip);
+      setTripModalOpen(true);
     } catch (err) {
-      console.error("Failed to open trip editor:", err);
+      setAutomationFeedback(`Notice: ${failureText(err, "Could not open this booking")}`);
     }
   };
 
@@ -317,13 +308,16 @@ export default function NativeTravelCRMPage() {
       return;
     }
     const cleanName = companionName.toLowerCase().trim();
-    const matched = clients.find(
-      (c) => c.full_name.toLowerCase().includes(cleanName) || cleanName.includes(c.full_name.toLowerCase())
-    );
+    const matches = clients.filter((c) => c.full_name.trim().toLowerCase() === cleanName);
+    const matched = matches.length === 1 ? matches[0] : undefined;
     if (matched) {
       await handleOpenClientDetail(matched.id);
     } else {
-      setAutomationFeedback(`Companion record for '${companionName}' not found in active guest database.`);
+      setAutomationFeedback(
+        matches.length > 1
+          ? `Notice: ${matches.length} guests are called ${companionName}. Open the right one from the guest list.`
+          : `Notice: ${companionName} has no guest record yet.`
+      );
     }
   };
 
@@ -335,7 +329,7 @@ export default function NativeTravelCRMPage() {
     setAutomatingTripId(tripId);
     setAutomationFeedback(null);
     try {
-      const res = await automateCrmTripOutreach(tripId, actionType, "Kareena Islam");
+      const res = await automateCrmTripOutreach(tripId, actionType);
       setAutomationFeedback(
         `Automated "${label}" (Draft #${res.draft_id} staged in Action Review Queue for advisor approval).`
       );
@@ -350,11 +344,20 @@ export default function NativeTravelCRMPage() {
     }
   };
 
-  // Metrics calculation
-  const totalLifetimeSpend = clients.reduce((sum, c) => sum + (c.total_lifetime_spend || 0), 0);
-  const activeFlightsCount = trips.filter(
-    (t) => t.smart_flight && t.smart_flight.airline
-  ).length;
+  const activeTrips = trips.filter((t) => holdsPlace(t.status));
+  const collected = trips
+    .filter((t) => !isCancelledTrip(t.status))
+    .reduce((sum, t) => sum + Number(t.paid_amount || 0), 0);
+  const missingFlightCount = activeTrips.filter((t) => !isQuotedTrip(t.status) && !flightLabel(t)).length;
+
+  const searchTerm = searchQuery.trim().toLowerCase();
+  const shownClients = searchTerm
+    ? clients.filter((c) =>
+        [c.full_name, realEmail(c.email), c.phone, c.companion_name, ...(c.tags || [])].some((field) =>
+          (field || "").toLowerCase().includes(searchTerm)
+        )
+      )
+    : clients;
 
   return (
     <div className="space-y-4">
@@ -365,11 +368,11 @@ export default function NativeTravelCRMPage() {
             Guests &amp; Bookings
           </h1>
           <span
-            title={syncError || "Synced to database"}
+            title={syncError || "Up to date"}
             className={`w-2 h-2 rounded-full ${syncError ? "bg-rose-500" : "bg-emerald-500"}`}
           />
           {syncError && (
-            <span className="text-[11px] font-medium text-rose-700">Sync error</span>
+            <span role="alert" className="text-[11px] font-medium text-rose-700">Could not load: {syncError}</span>
           )}
         </div>
 
@@ -469,7 +472,7 @@ export default function NativeTravelCRMPage() {
             All Retreats ({trips.length})
           </button>
           {cohorts.map((c) => {
-            const booked = trips.filter((t) => t.sanctuary_slug === c.slug && (t.status || "").toUpperCase() !== "CANCELLED").length;
+            const booked = activeTrips.filter((t) => sameSlug(t.sanctuary_slug, c.slug)).length;
             const open = Math.max(0, (c.capacity_limit || 14) - booked);
             const active = cohortFilterSlug === c.slug;
             return (
@@ -504,84 +507,19 @@ export default function NativeTravelCRMPage() {
         </div>
       )}
 
-      {/* Duplicate Guest Detection & 1-Click Merge Panel */}
       {showDuplicatesPanel && (
-        <div className="rounded-xl border border-rose-300 bg-rose-50/60 p-4 shadow-xs space-y-3 text-xs animate-in fade-in">
-          <div className="flex items-center justify-between border-b border-rose-200 pb-2">
-            <div className="font-bold text-[#2D3E35]">
-              Possible Duplicate Guests ({duplicatePairs.length} candidate pair{duplicatePairs.length === 1 ? "" : "s"})
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowDuplicatesPanel(false)}
-              className="text-[#5C6B5E] hover:text-[#2D3E35] font-semibold cursor-pointer"
-            >
-              Close
-            </button>
-          </div>
-          {duplicatePairs.length === 0 ? (
-            <p className="text-[#5C6B5E]">
-              Clean database — no fuzzy duplicate guests detected by name, phone, or email handle.
-            </p>
-          ) : (
-            <div className="space-y-2.5">
-              {duplicatePairs.map((pair) => {
-                const key = `${pair.primary.id}_${pair.duplicate.id}`;
-                return (
-                  <div
-                    key={key}
-                    className="p-3 rounded-xl bg-white border border-[#E5DDD0] flex flex-col md:flex-row md:items-center justify-between gap-3"
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
-                      <div className="p-2.5 rounded-lg bg-emerald-50/60 border border-emerald-200">
-                        <span className="text-[10px] font-mono font-bold uppercase text-emerald-800">Keep Primary</span>
-                        <div className="font-bold text-[#2D3E35]">{pair.primary.full_name}</div>
-                        <div className="text-[11px] text-[#5C6B5E]">{pair.primary.email} · {pair.primary.phone || "No phone"}</div>
-                        <div className="text-[10px] text-emerald-800 mt-0.5">
-                          {pair.primary.total_trips_count} trip(s) · ${pair.primary.total_lifetime_spend.toLocaleString()} LTV
-                        </div>
-                      </div>
-                      <div className="p-2.5 rounded-lg bg-amber-50/60 border border-amber-200">
-                        <span className="text-[10px] font-mono font-bold uppercase text-amber-800">Merge &amp; Delete</span>
-                        <div className="font-bold text-[#2D3E35]">{pair.duplicate.full_name}</div>
-                        <div className="text-[11px] text-[#5C6B5E]">{pair.duplicate.email} · {pair.duplicate.phone || "No phone"}</div>
-                        <div className="text-[10px] text-amber-800 mt-0.5">
-                          Match ({pair.confidence}%): {pair.reasons.join(", ")}
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={mergingPairKey === key}
-                      onClick={async () => {
-                        const confirmed = window.confirm(
-                          `Merge ${pair.duplicate.full_name} (${pair.duplicate.email}) into ${pair.primary.full_name} (${pair.primary.email})?\n\n` +
-                            `Trips, tasks, notes and documents move to ${pair.primary.email}. The ${pair.duplicate.email} profile is deleted, and this cannot be undone.`
-                        );
-                        if (!confirmed) return;
-                        setMergingPairKey(key);
-                        try {
-                          const res = await mergeDuplicateClients(pair.primary.id, pair.duplicate.id);
-                          setAutomationFeedback(
-                            `Merged ${res.merged_email} into ${pair.primary.full_name} (${res.moved_trips} trip(s) & ${res.moved_tasks} task(s) preserved).`
-                          );
-                          await Promise.all([loadData(true), loadDuplicates()]);
-                        } catch (err) {
-                          setAutomationFeedback(`Notice: ${err instanceof Error ? err.message : "Merge failed"}`);
-                        } finally {
-                          setMergingPairKey(null);
-                        }
-                      }}
-                      className="px-3.5 py-2 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] disabled:opacity-50 text-white font-bold cursor-pointer shrink-0"
-                    >
-                      {mergingPairKey === key ? "Merging..." : "Merge"}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <DuplicateReviewPanel
+          pairs={duplicatePairs}
+          onClose={() => setShowDuplicatesPanel(false)}
+          onInspectGuest={handleOpenClientDetail}
+          onNotify={setAutomationFeedback}
+          onMerged={(message) => {
+            setAutomationFeedback(message);
+            if (duplicatePairs.length === 1) setShowDuplicatesPanel(false);
+            loadData(true);
+            loadDuplicates();
+          }}
+        />
       )}
 
       {/* Staff Audit Trail Panel (Who Changed What & When) */}
@@ -629,6 +567,18 @@ export default function NativeTravelCRMPage() {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 bg-white px-3 py-2 rounded-xl border border-[#E5DDD0]">
         <div className="flex items-center gap-2 flex-wrap">
           <div className="flex bg-[#F2ECE4] rounded-lg p-0.5 text-xs border border-[#E5DDD0] gap-0.5">
+            <button
+              onClick={() => setActiveTab("today")}
+              className={`px-3 py-1.5 rounded-md font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
+                activeTab === "today"
+                  ? "bg-white text-[#2D3E35] shadow-xs"
+                  : "text-[#5C6B5E] hover:text-[#2D3E35]"
+              }`}
+            >
+              <ListTodo className="w-3.5 h-3.5 text-[#C07D63]" />
+              <span>Today</span>
+            </button>
+
             <button
               onClick={() => setActiveTab("attendees")}
               className={`px-3 py-1.5 rounded-md font-semibold transition-colors flex items-center gap-1.5 cursor-pointer ${
@@ -716,7 +666,7 @@ export default function NativeTravelCRMPage() {
             }}
             className="hover:text-[#2D3E35] transition-colors cursor-pointer"
           >
-            <strong className="text-[#2D3E35]">{trips.length}</strong> bookings
+            <strong className="text-[#2D3E35]">{activeTrips.length}</strong> active bookings
           </button>
           <span className="text-[#E5DDD0]">·</span>
           <button
@@ -730,9 +680,9 @@ export default function NativeTravelCRMPage() {
             title="Filter balances due"
           >
             <strong className="text-emerald-800">
-              ${totalLifetimeSpend.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+              {usd(Math.round(collected))}
             </strong>{" "}
-            tracked
+            collected
           </button>
           <span className="text-[#E5DDD0]">·</span>
           <button
@@ -745,84 +695,19 @@ export default function NativeTravelCRMPage() {
             className="hover:text-[#2D3E35] transition-colors cursor-pointer"
             title="Filter missing flights"
           >
-            <strong className="text-[#2D3E35]">{activeFlightsCount}</strong> flights
+            <strong className="text-[#2D3E35]">{missingFlightCount}</strong> without a flight
           </button>
-          {openTasks.length > 0 && (
-            <>
-              <span className="text-[#E5DDD0]">·</span>
-              <button
-                type="button"
-                onClick={() => setShowTasksPanel((prev) => !prev)}
-                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
-                  openTasks.some((t) => t.is_overdue)
-                    ? "bg-rose-50 text-rose-800 border border-rose-200"
-                    : "bg-[#FAF7F2] text-[#2D3E35] border border-[#E5DDD0]"
-                }`}
-              >
-                {openTasks.length} Task{openTasks.length === 1 ? "" : "s"}
-              </button>
-            </>
-          )}
         </div>
       </div>
 
-      {/* Collapsible Advisor Follow-Up Tasks Drawer */}
-      {showTasksPanel && openTasks.length > 0 && (
-        <div className="rounded-xl border border-[#E5DDD0] bg-[#FAF7F2] p-3 space-y-2 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold text-[#2D3E35]">
-              Open Advisor Tasks ({openTasks.length})
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowTasksPanel(false)}
-              className="text-[#5C6B5E] hover:text-[#2D3E35] font-medium cursor-pointer"
-            >
-              Hide
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-            {openTasks.slice(0, 6).map((task) => (
-              <div
-                key={task.id}
-                className={`p-2.5 rounded-lg bg-white border flex items-center justify-between gap-2 ${
-                  task.is_overdue ? "border-rose-300" : "border-[#E5DDD0]"
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="font-semibold text-[#2D3E35] truncate">{task.title}</div>
-                  <div className="text-[10px] text-[#5C6B5E] truncate">
-                    {task.client_name ? `${task.client_name} · ` : ""}
-                    {task.assigned_to} · Due {task.due_date || "Today"}
-                    {task.is_overdue && <span className="ml-1 text-rose-700 font-bold">OVERDUE</span>}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  {task.client_id && (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenClientDetail(task.client_id!)}
-                      className="px-2 py-1 rounded bg-[#FAF7F2] hover:bg-[#F2ECE4] border border-[#E5DDD0] text-[10px] font-semibold cursor-pointer"
-                    >
-                      Open
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await updateCrmTask(task.id, { status: "DONE" });
-                      setOpenTasks((prev) => prev.filter((x) => x.id !== task.id));
-                      setAutomationFeedback(`Completed task: ${task.title}`);
-                    }}
-                    className="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold cursor-pointer"
-                  >
-                    Done
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+      {activeTab === "today" && (
+        <TodayTab
+          revision={dataRevision}
+          clients={clients}
+          onInspectGuest={handleOpenClientDetail}
+          onInspectTrip={handleOpenTripDetail}
+          onNotify={setAutomationFeedback}
+        />
       )}
 
       {/* TAB: ATTENDEE & VACATION SPREADSHEET OR GUEST CARDS */}
@@ -877,7 +762,8 @@ export default function NativeTravelCRMPage() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search guests… (/)"
+                placeholder="Search name, email, phone or tag"
+                aria-label="Search guests"
                 className="w-full pl-9 pr-8 py-1.5 text-xs bg-[#FAF7F2] border border-[#E5DDD0] rounded-lg focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2D3E35]"
               />
               {searchQuery && (
@@ -890,17 +776,19 @@ export default function NativeTravelCRMPage() {
                 </button>
               )}
             </div>
-            <span className="text-xs text-[#5C6B5E]">{clients.length} guests</span>
+            <span className="text-xs text-[#5C6B5E]">
+              {searchTerm ? `${shownClients.length} of ${clients.length}` : clients.length} guests
+            </span>
           </div>
 
-          {clients.length === 0 ? (
+          {shownClients.length === 0 ? (
             <div className="text-center py-12 bg-white rounded-xl border border-[#E5DDD0]">
               <p className="font-serif text-base font-bold text-[#2D3E35]">No Guests Found</p>
               <p className="text-xs text-[#5C6B5E] mt-1">Add a guest or clear your search filter.</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {clients.map((client) => (
+              {shownClients.map((client) => (
                 <div
                   key={client.id}
                   onClick={() => handleOpenClientDetail(client.id)}
@@ -912,7 +800,7 @@ export default function NativeTravelCRMPage() {
                         {client.full_name}
                       </div>
                       <div className="text-[11px] text-[#5C6B5E] truncate">
-                        {client.email}{client.phone ? ` · ${client.phone}` : ""}
+                        {realEmail(client.email) || "No email"}{client.phone ? `, ${client.phone}` : ""}
                       </div>
                     </div>
                     <span className="text-xs font-mono font-semibold text-emerald-800 shrink-0">
@@ -920,16 +808,18 @@ export default function NativeTravelCRMPage() {
                     </span>
                   </div>
 
-                  {(client.dietary_requirements || client.health_notes) && (
-                    <div className="text-[11px] text-amber-900 bg-amber-50/70 px-2.5 py-1.5 rounded-lg border border-amber-200/70 line-clamp-1">
-                      {client.dietary_requirements || client.health_notes}
+                  {careNotes(client.dietary_requirements, client.health_notes) && (
+                    <div className="text-[11px] text-amber-900 bg-amber-50/70 px-2.5 py-1.5 rounded-lg border border-amber-200/70 line-clamp-3">
+                      {careNotes(client.dietary_requirements, client.health_notes)}
                     </div>
                   )}
 
                   <div className="pt-2 flex items-center justify-between border-t border-[#E5DDD0]/60 text-[11px] text-[#5C6B5E]">
                     <span>
-                      {client.total_trips_count} trip{client.total_trips_count === 1 ? "" : "s"} ·{" "}
-                      {client.passport_valid_6mo ? "Passport OK" : "Check Passport"}
+                      {client.total_trips_count} trip{client.total_trips_count === 1 ? "" : "s"},{" "}
+                      <span className={passportNeedsAction(client.passport_status) ? "text-rose-800" : ""}>
+                        passport {passportLabel(client.passport_status).toLowerCase()}
+                      </span>
                     </span>
                     <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                       <button
@@ -976,7 +866,7 @@ export default function NativeTravelCRMPage() {
           onAutomateTrip={(tripId, actionType, label) => handleAutomate(tripId, actionType as any, label)}
           automatingTripId={automatingTripId}
           onInspectCompanion={handleInspectCompanion}
-          onRefreshData={loadData}
+          onRefreshData={refreshAll}
           onInspectTrip={(tripId) => handleOpenTripDetail(tripId)}
         />
       )}
@@ -987,7 +877,7 @@ export default function NativeTravelCRMPage() {
         onClose={() => setClientModalOpen(false)}
         onSuccess={(msg) => {
           setAutomationFeedback(msg);
-          loadData();
+          refreshAll();
         }}
         clientToEdit={clientToEdit}
       />
@@ -998,9 +888,10 @@ export default function NativeTravelCRMPage() {
         onClose={() => setTripModalOpen(false)}
         onSuccess={(msg) => {
           setAutomationFeedback(msg);
-          loadData();
+          refreshAll();
         }}
         clients={clients}
+        cohorts={cohorts}
         tripToEdit={tripToEdit}
         preselectedClientId={preselectedClientId}
       />
@@ -1009,7 +900,6 @@ export default function NativeTravelCRMPage() {
       <VaxReservationImporterModal
         isOpen={vaxModalOpen}
         onClose={() => setVaxModalOpen(false)}
-        clients={clients}
         onImported={(msg) => {
           setAutomationFeedback(msg);
           loadData(true);
@@ -1018,9 +908,13 @@ export default function NativeTravelCRMPage() {
 
       {/* Floating Auto-Dismissing Toast Notification */}
       {automationFeedback && (
-        <div className="fixed bottom-5 right-5 z-50 bg-[#2D3E35] text-[#FAF7F2] px-4 py-3 rounded-xl shadow-xl border border-[#3E5246] text-xs flex items-center space-x-3 animate-in fade-in slide-in-from-bottom-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span className="font-medium">{automationFeedback}</span>
+        <div className="fixed bottom-5 right-5 left-5 sm:left-auto sm:max-w-md z-50 bg-[#2D3E35] text-[#FAF7F2] px-4 py-3 rounded-xl shadow-xl border border-[#3E5246] text-xs flex items-center space-x-3 animate-in fade-in slide-in-from-bottom-2">
+          {automationFeedback.startsWith("Notice:") ? (
+            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          )}
+          <span role="status" className="font-medium">{automationFeedback.replace(/^Notice: /, "")}</span>
           <button
             type="button"
             onClick={() => setAutomationFeedback(null)}
