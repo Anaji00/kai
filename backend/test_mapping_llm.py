@@ -12,6 +12,13 @@ class TestMappingAndLLM(unittest.TestCase):
     def test_dynamic_road_routing_osrm(self):
         """Verify dynamic OSRM road routing calculates distance, duration, and road geometry."""
         # Route: Liberia Airport (LIR) to KAI Nosara Sanctuary
+        import httpx
+        # The public road service is replaced by a recorded answer, so the test does not need the internet.
+        road = [[-85.5444, 10.5933], [-85.55, 10.5], [-85.6, 10.3], [-85.62, 10.2], [-85.65, 10.1], [-85.66, 10.0], [-85.6667, 9.9806]]
+        answer = httpx.Response(200, json={"code": "Ok", "routes": [{"distance": 128400, "duration": 8700, "geometry": {"coordinates": road}}]})
+        patcher = mock.patch.object(httpx.Client, "get", return_value=answer)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         route = compute_custom_route(
             origin_name="Liberia International Airport (LIR)",
             origin_lat=10.5933,
@@ -69,7 +76,7 @@ class TestMappingAndLLM(unittest.TestCase):
         # Clinical screening MUST flag the contraindications
         self.assertEqual(res["safety_level"], "CONTRAINDICATION_ALERT")
         self.assertGreaterEqual(len(res["tool_calls"]), 1)
-        self.assertEqual(res["tool_calls"][0]["tool"], "screen_guest_contraindications")
+        self.assertEqual(res["tool_calls"][0]["tool"], "screen_contraindications")
 
         response_text = res["response_text"]
         self.assertTrue(response_text.strip(), "Copilot must always return a briefing")

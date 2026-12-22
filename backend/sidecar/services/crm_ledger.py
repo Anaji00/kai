@@ -4,7 +4,7 @@ Shared CRM money rules: what a guest has paid, what they still owe, and what the
 Every number is derived from `CRMTrip.payment_history`, the ledger, so two code paths can never disagree.
 """
 from contextlib import contextmanager
-from typing import Any, Iterable, Iterator, Optional
+from typing import Any, Dict, Iterable, Iterator, Optional
 import hashlib
 import math
 import threading
@@ -18,6 +18,10 @@ CANCELLED_STATUSES = frozenset({"CANCELLED", "CANCELLED_WITH_REFUND", "CANCELLED
 SETTLED_BALANCE_STATUSES = frozenset({"PAID", "PAID_IN_FULL", "SETTLED_IN_FULL"})
 PAID_DEPOSIT_STATUSES = frozenset({"PAID", "DEPOSIT_PAID", "PARTIALLY_PAID"})
 PRE_DEPOSIT_TRIP_STATUSES = frozenset({"INQUIRY", "PROPOSED_ITINERARY", "PROPOSAL_SIGNED"})
+
+# The same two rates as lib/crm-display.ts.
+EXPECTED_COMMISSION_PCT = 14.5
+ADVISOR_SPLIT_PCT = 90.0
 
 
 # ──── Amounts ────
@@ -132,6 +136,66 @@ def set_trip_total(trip: CRMTrip, total: float) -> float:
         trip.final_balance = round(max(0.0, trip.total_investment - paid), 2)
         trip.final_balance_status = "PARTIALLY_PAID" if trip.final_balance else "SETTLED_IN_FULL"
     return refresh_trip_balance(trip)
+
+
+# ──── Cancellation ────
+
+def cancellation_terms(paid: float, deposit: float, days_prior: int, medical_certificate: bool = False) -> Dict[str, Any]:
+    """
+    What a guest gets back when they cancel. Only money actually collected is refunded or credited.
+    Over 60 days: paid balance refunded, deposit becomes credit less a $500 fee. 30 to 60 days: half the paid balance
+    refunded, or full credit with a medical certificate. Under 30 days: nothing.
+    """
+    above_deposit = round(max(0.0, paid - deposit), 2)
+    deposit_portion = round(min(paid, deposit), 2)
+
+    if days_prior > 60:
+        fee = round(min(500.0, deposit_portion), 2)
+        credit = round(deposit_portion - fee, 2)
+        return {
+            "policy_tier": "EARLY_CANCELLATION_GT_60D",
+            "cash_refund": above_deposit,
+            "concierge_credit": credit,
+            "forfeiture_penalty": fee,
+            "policy_note": (
+                f"Over 60 days before retreat start. Paid funds above deposit (${above_deposit:,.2f}) refunded. "
+                f"Paid deposit converted to Future Sanctuary Credit (${credit:,.2f}) minus ${fee:.2f} administration fee. "
+                f"(Total collected to date: ${paid:,.2f})."
+            ),
+        }
+    if days_prior >= 30 and medical_certificate:
+        return {
+            "policy_tier": "MEDICAL_EXEMPTION_CONCIERGE_CREDIT_30_60D",
+            "cash_refund": 0.0,
+            "concierge_credit": paid,
+            "forfeiture_penalty": 0.0,
+            "policy_note": (
+                f"Physician medical exemption certificate verified. 100% of collected funds (${paid:,.2f}) "
+                f"converted to 18-month KAI Sanctuary Concierge Credit with zero penalty."
+            ),
+        }
+    if days_prior >= 30:
+        refund = round(above_deposit * 0.5, 2)
+        return {
+            "policy_tier": "STANDARD_CANCELLATION_30_60D",
+            "cash_refund": refund,
+            "concierge_credit": 0.0,
+            "forfeiture_penalty": round(max(0.0, paid - refund), 2),
+            "policy_note": (
+                f"30 to 60 days prior to departure. Deposit portion (${deposit_portion:,.2f}) forfeited. "
+                f"50% of paid balance above deposit (${refund:,.2f}) refunded."
+            ),
+        }
+    return {
+        "policy_tier": "LATE_CANCELLATION_NON_REFUNDABLE_LT_30D",
+        "cash_refund": 0.0,
+        "concierge_credit": 0.0,
+        "forfeiture_penalty": paid,
+        "policy_note": (
+            f"Less than 30 days prior to departure. Collected funds (${paid:,.2f}) are non-refundable. "
+            f"Official Itemized Insurance Claim Statement staged for travel insurance reimbursement."
+        ),
+    }
 
 
 # ──── Matching ────

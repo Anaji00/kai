@@ -1,5 +1,6 @@
 import sys
 import os
+import uuid
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 from starlette.testclient import TestClient
@@ -122,20 +123,30 @@ def test_sms_alerts_and_campaign_dispatch():
     sms_id = sms["id"]
     print("[PASS] Operational SMS alert staged with PENDING_APPROVAL")
 
-    # 2. Stage a broadcast campaign
+    # 2. Stage a broadcast campaign for the two guests booked on this retreat
+    slug = f"sms-retreat-{uuid.uuid4().hex[:6]}"
+    for n in range(2):
+        email = f"sms.{uuid.uuid4().hex[:8]}@example.com"
+        guest = client.post("/api/v1/sidecar/crm/clients", json={"full_name": f"Text Guest {n}", "email": email, "phone": f"+1 713 555 01{n}7"})
+        assert guest.status_code == 200, guest.text
+        trip = client.post("/api/v1/sidecar/crm/trips", json={
+            "client_name": f"Text Guest {n}", "client_email": email, "sanctuary_slug": slug,
+            "dates": "Mar 1 – Mar 5, 2027", "room_tier": "Suite", "total_investment": 5000,
+        })
+        assert trip.status_code == 200, trip.text
     res_bc = client.post(
         "/api/v1/sidecar/messaging/broadcast",
         json={
             "campaign_name": "Alumni Circle Drop",
             "target_segment": "alumni_circle",
-            "sanctuary_slug": "nosara",
+            "sanctuary_slug": slug,
             "message_body": "KAI Private Circle: {name}, exclusive access opened for {sanctuary}.",
             "operator_name": "Kareena Islam"
         }
     )
     assert res_bc.status_code == 200
     broadcasts = res_bc.json()
-    assert len(broadcasts) >= 2
+    assert len(broadcasts) == 2
     print(f"[PASS] Staged {len(broadcasts)} campaign broadcasts with PENDING_APPROVAL")
 
     # 3. 1-Click Dispatch SMS
@@ -282,10 +293,12 @@ def test_calendar_events_and_ical_feed():
     res = client.get("/api/v1/sidecar/calendar/events")
     assert res.status_code == 200
     events = res.json()
-    assert len(events) >= 4
     categories = {e["category"] for e in events}
     assert "COHORT" in categories
-    assert any("Nosara" in e["title"] for e in events)
+    # Every retreat in the CRM with a readable date is on the calendar, and no others
+    cohorts = client.get("/api/v1/sidecar/crm/cohorts").json()
+    shown = {e["sanctuary_slug"] for e in events if e["category"] == "COHORT"}
+    assert shown and shown <= {c["slug"] for c in cohorts}
     print(f"[PASS] Calendar events retrieved: {len(events)} events spanning {categories}")
 
     # 2. Add custom consultation event

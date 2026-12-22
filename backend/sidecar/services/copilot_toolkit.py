@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import difflib
 import logging
+import math
 import re
 import unicodedata
 import uuid
@@ -23,9 +24,23 @@ from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from fastapi import HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.services.auth_service import AdminPrincipal, record_audit
+from backend.sidecar.services.crm_ledger import (
+    CANCELLED_STATUSES,
+    EXPECTED_COMMISSION_PCT,
+    cancellation_terms,
+    compute_trip_net_paid,
+    compute_trip_paid,
+)
+from backend.sidecar.services.guest_links import is_placeholder_email
+from backend.sidecar.services.guest_profile import office_today, parse_trip_window, passport_status, PASSPORT_OK_STATUSES
+from backend.sidecar.services.guest_safety import RED_ALERT, allergy_level, discloses_nothing, triage_flags
+from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
+from backend.sidecar.services.task_templates import move_with_trip
 
 logger = logging.getLogger("kai_copilot_toolkit")
 
@@ -86,8 +101,8 @@ def _ensure_admin(admin: Optional[Any]) -> AdminPrincipal:
         return admin
     return AdminPrincipal(
         id=str(getattr(admin, "id", None) or "op_copilot"),
-        email=str(getattr(admin, "email", None) or "kareena@grandtravelcruise.com"),
-        full_name=str(getattr(admin, "full_name", None) or "Kareena Islam, BSN, RN"),
+        email=str(getattr(admin, "email", None) or "assistant@kaiwellnessretreats.com"),
+        full_name=str(getattr(admin, "full_name", None) or "KAI Assistant"),
         role=str(getattr(admin, "role", None) or "ADMIN"),
         session_id=str(getattr(admin, "session_id", None) or "copilot_session"),
     )
@@ -348,7 +363,7 @@ def _normalize_spoken_currency(text: str) -> str:
 
 
 def _normalize_relative_dates(text: str, today: Optional[date] = None) -> str:
-    ref = today or datetime.now(timezone.utc).date()
+    ref = today or office_today()
 
     def _next_weekday(target_wd: int, force_next: bool = False) -> date:
         delta = (target_wd - ref.weekday()) % 7
@@ -376,7 +391,7 @@ def _normalize_relative_dates(text: str, today: Optional[date] = None) -> str:
         prefix = f"{qual} " if qual in ("on", "by", "before", "for") else ""
         return f"{prefix}{target.isoformat()}"
 
-    text = re.sub(rf"\b(next|this|on|by|before)?\s*({wd_alt})\b", _wd_repl, text, flags=re.IGNORECASE)
+    text = re.sub(rf"\b(?:(next|this|on|by|before)\s+)?({wd_alt})\b", _wd_repl, text, flags=re.IGNORECASE)
     text = re.sub(r"\btomorrow\b", (ref + timedelta(days=1)).isoformat(), text, flags=re.IGNORECASE)
     text = re.sub(r"\btoday\b", ref.isoformat(), text, flags=re.IGNORECASE)
     return text
@@ -422,6 +437,12 @@ def _digits_only(val: Optional[str]) -> str:
     return re.sub(r"\D+", "", str(val or ""))
 
 
+_GENERIC_RETREAT_WORDS = {
+    "retreat", "retreats", "wellness", "sanctuary", "cohort", "group", "spring", "summer", "autumn", "fall", "winter",
+    "january", "february", "march", "april", "june", "july", "august", "september", "october", "november", "december",
+}
+
+
 def resolve_cohort_slug(text: str, db: Optional[Session] = None, default: Optional[str] = None) -> Optional[str]:
     t = (text or "").lower().strip()
     if not t:
@@ -429,22 +450,25 @@ def resolve_cohort_slug(text: str, db: Optional[Session] = None, default: Option
 
     if db is not None:
         from backend.models import SanctuaryCohort
-        for c in db.query(SanctuaryCohort).all():
+        exact: List[Any] = []
+        by_word: List[Any] = []
+        for c in db.query(SanctuaryCohort).order_by(SanctuaryCohort.id).all():
             slug = (c.slug or "").lower()
-            title = (c.title or "").lower()
-            resort = (getattr(c, "resort_name", "") or "").lower()
+            names = (slug, (c.title or "").lower(), (getattr(c, "resort_name", "") or "").lower())
             airport = (getattr(c, "gateway_airport", "") or "").lower()
-            if slug and slug in t:
-                return c.slug
-            if title and len(title) >= 4 and title in t:
-                return c.slug
-            if resort and len(resort) >= 4 and resort in t:
-                return c.slug
-            if airport and len(airport) == 3 and re.search(rf"\b{re.escape(airport)}\b", t):
-                return c.slug
-            for tok in re.split(r"[\-_\s]+", slug):
-                if len(tok) >= 4 and not tok.isdigit() and re.search(rf"\b{re.escape(tok)}\b", t):
-                    return c.slug
+            if any(len(n) >= 4 and n in t for n in names) or slug == t:
+                exact.append(c)
+            elif (len(airport) == 3 and re.search(rf"\b{re.escape(airport)}\b", t)) or any(
+                len(tok) >= 4 and not tok.isdigit() and tok not in _GENERIC_RETREAT_WORDS and re.search(rf"\b{re.escape(tok)}\b", t)
+                for tok in re.split(r"[\-_\s]+", slug)
+            ):
+                by_word.append(c)
+        matches = exact or by_word
+        if matches:
+            # The same destination can run in two years: the year named wins, then the retreat on screen.
+            dated = [c for c in matches if c.year and str(c.year) in t]
+            on_screen = [c for c in matches if default and c.slug == default]
+            return (dated or on_screen or matches)[0].slug
 
     alias_map = [
         ("puerto-vallarta-2027", ["vallarta", "valarta", "pvr", "marival", "armony", "punta de mita", "pv 2027", "pv"]),
@@ -470,6 +494,67 @@ def _client_candidate_dict(client: Any, trip: Optional[Any], score: float) -> Di
         "room_tier": trip.room_tier if trip else None,
         "score": round(float(score), 3),
     }
+
+
+# Capitalised words that can follow a first name without being a surname.
+_NOT_A_SURNAME = _NAME_STOPWORDS | _GENERIC_RETREAT_WORDS | {
+    "ocean", "oceanfront", "garden", "king", "queen", "penthouse", "private", "shared", "sacred", "cliffside", "canopy",
+    "pavilion", "two", "puerto", "costa", "rica", "mexico", "italy", "zelle", "venmo", "stripe", "wire", "cash", "usd",
+    "eur", "mxn", "to", "is", "has", "on", "at", "in", "by", "as", "of", "or",
+}
+
+
+def _another_surname_follows(first: str, parts: List[str], text: str) -> bool:
+    """True for "Nora Smith" when the guest on file is Nora Jones: same first name, somebody else."""
+    for match in re.finditer(rf"\b(?i:{re.escape(first)})\s+([A-Z][a-z]+)\b", text):
+        surname = match[1].lower()
+        if surname in _NOT_A_SURNAME:
+            continue
+        if not any(difflib.SequenceMatcher(None, surname, part).ratio() >= 0.75 for part in parts):
+            return True
+    return False
+
+
+def guest_name_score(full_name: Optional[str], email: Optional[str], text: str) -> float:
+    """How surely a message names this guest: 1.0 for the full name, below 0.86 for a spelling guess, 0 for no match."""
+    folded = re.sub(r"'s\b", "", _fold_accents(_clean_messy_text(text or "")))
+    q_norm = folded.lower()
+    full_lower = _fold_accents((full_name or "").lower().strip())
+    if not full_lower:
+        return 0.0
+    parts = [p for p in re.split(r"[\s\-]+", full_lower) if len(p) >= 2]
+    first = parts[0] if parts else ""
+    last = parts[-1] if len(parts) > 1 else ""
+    email_local = _fold_accents(((email or "").split("@")[0]).lower())
+
+    def typed(word: str) -> bool:
+        return bool(re.search(rf"\b{re.escape(word)}\b", q_norm))
+
+    if typed(full_lower):
+        return 1.0
+    if first and last and typed(first) and typed(last):
+        return 0.97
+    if len(email_local) >= 4 and typed(email_local):
+        return 0.96
+    if len(first) >= 3 and typed(first):
+        return 0.0 if last and _another_surname_follows(first, parts[1:], folded) else 0.88
+    if len(last) >= 4 and typed(last):
+        return 0.86
+
+    best = 0.0
+    for word in re.findall(r"[a-z][a-z\-]{2,}", q_norm):
+        if word in _NAME_STOPWORDS:
+            continue
+        if len(first) >= 3:
+            ratio = difflib.SequenceMatcher(None, word, first).ratio()
+            if ratio >= 0.78:
+                best = max(best, round(ratio * 0.88, 3))
+        if len(last) >= 4:
+            ratio = difflib.SequenceMatcher(None, word, last).ratio()
+            if ratio >= 0.82:
+                best = max(best, round(ratio * 0.86, 3))
+    # A guess never outranks a name that was typed in full.
+    return min(best, 0.85)
 
 
 def resolve_guest_candidates(
@@ -515,7 +600,7 @@ def resolve_guest_candidates(
         exact = [c for c in clients if (c.email or "").lower() == email_val]
         if len(exact) == 1:
             cl = exact[0]
-            tr = (trips_by_client.get(cl.id) or [None])[0]
+            tr = _pick_trip(trips_by_client.get(cl.id) or [])
             return {"status": "matched", "client": cl, "trip": tr, "candidates": [_client_candidate_dict(cl, tr, 1.0)]}
 
     # 3. Phone digits match (>=7 digits, or explicit 4-digit suffix fallback)
@@ -523,14 +608,14 @@ def resolve_guest_candidates(
         phone_hits = [c for c in clients if len(_digits_only(c.phone)) >= 7 and q_digits[-7:] in _digits_only(c.phone)]
         if len(phone_hits) == 1:
             cl = phone_hits[0]
-            tr = (trips_by_client.get(cl.id) or [None])[0]
+            tr = _pick_trip(trips_by_client.get(cl.id) or [])
             return {"status": "matched", "client": cl, "trip": tr, "candidates": [_client_candidate_dict(cl, tr, 0.98)]}
         if len(phone_hits) > 1:
             return {
                 "status": "ambiguous",
                 "client": None,
                 "trip": None,
-                "candidates": [_client_candidate_dict(c, (trips_by_client.get(c.id) or [None])[0], 0.95) for c in phone_hits],
+                "candidates": [_client_candidate_dict(c, _pick_trip(trips_by_client.get(c.id) or []), 0.95) for c in phone_hits],
             }
     else:
         four_digit_tokens = [
@@ -542,55 +627,20 @@ def resolve_guest_candidates(
             phone_hits = [c for c in clients if len(_digits_only(c.phone)) >= 4 and _digits_only(c.phone).endswith(d4)]
             if len(phone_hits) == 1:
                 cl = phone_hits[0]
-                tr = (trips_by_client.get(cl.id) or [None])[0]
+                tr = _pick_trip(trips_by_client.get(cl.id) or [])
                 return {"status": "matched", "client": cl, "trip": tr, "candidates": [_client_candidate_dict(cl, tr, 0.94)]}
             if len(phone_hits) > 1:
                 return {
                     "status": "ambiguous",
                     "client": None,
                     "trip": None,
-                    "candidates": [_client_candidate_dict(c, (trips_by_client.get(c.id) or [None])[0], 0.92) for c in phone_hits],
+                    "candidates": [_client_candidate_dict(c, _pick_trip(trips_by_client.get(c.id) or []), 0.92) for c in phone_hits],
                 }
 
     # 4. Name & partial email scoring (Unicode/diacritic & curly-quote normalized)
-    q_norm = _fold_accents(_clean_messy_text(q_lower)).lower()
-    q_norm = re.sub(r"'s\b", "", q_norm)
-    words = [w for w in re.findall(r"[a-zA-Z][a-zA-Z\-]{1,}", q_norm) if w not in _NAME_STOPWORDS]
-
     scored: List[Tuple[float, CRMClient]] = []
     for cl in clients:
-        full_lower = _fold_accents((cl.full_name or "").lower().strip())
-        if not full_lower:
-            continue
-        parts = [p for p in re.split(r"[\s\-]+", full_lower) if len(p) >= 2]
-        first = parts[0] if parts else ""
-        last = parts[-1] if len(parts) > 1 else ""
-        email_local = _fold_accents(((cl.email or "").split("@")[0]).lower())
-
-        best = 0.0
-        if full_lower in q_norm:
-            best = 1.0
-        elif email_local and len(email_local) >= 4 and re.search(rf"\b{re.escape(email_local)}\b", q_norm):
-            best = 0.96
-        elif first and last and re.search(rf"\b{re.escape(first)}\b", q_norm) and re.search(rf"\b{re.escape(last)}\b", q_norm):
-            best = 0.97
-        elif first and len(first) >= 3 and re.search(rf"\b{re.escape(first)}\b", q_norm):
-            best = 0.88
-        elif last and len(last) >= 4 and re.search(rf"\b{re.escape(last)}\b", q_norm):
-            best = 0.86
-        else:
-            for w in words:
-                if len(w) < 3:
-                    continue
-                if first and len(first) >= 3:
-                    r = difflib.SequenceMatcher(None, w, first).ratio()
-                    if r >= 0.78:
-                        best = max(best, round(r * 0.88, 3))
-                if last and len(last) >= 4:
-                    r = difflib.SequenceMatcher(None, w, last).ratio()
-                    if r >= 0.82:
-                        best = max(best, round(r * 0.86, 3))
-
+        best = guest_name_score(cl.full_name, cl.email, q_raw)
         if best >= 0.68:
             scored.append((best, cl))
 
@@ -599,7 +649,7 @@ def resolve_guest_candidates(
         if ctx_id:
             for cl in clients:
                 if cl.id == ctx_id or cl.crm_contact_id == ctx_id:
-                    tr = (trips_by_client.get(cl.id) or [None])[0]
+                    tr = _pick_trip(trips_by_client.get(cl.id) or [])
                     return {"status": "matched", "client": cl, "trip": tr, "candidates": [_client_candidate_dict(cl, tr, 0.95)]}
         ctx_name = str(
             guest_context.get("full_name")
@@ -611,7 +661,7 @@ def resolve_guest_candidates(
         if ctx_name:
             for cl in clients:
                 if (cl.full_name or "").lower() == ctx_name.lower():
-                    tr = (trips_by_client.get(cl.id) or [None])[0]
+                    tr = _pick_trip(trips_by_client.get(cl.id) or [])
                     return {"status": "matched", "client": cl, "trip": tr, "candidates": [_client_candidate_dict(cl, tr, 0.92)]}
 
     if not scored:
@@ -621,126 +671,226 @@ def resolve_guest_candidates(
     top_score, top_client = scored[0]
 
     close_matches = [pair for pair in scored if top_score - pair[0] <= 0.04 and pair[0] >= 0.72]
-    if len(close_matches) > 1 and top_score < 0.97:
+    if top_score >= 0.97:  # the full name was typed, so only guests who share that name are in question
+        close_matches = [pair for pair in scored if (pair[1].full_name or "").strip().lower() == (top_client.full_name or "").strip().lower()]
+        in_focus = str((guest_context or {}).get("client_id") or (guest_context or {}).get("id") or "")
+        focused = [pair for pair in close_matches if in_focus and in_focus in (pair[1].id, pair[1].crm_contact_id)]
+        if focused:
+            close_matches, (top_score, top_client) = focused, focused[0]
+    if len(close_matches) > 1:
         return {
             "status": "ambiguous",
             "client": None,
             "trip": None,
             "candidates": [
-                _client_candidate_dict(cl, (trips_by_client.get(cl.id) or [None])[0], sc)
+                _client_candidate_dict(cl, _pick_trip(trips_by_client.get(cl.id) or []), sc)
                 for sc, cl in close_matches[:5]
             ],
         }
 
-    tr = (trips_by_client.get(top_client.id) or [None])[0]
+    tr = _pick_trip(trips_by_client.get(top_client.id) or [])
     return {"status": "matched", "client": top_client, "trip": tr, "candidates": [_client_candidate_dict(top_client, tr, top_score)]}
 
 
+def _pick_trip(trips: List[Any], sanctuary_slug: Optional[str] = None) -> Optional[Any]:
+    """
+    The trip a request most likely means: a live one before a waitlisted, finished or cancelled one, then the most
+    recently changed. With a retreat named, only trips to that retreat count.
+    """
+    if sanctuary_slug:
+        wanted = sanctuary_slug.strip().lower()
+        trips = [t for t in trips if (t.sanctuary_slug or "").strip().lower() == wanted]
+
+    def _rank(trip: Any) -> Tuple[int, float]:
+        status = (trip.status or "").upper()
+        group = 0 if status not in INACTIVE_TRIP_STATUSES else 2 if status in CANCELLED_STATUSES or status == "COMPLETED" else 1
+        return group, -(trip.updated_at.timestamp() if trip.updated_at else 0.0)
+
+    return min(trips, key=_rank, default=None)
+
+
+# A first name, last name or email handle typed in full. Below this the match rests on a spelling guess.
+NAMED_SCORE = 0.86
+_FULL_NAME_SCORE = 0.96
+
+
 def _find_client_and_trip(fields: Dict[str, Any], db: Session) -> Tuple[Optional[Any], Optional[Any]]:
+    """
+    The guest and trip an action is for. An id that matches nothing finds nothing: falling back to the name could
+    change another guest's record. A name must be typed in full enough to identify one guest.
+    """
     from backend.sidecar.models import CRMClient, CRMTrip
 
-    client = None
-    trip = None
-
+    slug = str(fields.get("sanctuary_slug") or "").strip() or None
     if fields.get("trip_id"):
-        trip = db.query(CRMTrip).filter(CRMTrip.id == str(fields["trip_id"])).first()
-        if trip:
-            client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
+        ref = str(fields["trip_id"])
+        trip = db.query(CRMTrip).filter((CRMTrip.id == ref) | (CRMTrip.crm_trip_id == ref)).first()
+        if not trip:
+            return None, None
+        return db.query(CRMClient).filter(CRMClient.id == trip.client_id).first(), trip
 
-    if not client and fields.get("client_id"):
-        client = db.query(CRMClient).filter(CRMClient.id == str(fields["client_id"])).first()
+    name = fields.get("client_name") or fields.get("guest_name") or fields.get("full_name")
+    if fields.get("client_id"):
+        ref = str(fields["client_id"])
+        client = db.query(CRMClient).filter((CRMClient.id == ref) | (CRMClient.crm_contact_id == ref)).first()
+    elif name:
+        res = resolve_guest_candidates(str(name), db)
+        named = res["status"] == "matched" and res["candidates"][0]["score"] >= NAMED_SCORE
+        client = res["client"] if named else None
+    else:
+        client = None
 
-    if not client and (fields.get("client_name") or fields.get("guest_name") or fields.get("full_name")):
-        res = resolve_guest_candidates(
-            str(fields.get("client_name") or fields.get("guest_name") or fields.get("full_name")),
-            db,
-        )
-        if res["status"] == "matched":
-            client = res["client"]
-            trip = trip or res["trip"]
+    if not client:
+        return None, None
+    return client, _pick_trip(db.query(CRMTrip).filter(CRMTrip.client_id == client.id).all(), slug)
 
-    if client and not trip:
-        q = db.query(CRMTrip).filter(CRMTrip.client_id == client.id)
-        if fields.get("sanctuary_slug"):
-            s_trip = q.filter(CRMTrip.sanctuary_slug == str(fields["sanctuary_slug"])).first()
-            trip = s_trip or q.order_by(CRMTrip.updated_at.desc()).first()
-        else:
-            trip = q.order_by(CRMTrip.updated_at.desc()).first()
 
-    return client, trip
+def _find_same_guest(full_name: str, email: str, db: Session) -> Optional[Any]:
+    """An existing profile for a person being added: the same email, or exactly the same name when no email is given."""
+    from backend.sidecar.models import CRMClient
+
+    if email:
+        return db.query(CRMClient).filter(func.lower(CRMClient.email) == email.lower()).first()
+    wanted = " ".join(_fold_accents(full_name).lower().split())
+    same = [c for c in db.query(CRMClient).all() if " ".join(_fold_accents(c.full_name or "").lower().split()) == wanted]
+    return same[0] if len(same) == 1 else None
+
+
+def _failure(message: str) -> Dict[str, Any]:
+    return {"success": False, "error": message, "summary": message}
+
+
+def _retreat_or_error(fields: Dict[str, Any], db: Session) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+    """The retreat an action is for. It is never guessed, unless the CRM holds only one."""
+    from backend.models import SanctuaryCohort
+
+    named = str(fields.get("sanctuary_slug") or "").strip()
+    slug = resolve_cohort_slug(named, db=db)
+    if slug:
+        return slug, None
+    cohorts = db.query(SanctuaryCohort).order_by(SanctuaryCohort.id).all()
+    if not named and len(cohorts) == 1:
+        return cohorts[0].slug, None
+    known = ", ".join(c.title for c in cohorts[:6]) or "none yet"
+    if named:
+        return None, _failure(f"No retreat matches '{named}'. Retreats in the CRM: {known}.")
+    return None, _failure(f"Which retreat? Name one of: {known}.")
 
 
 # =============================================================================
 # 3. UNIVERSAL TOOL HANDLERS (Aligned 1:1 with CRM models & crm_enhancements.py)
 # =============================================================================
 
+def _strip_html(val: Any) -> str:
+    text = re.sub(r"<script[^>]*>.*?</script>", "", str(val or ""), flags=re.IGNORECASE | re.DOTALL)
+    text = re.sub(r"<[a-zA-Z/!][^>]*>", "", text)
+    return re.sub(r"\s{2,}", " ", text).strip()
+
+
+def _as_list(value: Any) -> List[str]:
+    return [str(v) for v in (value if isinstance(value, list) else [value]) if v]
+
+
+def _stored_list(value: Any) -> List[Any]:
+    """A list column's value. Some older rows hold plain text there, which would otherwise split into letters."""
+    return value if isinstance(value, list) else []
+
+
+def _append_note(existing: Optional[str], addition: str) -> str:
+    """Adds to what is on file. Replacing it could drop an allergy or condition the new text does not repeat."""
+    known = (existing or "").strip()
+    if not known or known.lower() == "standard":
+        return addition
+    return known if addition.lower() in known.lower() else f"{known}; {addition}"
+
+
+def _add_health_notes(client: Any, notes: str) -> bool:
+    """Adds health notes. A cleared guest who discloses something new goes back to nurse review; returns True then."""
+    client.health_notes = _append_note(client.health_notes, notes)
+    if (client.medical_clearance_status or "").upper() == "CLEARED" and not discloses_nothing(notes):
+        client.medical_clearance_status = "PENDING_REVIEW"
+        return True
+    return False
+
+
 def _handle_upsert_client(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
-    from backend.sidecar.models import CRMClient
+    from backend.sidecar.models import CRMClient, CRMTrip
 
-    def _strip_html(val: Any) -> str:
-        s = re.sub(r"<script[^>]*>.*?</script>", "", str(val or ""), flags=re.IGNORECASE | re.DOTALL)
-        s = re.sub(r"<[a-zA-Z/!][^>]*>", "", s)
-        return re.sub(r"\s{2,}", " ", s).strip()
+    email = str(fields.get("email") or "").strip().lower()
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return _failure(f"'{email}' is not a valid email address.")
+    full_name = _strip_html(fields.get("full_name") or fields.get("client_name") or fields.get("guest_name"))
 
-    client, _ = _find_client_and_trip(fields, db)
-    created = False
-    if not client:
-        full_name = _strip_html(fields.get("full_name") or fields.get("client_name") or fields.get("guest_name") or "")
+    if fields.get("client_id") or fields.get("trip_id"):
+        client, _ = _find_client_and_trip(fields, db)
+        if not client:
+            return _failure("That guest is no longer in the CRM. Nothing was changed.")
+    else:
         if not full_name:
-            return {"success": False, "error": "Guest full_name is required to create a client."}
-        raw_email = str(fields.get("email") or "").strip().lower()
-        email = raw_email or f"{re.sub(r'[^a-z0-9]+', '.', full_name.lower()).strip('.')}.{uuid.uuid4().hex[:4]}@kai-guest.com"
-        raw_tags = fields.get("tags")
-        init_tags = list(raw_tags) if isinstance(raw_tags, list) else ([str(raw_tags)] if raw_tags else ["KAI_GUEST"])
-        raw_alumni = fields.get("alumni_cohorts")
-        init_alumni = list(raw_alumni) if isinstance(raw_alumni, list) else ([str(raw_alumni)] if raw_alumni else [])
+            return _failure("Guest full_name is required to create a client.")
+        client = _find_same_guest(full_name, email, db)
+        if not client and not email and len(full_name.split()) == 1:
+            # "Elena" alone is someone already on file, never a new profile called "Elena".
+            client, _ = _find_client_and_trip({"client_name": full_name}, db)
+
+    created = client is None
+    notes: List[str] = []
+    if created:
         client = CRMClient(
             id=str(uuid.uuid4()),
             crm_contact_id=f"kai_cnt_{uuid.uuid4().hex[:8]}",
             full_name=full_name,
-            email=email,
-            phone=str(fields.get("phone") or "").strip(),
-            tags=init_tags,
-            dietary_requirements=_strip_html(fields.get("dietary_requirements") or ""),
-            health_notes=_strip_html(fields.get("health_notes") or ""),
+            email=email or f"{re.sub(r'[^a-z0-9]+', '.', full_name.lower()).strip('.')}.{uuid.uuid4().hex[:4]}@kai-guest.com",
+            phone=str(fields.get("phone") or "").strip() or None,
+            tags=_as_list(fields.get("tags")) or ["KAI_GUEST"],
+            dietary_requirements=_strip_html(fields.get("dietary_requirements")) or None,
+            health_notes=_strip_html(fields.get("health_notes")) or None,
             seeking_roommate=bool(fields.get("seeking_roommate", False)),
-            roommate_preferences=_strip_html(fields.get("roommate_preferences") or ""),
-            referred_by=_strip_html(fields["referred_by"]) if fields.get("referred_by") else None,
-            alumni_cohorts=init_alumni,
+            roommate_preferences=_strip_html(fields.get("roommate_preferences")) or None,
+            referred_by=_strip_html(fields.get("referred_by")) or None,
+            alumni_cohorts=_as_list(fields.get("alumni_cohorts")),
         )
         db.add(client)
-        created = True
+        if not email:
+            notes.append("No email was given, so add one before writing to them.")
     else:
-        for attr in (
-            "full_name", "phone",
-            "health_notes", "notes", "roommate_preferences", "referred_by",
-        ):
-            if fields.get(attr) is not None and fields.get(attr) != "":
-                cleaned = _strip_html(fields[attr])
-                if cleaned:
-                    setattr(client, attr, cleaned)
-        if fields.get("email") is not None and str(fields.get("email")).strip() != "":
-            client.email = str(fields["email"]).strip().lower()
-        if fields.get("dietary_requirements") is not None and fields.get("dietary_requirements") != "":
-            incoming_diet = _strip_html(fields["dietary_requirements"])
-            existing_diet = (client.dietary_requirements or "").strip()
-            if fields.get("append_dietary") and existing_diet and existing_diet.lower() != "standard":
-                if incoming_diet and incoming_diet.lower() not in existing_diet.lower():
-                    client.dietary_requirements = f"{existing_diet}; {incoming_diet}"
-            elif incoming_diet:
-                client.dietary_requirements = incoming_diet
+        if email and email != (client.email or "").lower():
+            taken = db.query(CRMClient).filter(func.lower(CRMClient.email) == email, CRMClient.id != client.id).first()
+            if taken:
+                return _failure(f"{email} already belongs to {taken.full_name}. Merge the two profiles instead.")
+            client.email = email
+            for trip in db.query(CRMTrip).filter(CRMTrip.client_id == client.id):
+                trip.client_email = email
+        new_name = _strip_html(fields.get("full_name"))
+        if fields.get("client_id") and new_name and new_name != client.full_name:
+            client.full_name = new_name
+            for trip in db.query(CRMTrip).filter(CRMTrip.client_id == client.id):
+                trip.client_name = new_name
+        for attr in ("phone", "notes", "roommate_preferences", "referred_by"):
+            cleaned = _strip_html(fields.get(attr))
+            if cleaned:
+                setattr(client, attr, _append_note(client.notes, cleaned) if attr == "notes" else cleaned)
+        health = _strip_html(fields.get("health_notes"))
+        if health and _add_health_notes(client, health):
+            notes.append("The new health note sends them back to nurse review.")
+        diet = _strip_html(fields.get("dietary_requirements"))
+        if diet:
+            previous = (client.dietary_requirements or "").strip()
+            keep = fields.get("append_dietary") or allergy_level(previous)
+            client.dietary_requirements = _append_note(previous, diet) if keep else diet
+            if keep and previous and not fields.get("append_dietary"):
+                notes.append("Their earlier allergy note was kept.")
         if fields.get("seeking_roommate") is not None:
             client.seeking_roommate = bool(fields["seeking_roommate"])
         if fields.get("passport_valid_6mo") is not None:
             client.passport_valid_6mo = bool(fields["passport_valid_6mo"])
+            trips = db.query(CRMTrip).filter(CRMTrip.client_id == client.id).all()
+            if client.passport_valid_6mo and passport_status(client, trips) not in PASSPORT_OK_STATUSES:
+                notes.append("Their passport still counts as unconfirmed until a valid expiry date is on file.")
         if fields.get("alumni_cohorts") is not None:
-            existing = list(client.alumni_cohorts) if isinstance(client.alumni_cohorts, list) else []
-            incoming = fields["alumni_cohorts"] if isinstance(fields["alumni_cohorts"], list) else [fields["alumni_cohorts"]]
-            client.alumni_cohorts = list(dict.fromkeys(existing + [str(x) for x in incoming if x]))
+            client.alumni_cohorts = list(dict.fromkeys([*_stored_list(client.alumni_cohorts), *_as_list(fields["alumni_cohorts"])]))
         if fields.get("tags") is not None:
-            existing_tags = list(client.tags) if isinstance(client.tags, list) else []
-            incoming_tags = fields["tags"] if isinstance(fields["tags"], list) else [fields["tags"]]
-            client.tags = list(dict.fromkeys(existing_tags + [str(x) for x in incoming_tags if x]))
+            client.tags = list(dict.fromkeys([*_stored_list(client.tags), *_as_list(fields["tags"])]))
 
     db.flush()
     _audit_copilot(
@@ -748,15 +898,17 @@ def _handle_upsert_client(fields: Dict[str, Any], db: Session, admin: AdminPrinc
         action="COPILOT_CREATE_CLIENT" if created else "COPILOT_UPDATE_CLIENT",
         entity_type="crm_clients",
         entity_id=client.id,
-        details={"full_name": client.full_name, "seeking_roommate": client.seeking_roommate, "referred_by": client.referred_by},
+        details={"full_name": client.full_name, "fields": sorted(k for k, v in fields.items() if v not in (None, ""))},
     )
     db.commit()
+    verb = "Created" if created else "Updated"
+    reach = "no email on file" if is_placeholder_email(client.email) else client.email
     return {
         "success": True,
         "entity_type": "crm_clients",
         "record_id": client.id,
-        "title": f"{'Created' if created else 'Updated'} Guest: {client.full_name}",
-        "summary": f"{'Created' if created else 'Updated'} CRM profile for **{client.full_name}** ({client.email}).",
+        "title": f"{verb} Guest: {client.full_name}",
+        "summary": " ".join([f"{verb} CRM profile for **{client.full_name}** ({reach}).", *notes]),
         "changes": {
             "client_id": client.id,
             "client_name": client.full_name,
@@ -771,7 +923,20 @@ def _handle_upsert_client(fields: Dict[str, Any], db: Session, admin: AdminPrinc
 def _handle_toggle_compliance(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
     client, trip = _find_client_and_trip(fields, db)
     if not client:
-        return {"success": False, "error": "Could not locate guest for compliance update."}
+        return _failure("Could not locate guest for compliance update.")
+    if fields.get("medical_cleared"):
+        # Lifting a hold is a nurse's decision, made with the notes in view.
+        status = (client.medical_clearance_status or "").upper()
+        reason = None
+        if status not in ("", "PENDING", "PENDING_REVIEW", "CLEARED") or (trip and (trip.status or "").upper() == "MEDICAL_FREEZE"):
+            reason = "is on a medical hold"
+        elif status != "CLEARED" and (triage_flags(client.health_notes or "") or allergy_level(client.dietary_requirements, client.health_notes)):
+            reason = "has health notes that need a nurse to read them"
+        if reason:
+            return _failure(f"{client.full_name} {reason}, so the assistant cannot clear them. Open their profile and set the medical status there.")
+
+    if fields.get("medical_cleared") is False and (client.medical_clearance_status or "PENDING").upper() not in ("PENDING", "PENDING_REVIEW", "CLEARED"):
+        return _failure(f"{client.full_name} is already on a medical hold. Nothing was changed.")
 
     changes: Dict[str, Any] = {"client_name": client.full_name}
     if fields.get("waiver_signed") is not None:
@@ -814,36 +979,32 @@ def _handle_toggle_compliance(fields: Dict[str, Any], db: Session, admin: AdminP
 
 
 def _handle_log_activity(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
+    from backend.sidecar.routers.crm import CRMActivityCreateRequest, log_crm_client_activity
+
     client, _ = _find_client_and_trip(fields, db)
     if not client:
-        return {"success": False, "error": "Could not locate guest for activity log."}
+        return _failure("Could not locate guest for activity log.")
+    text = _strip_html(fields.get("summary") or fields.get("note"))
+    if not text:
+        return _failure(f"What should the note on {client.full_name} say?")
 
     act_type = str(fields.get("activity_type") or "NOTE").upper()
-    if act_type not in ("CALL", "WHATSAPP", "EMAIL", "NOTE", "MEETING"):
+    if act_type not in ("CALL", "WHATSAPP", "EMAIL", "NOTE", "MEETING", "CLINICAL"):
         act_type = "NOTE"
-    summary_text = str(fields.get("summary") or fields.get("note") or "Advisor note logged via Copilot.").strip()
-
-    entry = {
-        "id": f"act_{uuid.uuid4().hex[:8]}",
-        "category": act_type,
-        "summary": summary_text,
-        "operator_name": admin.full_name,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
-    log_list = list(client.activity_log) if isinstance(client.activity_log, list) else []
-    log_list.insert(0, entry)
-    client.activity_log = log_list
-
-    db.flush()
-    _audit_copilot(db, admin, "COPILOT_LOG_ACTIVITY", "crm_clients", client.id, entry)
-    db.commit()
+    fits = len(text) <= 160
+    res = log_crm_client_activity(
+        client.id,
+        CRMActivityCreateRequest(category=act_type, summary=text if fits else f"{text[:157].rstrip()}...", details=None if fits else text),
+        db=db,
+        admin=admin,
+    )
     return {
         "success": True,
         "entity_type": "crm_clients",
-        "record_id": entry["id"],
+        "record_id": res["activity"]["id"],
         "title": f"Logged {act_type} — {client.full_name}",
-        "summary": f"Logged **{act_type}** for **{client.full_name}**: {summary_text}",
-        "changes": {"client_name": client.full_name, "activity_type": act_type, "summary": summary_text},
+        "summary": f"Logged **{act_type}** for **{client.full_name}**: {text}",
+        "changes": {"client_name": client.full_name, "activity_type": act_type, "summary": text},
     }
 
 
@@ -871,22 +1032,30 @@ def _handle_detect_duplicates(fields: Dict[str, Any], db: Session, admin: AdminP
     }
 
 
+def _exact_guest_id(text: str, db: Session) -> Optional[str]:
+    """Id of the one guest a full name or email identifies, or None when the name is partial, shared or misspelled."""
+    res = resolve_guest_candidates(text, db)
+    if res["status"] != "matched" or res["candidates"][0]["score"] < _FULL_NAME_SCORE:
+        return None
+    from backend.sidecar.models import CRMClient
+    name = (res["client"].full_name or "").strip().lower()
+    if "@" not in text and db.query(CRMClient).filter(func.lower(func.trim(CRMClient.full_name)) == name).count() > 1:
+        return None
+    return res["client"].id
+
+
 def _handle_merge_duplicates(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
     from backend.sidecar.routers.crm_enhancements import merge_duplicate_clients, MergeClientsRequest
 
     primary_id = fields.get("primary_client_id")
     duplicate_id = fields.get("duplicate_client_id")
     if not primary_id and fields.get("primary_name"):
-        r = resolve_guest_candidates(str(fields["primary_name"]), db)
-        if r["client"]:
-            primary_id = r["client"].id
+        primary_id = _exact_guest_id(str(fields["primary_name"]), db)
     if not duplicate_id and fields.get("duplicate_name"):
-        r = resolve_guest_candidates(str(fields["duplicate_name"]), db)
-        if r["client"]:
-            duplicate_id = r["client"].id
+        duplicate_id = _exact_guest_id(str(fields["duplicate_name"]), db)
 
-    if not primary_id or not duplicate_id:
-        return {"success": False, "error": "Both primary_client_id and duplicate_client_id are required to merge."}
+    if not primary_id or not duplicate_id or primary_id == duplicate_id:
+        return _failure("A merge cannot be undone, so it needs two guests named in full or by email. Open Duplicates to compare them side by side.")
 
     res = merge_duplicate_clients(
         MergeClientsRequest(primary_client_id=str(primary_id), duplicate_client_id=str(duplicate_id)),
@@ -903,109 +1072,126 @@ def _handle_merge_duplicates(fields: Dict[str, Any], db: Session, admin: AdminPr
     }
 
 
+def _money(raw: Any, label: str, *, allow_zero: bool = False) -> Tuple[Optional[float], Optional[Dict[str, Any]]]:
+    """Reads an amount. Returns (None, None) when none was given, and an error for anything unreadable."""
+    if raw is None or raw == "":
+        return None, None
+    try:
+        value = float(str(raw).replace("$", "").replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None, _failure(f"Invalid {label}: '{raw}'.")
+    if not math.isfinite(value) or value > 1_000_000 or value < 0 or (value == 0 and not allow_zero):
+        return None, _failure(f"{label} must be a finite {'non-negative number' if allow_zero else 'number greater than zero'}.")
+    return round(value, 2), None
+
+
+def _host_name(raw: Any) -> str:
+    host = str(raw or "").strip()
+    return {"armaan": "Armaan Islam", "kareena": "Kareena Islam"}.get(host.lower(), host)
+
+
+def _cohort_row(slug: str, db: Session) -> Optional[Any]:
+    from backend.models import SanctuaryCohort
+    return db.query(SanctuaryCohort).filter(func.lower(SanctuaryCohort.slug) == slug.lower()).first()
+
+
+def _tier_price(cohort: Optional[Any], room_tier: str) -> Optional[float]:
+    """The price a retreat lists for a room."""
+    for tier in (cohort.room_tiers if cohort else None) or []:
+        if isinstance(tier, dict) and str(tier.get("name") or "").strip().lower() == room_tier.strip().lower():
+            price, _ = _money(tier.get("price"), "price")
+            return price
+    return None
+
+
 def _handle_create_trip(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
-    from backend.sidecar.models import CRMClient, CRMTrip
+    from backend.sidecar.models import CRMTrip
+    from backend.sidecar.routers.crm import CRMTripCreateRequest, create_crm_trip_record, record_trip_split_payment
 
-    client, _ = _find_client_and_trip(fields, db)
-    if not client:
-        full_name = str(fields.get("client_name") or fields.get("guest_name") or "").strip()
-        if not full_name:
-            return {"success": False, "error": "Guest name is required to create a reservation."}
-        client = CRMClient(
-            id=str(uuid.uuid4()),
-            crm_contact_id=f"kai_cnt_{uuid.uuid4().hex[:8]}",
-            full_name=full_name,
-            email=str(fields.get("email") or f"{re.sub(r'[^a-z0-9]+', '.', full_name.lower()).strip('.')}.{uuid.uuid4().hex[:4]}@kai-guest.com"),
-            phone=str(fields.get("phone") or ""),
-        )
-        db.add(client)
-        db.flush()
+    slug, error = _retreat_or_error(fields, db)
+    if error:
+        return error
+    cohort = _cohort_row(slug, db)
+    room_tier = str(fields.get("room_tier") or "Room to be assigned")
 
-    import math
-    slug = resolve_cohort_slug(str(fields.get("sanctuary_slug") or ""), db=db, default="puerto-vallarta-2027") or "puerto-vallarta-2027"
-    raw_inv = fields.get("total_investment")
-    if raw_inv is None or raw_inv == "":
-        total_inv = 4850.0
+    total, error = _money(fields.get("total_investment"), "total_investment")
+    if not error and total is None:
+        total = _tier_price(cohort, room_tier)
+        if total is None:
+            error = _failure("What is the total price? Nothing was booked.")
+    paid, paid_error = _money(fields.get("amount_paid"), "amount_paid", allow_zero=True)
+    deposit, deposit_error = _money(fields.get("deposit_amount"), "deposit_amount", allow_zero=True)
+    error = error or paid_error or deposit_error
+    if error:
+        return error
+    if (paid or 0) > total:
+        return _failure(f"${paid:,.2f} paid is more than the ${total:,.2f} price.")
+
+    status = str(fields.get("status") or "").strip().upper()
+    if status and status not in _ALLOWED_TRIP_STATUSES:
+        return _failure(f"Invalid trip status '{status}'. Allowed: {sorted(_ALLOWED_TRIP_STATUSES)}")
+    if status in CANCELLED_STATUSES:
+        return _failure("A new booking cannot start out cancelled.")
+
+    email = str(fields.get("email") or "").strip().lower()
+    name = _strip_html(fields.get("client_name") or fields.get("guest_name"))
+    if fields.get("client_id"):
+        client, _ = _find_client_and_trip({"client_id": fields["client_id"]}, db)
+        if not client:
+            return _failure("That guest is no longer in the CRM. Nothing was booked.")
     else:
-        try:
-            total_inv = float(str(raw_inv).replace("$", "").replace(",", "").strip())
-        except (TypeError, ValueError):
-            return {"success": False, "error": f"Invalid total_investment: '{raw_inv}'."}
-        if not math.isfinite(total_inv) or total_inv <= 0 or total_inv > 1_000_000:
-            return {"success": False, "error": "total_investment must be a finite number greater than zero."}
+        if not name:
+            return _failure("Guest name is required to create a reservation.")
+        client = _find_same_guest(name, email, db)
+        if not client and not email and len(name.split()) == 1:
+            client, _ = _find_client_and_trip({"client_name": name}, db)
 
-    raw_paid = fields.get("amount_paid")
-    if raw_paid is None or raw_paid == "":
-        amount_paid = 0.0
-    else:
-        try:
-            amount_paid = float(str(raw_paid).replace("$", "").replace(",", "").strip())
-        except (TypeError, ValueError):
-            return {"success": False, "error": f"Invalid amount_paid: '{raw_paid}'."}
-        if not math.isfinite(amount_paid) or amount_paid < 0 or amount_paid > 1_000_000:
-            return {"success": False, "error": "amount_paid must be a finite non-negative number."}
+    live = [t for t in db.query(CRMTrip).filter(func.lower(CRMTrip.sanctuary_slug) == slug.lower()) if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES]
+    if client and any(t.client_id == client.id for t in live):
+        return _failure(f"{client.full_name} already has a booking for `{slug}`. Change that one instead.")
+    capacity = int(cohort.capacity_limit or 0) if cohort else 0
+    if capacity and len(live) >= capacity and not status.startswith("WAITLIST"):
+        return _failure(f"`{slug}` is full ({len(live)} of {capacity} places). Add {client.full_name if client else name} to the waitlist instead.")
 
-    raw_dep = fields.get("deposit_amount")
-    if raw_dep is None or raw_dep == "":
-        deposit_amt = round(total_inv * 0.30, 2)
-    else:
-        try:
-            deposit_amt = float(str(raw_dep).replace("$", "").replace(",", "").strip())
-        except (TypeError, ValueError):
-            return {"success": False, "error": f"Invalid deposit_amount: '{raw_dep}'."}
-        if not math.isfinite(deposit_amt) or deposit_amt < 0 or deposit_amt > 1_000_000:
-            return {"success": False, "error": "deposit_amount must be a finite non-negative number."}
-
-    trip_status = str(fields.get("status") or ("DEPOSIT_PAID" if amount_paid > 0 else "INQUIRY")).strip().upper()
-    if trip_status not in _ALLOWED_TRIP_STATUSES:
-        return {"success": False, "error": f"Invalid trip status '{trip_status}'. Allowed: {sorted(_ALLOWED_TRIP_STATUSES)}"}
-
-    balance = max(0.0, round(total_inv - amount_paid, 2))
-    history = []
-    if amount_paid > 0:
-        history.append({
-            "date": datetime.now(timezone.utc).date().isoformat(),
-            "amount": amount_paid,
-            "currency": "USD",
-            "method": "Initial Deposit",
-            "note": "Created via KAI Copilot",
-        })
-
-    trip = CRMTrip(
-        id=str(uuid.uuid4()),
-        crm_trip_id=f"kai_trp_{uuid.uuid4().hex[:8]}",
-        client_id=client.id,
-        client_name=client.full_name,
-        client_email=client.email,
-        sanctuary_slug=slug,
-        title=str(fields.get("title") or f"KAI {slug.replace('-', ' ').title()}"),
-        dates=str(fields.get("dates") or "Dates Flexible / TBA"),
-        room_tier=str(fields.get("room_tier") or "Oceanfront King Suite"),
-        status=trip_status,
-        total_investment=total_inv,
-        deposit_amount=deposit_amt,
-        deposit_status="PAID" if amount_paid >= deposit_amt * 0.95 and amount_paid > 0 else "PENDING_CLIENT_AUTHORIZATION",
-        final_balance=balance,
-        final_balance_status="PAID" if balance <= 0.01 else "SCHEDULED",
-        payment_history=history,
-        created_by=str(fields.get("assigned_host") or admin.full_name),
+    res = create_crm_trip_record(
+        CRMTripCreateRequest(
+            client_id=client.id if client else None,
+            client_name=client.full_name if client else name,
+            client_email=None if client else email or f"{re.sub(r'[^a-z0-9]+', '.', name.lower()).strip('.')}.{uuid.uuid4().hex[:4]}@kai-guest.com",
+            sanctuary_slug=slug,
+            title=str(fields.get("title") or (cohort.title if cohort else "") or f"KAI {slug.replace('-', ' ').title()}"),
+            dates=str(fields.get("dates") or (cohort.dates if cohort else "") or "Dates TBA"),
+            room_tier=room_tier,
+            total_investment=total,
+            deposit_amount=deposit,
+        ),
+        db=db,
+        admin=admin,
     )
-    db.add(trip)
-    db.flush()
-    _audit_copilot(
-        db, admin, "COPILOT_CREATE_TRIP", "crm_trips", trip.id,
-        {"client_name": client.full_name, "sanctuary_slug": slug, "room_tier": trip.room_tier, "status": trip.status},
-    )
+    trip = db.query(CRMTrip).filter(CRMTrip.id == res["id"]).first()
+    if status:
+        trip.status = status
+    if fields.get("assigned_host"):
+        trip.created_by = _host_name(fields["assigned_host"])
     db.commit()
+    if paid:
+        record_trip_split_payment(
+            trip.id,
+            payload={"amount": paid, "payment_method": str(fields.get("payment_method") or "NOT_SPECIFIED"), "notes": "Recorded with the booking by the KAI Assistant"},
+            db=db,
+            admin=admin,
+        )
+        db.refresh(trip)
+    owed = f", ${trip.final_balance:,.2f} still due" if paid else ", nothing paid yet"
     return {
         "success": True,
         "entity_type": "crm_trips",
         "record_id": trip.id,
-        "title": f"Created Trip — {client.full_name}",
-        "summary": f"Created **{trip.status}** reservation for **{client.full_name}** in `{slug}` ({trip.room_tier}, ${trip.total_investment:,.2f} total).",
+        "title": f"Created Trip — {trip.client_name}",
+        "summary": f"Created **{trip.status}** reservation for **{trip.client_name}** in `{slug}` ({trip.room_tier}, ${trip.total_investment:,.2f} total{owed}).",
         "changes": {
             "trip_id": trip.id,
-            "client_name": client.full_name,
+            "client_name": trip.client_name,
             "sanctuary_slug": slug,
             "room_tier": trip.room_tier,
             "status": trip.status,
@@ -1031,36 +1217,54 @@ _ALLOWED_TRIP_STATUSES = {
 
 
 def _handle_update_trip(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
+    from backend.sidecar.routers.crm import _release_cohort_place
+
     client, trip = _find_client_and_trip(fields, db)
+    if client and not trip:  # The retreat named is where the guest is moving to, not where they are booked.
+        client, trip = _find_client_and_trip({**fields, "sanctuary_slug": None}, db)
     if not client or not trip:
-        return {"success": False, "error": "Could not locate guest trip to update."}
+        return _failure("Could not locate guest trip to update.")
+
+    current = (trip.status or "").upper()
+    if current in CANCELLED_STATUSES or current == "COMPLETED":
+        return _failure(f"{client.full_name}'s trip is {current.replace('_', ' ').lower()}. Open the booking to change it.")
+
+    status = str(fields.get("status") or "").strip().upper()
+    if status and status not in _ALLOWED_TRIP_STATUSES:
+        return _failure(f"Invalid trip status '{status}'. Allowed: {sorted(_ALLOWED_TRIP_STATUSES)}")
+    if status == "CANCELLED" and compute_trip_net_paid(trip) > 0:
+        return _failure(f"{client.full_name} has paid ${compute_trip_net_paid(trip):,.2f}. Cancel from Billing so the refund policy is applied.")
+    if current == "MEDICAL_FREEZE" and status not in ("", "MEDICAL_FREEZE", "CANCELLED"):
+        return _failure(f"{client.full_name}'s trip is on a medical hold, so the assistant cannot change its status. A nurse can lift it from the booking.")
+    slug = None
+    if fields.get("sanctuary_slug"):
+        slug, error = _retreat_or_error(fields, db)
+        if error:
+            return error
 
     changes: Dict[str, Any] = {"client_name": client.full_name, "trip_id": trip.id}
-    if fields.get("status"):
-        st = str(fields["status"]).strip().upper()
-        if st not in _ALLOWED_TRIP_STATUSES:
-            return {"success": False, "error": f"Invalid trip status '{st}'. Allowed: {sorted(_ALLOWED_TRIP_STATUSES)}"}
-        trip.status = st
-        changes["status"] = trip.status
+    old_dates, old_slug = trip.dates, trip.sanctuary_slug
+    if status and status != current:
+        trip.status = status
+        if status == "CANCELLED":
+            _release_cohort_place(db, trip)
+        changes["status"] = status
     if fields.get("room_tier"):
         trip.room_tier = str(fields["room_tier"])
         changes["room_tier"] = trip.room_tier
+    if fields.get("assigned_host"):
+        trip.created_by = _host_name(fields["assigned_host"])
+        changes["assigned_host"] = trip.created_by
+    if slug and slug.lower() != (trip.sanctuary_slug or "").lower():
+        cohort = _cohort_row(slug, db)
+        trip.sanctuary_slug = slug
+        if cohort:
+            trip.title, trip.dates = cohort.title, cohort.dates
+            changes["dates"] = trip.dates
+        changes["sanctuary_slug"] = slug
     if fields.get("dates"):
         trip.dates = str(fields["dates"])
         changes["dates"] = trip.dates
-    if fields.get("assigned_host"):
-        host = str(fields["assigned_host"]).strip()
-        if host.lower() == "armaan":
-            host = "Armaan Islam"
-        elif host.lower() == "kareena":
-            host = "Kareena Islam"
-        trip.created_by = host
-        changes["assigned_host"] = host
-    if fields.get("sanctuary_slug"):
-        slug = resolve_cohort_slug(str(fields["sanctuary_slug"]), db=db, default=str(fields["sanctuary_slug"]))
-        if slug:
-            trip.sanctuary_slug = slug
-            changes["sanctuary_slug"] = slug
     if fields.get("flight_airline") or fields.get("flight_number") or fields.get("arrival_time"):
         sf = dict(trip.smart_flight) if isinstance(trip.smart_flight, dict) else {}
         if fields.get("flight_airline"):
@@ -1076,6 +1280,11 @@ def _handle_update_trip(fields: Dict[str, Any], db: Session, admin: AdminPrincip
         blocks.append(fields["itinerary_block"])
         trip.itinerary_blocks = blocks
         changes["itinerary_blocks_count"] = len(blocks)
+    if len(changes) == 2:
+        return _failure(f"There was nothing to change on {client.full_name}'s trip.")
+    tasks_moved = move_with_trip(db, trip, old_dates, old_slug)
+    if tasks_moved:
+        changes["checklist_tasks_moved"] = tasks_moved
 
     tl = list(trip.activity_timeline) if isinstance(trip.activity_timeline, list) else []
     tl.append({
@@ -1105,43 +1314,31 @@ def _handle_bulk_trip_action(fields: Dict[str, Any], db: Session, admin: AdminPr
     from backend.sidecar.models import CRMTrip
     from backend.sidecar.routers.crm_enhancements import execute_bulk_trip_action, BulkTripActionRequest, _slug_matches
 
-    action = str(fields.get("action") or "assign_host").strip().lower()
-    trip_ids = list(fields.get("trip_ids") or [])
-    if not trip_ids:
-        slug = resolve_cohort_slug(str(fields.get("sanctuary_slug") or ""), db=db)
-        all_trips = db.query(CRMTrip).all()
-        if slug:
-            candidates = [t for t in all_trips if _slug_matches(t.sanctuary_slug, slug)]
-        else:
-            candidates = list(all_trips)
-        if action == "stage_broadcast":
-            _excluded_broadcast_statuses = {
-                "CANCELLED",
-                "MEDICAL_FREEZE",
-                "CANCELLED_WITH_REFUND",
-                "CANCELLED_FORFEITED",
-            }
-            candidates = [
-                t for t in candidates
-                if str(t.status or "").strip().upper() not in _excluded_broadcast_statuses
-            ]
-        trip_ids = [t.id for t in candidates]
+    action = str(fields.get("action") or "").strip().lower()
+    value = fields.get("value") or fields.get("assigned_host") or fields.get("status")
+    if action == "assign_host":
+        value = _host_name(value)
+    if action in ("assign_host", "update_status") and not value:
+        return _failure("Say which host or status to set.")
 
+    trip_ids = [str(i) for i in fields.get("trip_ids") or []]
     if not trip_ids:
-        return {"success": False, "error": "No matching trips found for bulk action."}
-
-    val = fields.get("value") or fields.get("assigned_host") or fields.get("status")
-    if action == "assign_host" and val:
-        if str(val).lower() == "armaan":
-            val = "Armaan Islam"
-        elif str(val).lower() == "kareena":
-            val = "Kareena Islam"
+        slug, error = _retreat_or_error(fields, db)
+        if error:
+            return error
+        left_out = CANCELLED_STATUSES | {"COMPLETED"} | ({"MEDICAL_FREEZE"} if action == "stage_broadcast" else set())
+        trip_ids = [
+            t.id for t in db.query(CRMTrip).all()
+            if _slug_matches(t.sanctuary_slug, slug) and (t.status or "").strip().upper() not in left_out
+        ]
+    if not trip_ids:
+        return _failure("No matching trips found for bulk action.")
 
     res = execute_bulk_trip_action(
         BulkTripActionRequest(
             trip_ids=trip_ids,
             action=action,
-            value=str(val) if val is not None else None,
+            value=str(value) if value else None,
             message=fields.get("message") or fields.get("broadcast_body"),
         ),
         db=db,
@@ -1161,7 +1358,8 @@ def _handle_bulk_trip_action(fields: Dict[str, Any], db: Session, admin: AdminPr
         "success": True,
         "entity_type": "crm_trips",
         "title": f"Bulk {action.replace('_', ' ').title()} ({res.get('affected_count', 0)} trips)",
-        "summary": f"Updated **{res.get('affected_count', 0)}** trip(s) via bulk `{action}`.",
+        "summary": f"Updated **{res.get('affected_count', 0)}** trip(s) via bulk `{action}`."
+        + (" Skipped: " + "; ".join(f"{k['client_name']} ({k['reason']})" for k in res["skipped"]) + "." if res.get("skipped") else ""),
         "changes": res,
     }
 
@@ -1171,17 +1369,11 @@ def _handle_export_manifest(fields: Dict[str, Any], db: Session, admin: AdminPri
     from backend.sidecar.routers.crm_enhancements import _slug_matches
 
     manifest_type = str(fields.get("manifest_type") or "rooming_list").lower()
-    slug = resolve_cohort_slug(str(fields.get("sanctuary_slug") or ""), db=db)
-    _excluded_manifest_statuses = {
-        "CANCELLED",
-        "MEDICAL_FREEZE",
-        "CANCELLED_WITH_REFUND",
-        "CANCELLED_FORFEITED",
-    }
-    trips = [
-        t for t in db.query(CRMTrip).all()
-        if str(t.status or "").strip().upper() not in _excluded_manifest_statuses
-    ]
+    named = str(fields.get("sanctuary_slug") or "").strip()
+    slug = resolve_cohort_slug(named, db=db)
+    if named and not slug:
+        return _retreat_or_error(fields, db)[1]
+    trips = [t for t in db.query(CRMTrip).all() if (t.status or "").strip().upper() not in INACTIVE_TRIP_STATUSES]
     if slug:
         trips = [t for t in trips if _slug_matches(t.sanctuary_slug, slug)]
     clients_by_id = {c.id: c for c in db.query(CRMClient).all()}
@@ -1190,8 +1382,16 @@ def _handle_export_manifest(fields: Dict[str, Any], db: Session, admin: AdminPri
     for t in trips:
         c = clients_by_id.get(t.client_id)
         if manifest_type == "kitchen":
-            diet = (c.dietary_requirements if c else None) or "No dietary restrictions noted"
-            rows.append(f"• **{t.client_name}** ({t.room_tier}): {diet}")
+            diet = (c.dietary_requirements or "").strip() if c else ""
+            alert = allergy_level(diet, c.health_notes if c else None)
+            line = f"• **{t.client_name}** ({t.room_tier}): {diet or 'NOT PROVIDED. Ask the guest before cooking for them.'}"
+            if alert == RED_ALERT:
+                line += " **ALLERGY ALERT**"
+            elif alert:
+                line += " **Confirm allergy with guest**"
+            if alert and not allergy_level(diet):
+                line += " (from their health notes)"
+            rows.append(line)
         elif manifest_type == "driver":
             sf = t.smart_flight if isinstance(t.smart_flight, dict) else {}
             flt = f"{sf.get('airline', '')} {sf.get('flight_number', '')}".strip() or "Flight TBD"
@@ -1269,16 +1469,22 @@ def _handle_upsert_cohort(fields: Dict[str, Any], db: Session, admin: AdminPrinc
             "changes": c,
         }
 
+    if not str(fields.get("dates") or "").strip():
+        return _failure("What are the retreat's dates? Nothing was created.")
+    destination = str(fields.get("destination") or title or slug.replace("-", " ").title())
+    year = re.search(r"\b(20\d{2})\b", f"{fields['dates']} {slug}")
     res = create_crm_cohort(
         CohortCreateRequest(
             slug=slug,
             title=title or slug.replace("-", " ").title(),
-            destination=str(fields.get("destination") or title or slug.replace("-", " ").title()),
-            country=str(fields.get("country") or "Mexico"),
+            destination=destination,
+            country=str(fields.get("country") or "To be confirmed"),
             resort_name=fields.get("resort_name"),
-            gateway_airport=str(fields.get("gateway_airport") or "PVR"),
-            dates=str(fields.get("dates") or "Dates TBA"),
-            capacity_limit=int(fields.get("capacity_limit") or 12),
+            gateway_airport=str(fields.get("gateway_airport") or "TBC"),
+            dates=str(fields["dates"]),
+            year=int(year.group(1)) if year else office_today().year,
+            investment_starting=str(fields.get("investment_starting") or "Price to be set"),
+            capacity_limit=parsed_cap or 12,
             status=str(fields.get("status") or "OPEN").upper(),
         ),
         db=db,
@@ -1298,10 +1504,12 @@ def _handle_upsert_cohort(fields: Dict[str, Any], db: Session, admin: AdminPrinc
 def _handle_check_cohort_readiness(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
     from backend.sidecar.routers.crm_enhancements import get_cohort_readiness
 
-    slug = resolve_cohort_slug(str(fields.get("sanctuary_slug") or ""), db=db, default="puerto-vallarta-2027") or "puerto-vallarta-2027"
+    slug, error = _retreat_or_error(fields, db)
+    if error:
+        return error
     res = get_cohort_readiness(slug, db=db)
     total = res.get("guest_count", 0)
-    avg = res.get("avg_readiness_pct", 100)
+    avg = res.get("avg_readiness_pct", 0)
     incomplete = res.get("incomplete_count", 0)
     guest_lines = [
         f"• **{g['client_name']}** ({g['readiness_score']}%): missing {', '.join(g['missing_items'])}"
@@ -1309,12 +1517,17 @@ def _handle_check_cohort_readiness(fields: Dict[str, Any], db: Session, admin: A
         if g.get("missing_items")
     ][:6]
     detail = ("\n" + "\n".join(guest_lines)) if guest_lines else " All guests are 100% ready."
+    headline = (
+        f"**{slug}** readiness is **{avg}%** across {total} guest(s) ({incomplete} with missing items).{detail}"
+        if total
+        else f"No guests are booked on **{slug}** yet, so there is no readiness to report."
+    )
     return {
         "success": True,
         "entity_type": "sanctuary_cohorts",
         "record_id": slug,
         "title": f"Cohort Readiness — {slug}",
-        "summary": f"**{slug}** readiness is **{avg}%** across {total} guest(s) ({incomplete} with missing items).{detail}",
+        "summary": headline,
         "data": res,
         "changes": {"sanctuary_slug": slug, "avg_readiness_pct": avg, "incomplete_count": incomplete},
     }
@@ -1323,7 +1536,9 @@ def _handle_check_cohort_readiness(fields: Dict[str, Any], db: Session, admin: A
 def _handle_stage_cohort_chasers(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
     from backend.sidecar.routers.crm_enhancements import stage_cohort_chaser_batch, ChaserBatchRequest
 
-    slug = resolve_cohort_slug(str(fields.get("sanctuary_slug") or ""), db=db, default="puerto-vallarta-2027") or "puerto-vallarta-2027"
+    slug, error = _retreat_or_error(fields, db)
+    if error:
+        return error
     milestone = str(fields.get("milestone") or "T-30").upper()
     if milestone not in ("T-60", "T-30", "T-14", "T-7"):
         milestone = "T-30"
@@ -1348,7 +1563,9 @@ def _handle_stage_cohort_chasers(fields: Dict[str, Any], db: Session, admin: Adm
 def _handle_promote_waitlist(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
     from backend.sidecar.routers.crm_enhancements import promote_waitlist_guest, WaitlistPromoteRequest
 
-    slug = resolve_cohort_slug(str(fields.get("sanctuary_slug") or ""), db=db, default="puerto-vallarta-2027") or "puerto-vallarta-2027"
+    slug, error = _retreat_or_error(fields, db)
+    if error:
+        return error
     raw_hold = fields.get("hold_hours")
     if raw_hold is None:
         hold_hours = 48
@@ -1379,7 +1596,9 @@ def _handle_promote_waitlist(fields: Dict[str, Any], db: Session, admin: AdminPr
 def _handle_find_roommate_matches(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
     from backend.sidecar.routers.crm_enhancements import get_cohort_roommate_matches
 
-    slug = resolve_cohort_slug(str(fields.get("sanctuary_slug") or ""), db=db, default="puerto-vallarta-2027") or "puerto-vallarta-2027"
+    slug, error = _retreat_or_error(fields, db)
+    if error:
+        return error
     res = get_cohort_roommate_matches(slug, db=db)
     solo = res.get("solo_guests", [])
     pairs = res.get("suggested_pairs", [])
@@ -1404,6 +1623,7 @@ def _handle_find_roommate_matches(fields: Dict[str, Any], db: Session, admin: Ad
 
 
 def _handle_pair_roommates(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
+    from backend.sidecar.models import CRMTrip
     from backend.sidecar.routers.crm_enhancements import pair_cohort_roommates, PairRoommatesRequest
 
     trip_a = fields.get("primary_trip_id") or fields.get("trip_id_a")
@@ -1416,10 +1636,12 @@ def _handle_pair_roommates(fields: Dict[str, Any], db: Session, admin: AdminPrin
         trip_b = tr.id if tr else None
 
     if not trip_a or not trip_b:
-        return {"success": False, "error": "Both guests must have active trips to pair as roommates."}
+        return _failure("Both guests must have active trips to pair as roommates.")
 
-    slug = resolve_cohort_slug(str(fields.get("sanctuary_slug") or ""), db=db, default="puerto-vallarta-2027") or "puerto-vallarta-2027"
-    split = bool(fields.get("split_folio_evenly", fields.get("split_folio_50_50", True)))
+    # The pair decides the retreat: they must be on the same one.
+    first = db.query(CRMTrip).filter((CRMTrip.id == str(trip_a)) | (CRMTrip.crm_trip_id == str(trip_a))).first()
+    slug = first.sanctuary_slug if first else str(fields.get("sanctuary_slug") or "")
+    split = bool(fields.get("split_folio_evenly", fields.get("split_folio_50_50", False)))
     res = pair_cohort_roommates(
         slug,
         PairRoommatesRequest(
@@ -1437,141 +1659,102 @@ def _handle_pair_roommates(fields: Dict[str, Any], db: Session, admin: AdminPrin
         "entity_type": "crm_trips",
         "record_id": str(trip_a),
         "title": f"Paired Roommates — {names}",
-        "summary": f"Paired **{names}** as shared roommates in `{slug}`" + (" with 50/50 folio split" if split else "") + " and staged intro draft in /portal/drafts.",
+        "summary": f"Paired **{names}** as shared roommates in `{slug}`" + (" with 50/50 folio split" if split else "") + " and staged an introduction to each of them in /portal/drafts.",
         "target_url": "/portal/drafts",
         "changes": res,
     }
 
 
 def _handle_record_payment(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
-    from backend.sidecar.routers.crm_enhancements import get_live_fx_rates, _compute_trip_paid
-    from backend.sidecar.services.crm_ledger import refresh_client_totals
+    """Records money through the same ledger route as Billing, so limits and duplicate checks are the same."""
+    from backend.sidecar.routers.crm import record_trip_split_payment
+    from backend.sidecar.routers.crm_enhancements import get_live_fx_rates
 
     client, trip = _find_client_and_trip(fields, db)
     if not client or not trip:
-        return {"success": False, "error": "Could not locate guest trip to record payment."}
+        return _failure("Could not locate guest trip to record payment.")
 
-    settle = bool(fields.get("settle_balance", False))
-    currency = str(fields.get("currency") or "USD").upper()
-    raw_amount = fields.get("amount")
-    already_paid = _compute_trip_paid(trip)
-    total = float(trip.total_investment or 0.0)
-
-    if settle:
-        amount_usd = max(0.0, round(total - already_paid, 2))
-        if amount_usd <= 0:
-            return {"success": False, "error": f"{client.full_name} has no remaining balance to settle."}
+    currency = str(fields.get("currency") or "USD").strip().upper()
+    if fields.get("settle_balance"):
+        currency = "USD"
+        amount = round(float(trip.total_investment or 0.0) - compute_trip_paid(trip), 2)
+        if amount <= 0:
+            return _failure(f"{client.full_name} has no remaining balance to settle.")
     else:
-        if raw_amount is None:
-            return {"success": False, "error": "Payment amount is required."}
-        import math
-        try:
-            amt_float = float(str(raw_amount).replace("$", "").replace(",", "").strip())
-        except (TypeError, ValueError):
-            return {"success": False, "error": f"Invalid payment amount: '{raw_amount}'."}
-        if not math.isfinite(amt_float) or amt_float <= 0:
-            return {"success": False, "error": "Payment amount must be greater than zero."}
-        if currency != "USD":
-            fx = get_live_fx_rates()
-            rate_to_usd = float((fx.get("rates") or {}).get(currency, 1.0))
-            amount_usd = round(amt_float * rate_to_usd, 2)
-        else:
-            amount_usd = round(amt_float, 2)
+        amount, error = _money(fields.get("amount"), "payment amount")
+        if error or amount is None:
+            return error or _failure("Payment amount is required.")
 
-    history = list(trip.payment_history) if isinstance(trip.payment_history, list) else []
-    history.append({
-        "date": datetime.now(timezone.utc).date().isoformat(),
-        "amount": amount_usd,
+    payment: Dict[str, Any] = {
+        "amount": amount,
         "currency": currency,
-        "original_amount": amt_float if not settle else amount_usd,
-        "method": str(fields.get("payment_method") or "Wire / Card"),
-        "note": str(fields.get("note") or ("Settled remaining balance" if settle else "Logged via KAI Copilot")),
-    })
-    trip.payment_history = history
-
-    new_paid = round(already_paid + amount_usd, 2)
-    new_balance = max(0.0, round(total - new_paid, 2))
-    trip.final_balance = new_balance
-    current_status = str(trip.status or "").strip().upper()
-    _protected_statuses = {"MEDICAL_FREEZE", "CANCELLED", "CANCELLED_WITH_REFUND", "CANCELLED_FORFEITED"}
-    if new_balance <= 0.01:
-        if current_status not in _protected_statuses:
-            trip.status = "CONFIRMED"
-        trip.deposit_status = "PAID"
-        trip.final_balance_status = "PAID_IN_FULL"
-    elif new_paid > 0:
-        trip.deposit_status = "PAID"
-        if current_status in ("INQUIRY", "PROPOSED_ITINERARY"):
-            trip.status = "DEPOSIT_PAID"
-
-    refresh_client_totals(db, client)
-
-    db.flush()
-    _audit_copilot(
-        db, admin, "COPILOT_RECORD_PAYMENT", "crm_trips", trip.id,
-        {"client_name": client.full_name, "amount_usd": amount_usd, "currency": currency, "remaining_balance": new_balance},
-    )
-    db.commit()
+        "payment_method": str(fields.get("payment_method") or "NOT_SPECIFIED"),
+        "transaction_reference": fields.get("transaction_reference"),
+        "notes": str(fields.get("note") or ("Settled remaining balance" if fields.get("settle_balance") else "Recorded through the KAI Assistant")),
+    }
+    if currency != "USD":
+        rate = (get_live_fx_rates().get("rates") or {}).get(currency)
+        if not rate:
+            return _failure(f"There is no exchange rate for {currency}. Record the payment in Billing with the rate your bank used.")
+        payment["fx_rate"] = float(rate)
+    res = record_trip_split_payment(trip.id, payload=payment, db=db, admin=admin)
+    original = f" ({amount:,.2f} {currency} at {payment['fx_rate']:.4f})" if currency != "USD" else ""
     return {
         "success": True,
         "entity_type": "crm_trips",
         "record_id": trip.id,
         "title": f"Recorded Payment — {client.full_name}",
-        "summary": f"Recorded **${amount_usd:,.2f} USD** for **{client.full_name}**" + (f" ({raw_amount} {currency})" if currency != "USD" else "") + f". Total paid: **${new_paid:,.2f}** · Balance due: **${new_balance:,.2f}**.",
+        "summary": (
+            f"Recorded **${res['amount_recorded']:,.2f} USD** for **{client.full_name}**{original}. "
+            f"Total paid: **${res['total_paid']:,.2f}** · Balance due: **${res['remaining_balance']:,.2f}**. "
+            "A receipt is waiting for your review in /portal/drafts."
+        ),
         "changes": {
             "client_name": client.full_name,
-            "payment_recorded": f"${amount_usd:,.2f}",
-            "total_paid": new_paid,
-            "remaining_balance": new_balance,
-            "status": trip.status,
+            "payment_recorded": f"${res['amount_recorded']:,.2f}",
+            "total_paid": res["total_paid"],
+            "remaining_balance": res["remaining_balance"],
+            "status": res["trip_status"],
+            "draft_id": res["draft_id"],
         },
     }
 
 
 def _handle_cancellation_policy(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
-    from backend.sidecar.routers.crm_enhancements import _compute_trip_paid
-
+    """Previews what Billing would refund if the guest cancelled today. Changes nothing."""
     client, trip = _find_client_and_trip(fields, db)
     if not client or not trip:
-        return {"success": False, "error": "Could not locate guest trip to calculate cancellation policy."}
+        return _failure("Could not locate guest trip to calculate cancellation policy.")
+    if (trip.status or "").upper() in CANCELLED_STATUSES:
+        return _failure(f"{client.full_name}'s trip is already cancelled.")
+    start, _ = parse_trip_window(trip.dates)
+    if not start:
+        return _failure(f"{client.full_name}'s trip has no readable start date ('{trip.dates}'), and the refund depends on it. Add the date first.")
 
-    paid = _compute_trip_paid(trip)
-    total = float(trip.total_investment or 0.0)
-    days_out = 60
-    m_date = re.search(r"(20\d{2}-\d{2}-\d{2})", str(trip.dates or ""))
-    if m_date:
-        try:
-            days_out = (date.fromisoformat(m_date.group(1)) - datetime.now(timezone.utc).date()).days
-        except ValueError:
-            pass
-
-    deposit_nonrefundable = round(total * 0.30, 2)
-    if days_out >= 60:
-        refundable = max(0.0, round(paid - deposit_nonrefundable, 2))
-        tier_label = "60+ days prior (30% deposit non-refundable; excess refunded)"
-    elif days_out >= 30:
-        refundable = round(max(0.0, (paid - deposit_nonrefundable) * 0.50), 2)
-        tier_label = "30–59 days prior (30% deposit retained + 50% of excess refunded)"
-    else:
-        refundable = 0.0
-        tier_label = "Under 30 days prior (non-refundable; credit transfer subject to Founder review)"
-    retained = round(max(0.0, paid - refundable), 2)
-
+    days_out = (start - office_today()).days
+    paid = compute_trip_net_paid(trip)
+    terms = cancellation_terms(paid, float(trip.deposit_amount or 0.0), days_out)
+    with_certificate = (
+        f" With a doctor's certificate, all ${paid:,.2f} becomes credit instead." if 30 <= days_out <= 60 and paid else ""
+    )
     return {
         "success": True,
         "entity_type": "crm_trips",
         "record_id": trip.id,
         "title": f"Cancellation Calculation — {client.full_name}",
         "summary": (
-            f"**{client.full_name}** ({days_out} days before arrival): {tier_label}. "
-            f"Paid: **${paid:,.2f}** · Refundable: **${refundable:,.2f}** · Retained: **${retained:,.2f}**."
+            f"If **{client.full_name}** cancels today, {days_out} days before arrival, with **${paid:,.2f}** paid: "
+            f"refund **${terms['cash_refund']:,.2f}**, credit **${terms['concierge_credit']:,.2f}**, "
+            f"kept **${terms['forfeiture_penalty']:,.2f}**.{with_certificate} Nothing has been cancelled."
         ),
         "changes": {
             "client_name": client.full_name,
             "days_before_arrival": days_out,
             "amount_paid": paid,
-            "refundable_usd": refundable,
-            "retained_usd": retained,
+            "refundable_usd": terms["cash_refund"],
+            "credit_usd": terms["concierge_credit"],
+            "retained_usd": terms["forfeiture_penalty"],
+            "policy_tier": terms["policy_tier"],
         },
     }
 
@@ -1582,31 +1765,45 @@ def _handle_upsert_commission(fields: Dict[str, Any], db: Session, admin: AdminP
         create_crm_commission, update_crm_commission, CommissionCreateRequest, CommissionUpdateRequest,
     )
 
+    client, trip = _find_client_and_trip(fields, db)
+    vax = str(fields.get("vax_reservation_number") or "").strip() or None
+    query = db.query(CRMCommissionEntry)
     existing = None
     if fields.get("commission_id"):
-        existing = db.query(CRMCommissionEntry).filter(CRMCommissionEntry.id == str(fields["commission_id"])).first()
-    elif fields.get("vax_reservation_number"):
-        existing = db.query(CRMCommissionEntry).filter(
-            CRMCommissionEntry.vax_reservation_number == str(fields["vax_reservation_number"])
-        ).first()
-    elif fields.get("client_name") or fields.get("supplier_name"):
-        client, trip = _find_client_and_trip(fields, db)
-        if trip:
-            existing = db.query(CRMCommissionEntry).filter(CRMCommissionEntry.trip_id == trip.id).first()
-        if not existing and client:
-            existing = db.query(CRMCommissionEntry).filter(CRMCommissionEntry.client_name.ilike(f"%{client.full_name}%")).first()
+        existing = query.filter(CRMCommissionEntry.id == str(fields["commission_id"])).first()
+        if not existing:
+            return _failure("That commission is no longer on the ledger.")
+    elif vax:
+        existing = query.filter(CRMCommissionEntry.vax_reservation_number == vax).first()
+    if not existing and trip and not fields.get("commission_id"):
+        for_trip = query.filter(CRMCommissionEntry.trip_id == trip.id).all()
+        if len(for_trip) > 1:
+            return _failure(f"{client.full_name}'s trip has {len(for_trip)} commissions. Give the VAX reservation number.")
+        existing = for_trip[0] if for_trip and (not vax or not for_trip[0].vax_reservation_number) else None
 
-    if existing and fields.get("status"):
-        res = update_crm_commission(
-            existing.id,
-            CommissionUpdateRequest(
-                status=str(fields["status"]).upper(),
-                notes=fields.get("notes"),
-            ),
-            db=db,
-            admin=admin,
-        )
-        e = res["entry"]
+    gross, gross_error = _money(fields.get("gross_booking_amount"), "gross_booking_amount", allow_zero=True)
+    raw_expected = fields.get("expected_commission") if fields.get("expected_commission") is not None else fields.get("expected_amount_usd")
+    expected, expected_error = _money(raw_expected, "expected_commission", allow_zero=True)
+    rate, rate_error = _money(fields.get("commission_rate_pct"), "commission_rate_pct", allow_zero=True)
+    error = gross_error or expected_error or rate_error
+    if not error and rate is not None and rate > 50:
+        error = _failure("commission_rate_pct must be between 0 and 50.")
+    if error:
+        return error
+
+    if existing:
+        wanted = {
+            "status": str(fields["status"]).upper() if fields.get("status") else None,
+            "gross_booking_amount": gross,
+            "commission_rate_pct": rate,
+            "expected_commission": expected,
+            "notes": fields.get("notes"),
+            "vax_reservation_number": vax,
+        }
+        wanted = {k: v for k, v in wanted.items() if v is not None and v != getattr(existing, k)}
+        if not wanted:
+            return _failure(f"The commission for {existing.client_name} already says that.")
+        e = update_crm_commission(existing.id, CommissionUpdateRequest(**wanted), db=db, admin=admin)["entry"]
         return {
             "success": True,
             "entity_type": "crm_commission_entries",
@@ -1616,46 +1813,34 @@ def _handle_upsert_commission(fields: Dict[str, Any], db: Session, admin: AdminP
             "changes": e,
         }
 
-    client, trip = _find_client_and_trip(fields, db)
-    import math
-    try:
-        gross = float(fields.get("gross_booking_amount") if fields.get("gross_booking_amount") is not None else ((trip.total_investment if trip else 0.0) or 0.0))
-        rate = float(fields.get("commission_rate_pct") if fields.get("commission_rate_pct") is not None else 12.0)
-    except (TypeError, ValueError):
-        return {"success": False, "error": "Invalid numeric gross_booking_amount or commission_rate_pct."}
-    if not math.isfinite(gross) or gross < 0:
-        return {"success": False, "error": "gross_booking_amount must be zero or positive."}
-    if not math.isfinite(rate) or rate < 0 or rate > 100:
-        return {"success": False, "error": "commission_rate_pct must be between 0 and 100."}
-    raw_expected = fields.get("expected_commission")
-    if raw_expected is None:
-        raw_expected = fields.get("expected_amount_usd")
-    if raw_expected is not None:
-        try:
-            expected = float(raw_expected)
-        except (TypeError, ValueError):
-            return {"success": False, "error": "Invalid numeric expected_commission."}
-    else:
-        expected = round(gross * rate / 100.0, 2)
-    if not math.isfinite(expected) or expected < 0 or expected > 1_000_000:
-        return {"success": False, "error": "expected_commission must be between 0 and 1,000,000."}
-    res = create_crm_commission(
+    client_name = client.full_name if client else str(fields.get("client_name") or "").strip()
+    if not client_name:
+        return _failure("Which guest is this commission for?")
+    if gross is None:
+        gross = round(float(trip.total_investment or 0.0), 2) if trip else 0.0
+    if expected is None and gross <= 0:
+        return _failure(f"There is no booking total for {client_name} to work a commission out from. Give the amount.")
+    slug = trip.sanctuary_slug if trip else None
+    if not slug:
+        slug, error = _retreat_or_error(fields, db)
+        if error:
+            return error
+    e = create_crm_commission(
         CommissionCreateRequest(
             trip_id=trip.id if trip else None,
-            sanctuary_slug=resolve_cohort_slug(str(fields.get("sanctuary_slug") or ""), db=db) or (trip.sanctuary_slug if trip else "puerto-vallarta-2027"),
-            client_name=client.full_name if client else str(fields.get("client_name") or "Retreat Guest"),
-            vax_reservation_number=fields.get("vax_reservation_number"),
+            sanctuary_slug=slug,
+            client_name=client_name,
+            vax_reservation_number=vax,
             supplier_name=str(fields.get("supplier_name") or "ALGV / VAX VacationAccess"),
             gross_booking_amount=gross,
-            commission_rate_pct=rate,
+            commission_rate_pct=rate if rate is not None else EXPECTED_COMMISSION_PCT,
             expected_commission=expected,
             status=str(fields.get("status") or "EXPECTED").upper(),
             notes=fields.get("notes"),
         ),
         db=db,
         admin=admin,
-    )
-    e = res["entry"]
+    )["entry"]
     return {
         "success": True,
         "entity_type": "crm_commission_entries",
@@ -1727,54 +1912,68 @@ def _handle_create_task(fields: Dict[str, Any], db: Session, admin: AdminPrincip
     }
 
 
-def _handle_update_task(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
-    from backend.sidecar.models import CRMAdvisorTask
-    from backend.sidecar.routers.crm_enhancements import update_crm_task, AdvisorTaskUpdateRequest
+_TASK_COMMAND_WORDS = _NAME_STOPWORDS | {"done", "finish", "finished", "completed", "reminder", "follow", "up", "to", "days", "day", "week"}
 
-    task = None
-    explicit_client_ref = bool(fields.get("client_id") or fields.get("client_name"))
-    explicit_title_ref = bool(fields.get("title"))
+
+def _find_open_task(fields: Dict[str, Any], db: Session) -> Tuple[Optional[Any], Optional[Dict[str, Any]]]:
+    """The one open task a request means. When several fit, they are listed instead of picking one."""
+    from backend.sidecar.models import CRMAdvisorTask
+
     if fields.get("task_id"):
         task = db.query(CRMAdvisorTask).filter(CRMAdvisorTask.id == str(fields["task_id"])).first()
-    if not task and not fields.get("task_id"):
-        client, _ = _find_client_and_trip(fields, db)
-        q = db.query(CRMAdvisorTask).filter(CRMAdvisorTask.status != "DONE")
-        if client:
-            client_q = q.filter(CRMAdvisorTask.client_id == client.id)
-            if explicit_title_ref:
-                kw = str(fields["title"]).lower()
-                task = next((t for t in client_q.all() if kw in (t.title or "").lower()), None)
-            if not task:
-                task = client_q.order_by(CRMAdvisorTask.created_at.desc()).first()
-            if not task:
-                return {"success": False, "error": f"No open advisor task found for {client.full_name}."}
-        elif explicit_client_ref:
-            return {"success": False, "error": f"No matching client found for '{fields.get('client_name') or fields.get('client_id')}'."}
-        elif explicit_title_ref:
-            kw = str(fields["title"]).lower()
-            task = next((t for t in q.all() if kw in (t.title or "").lower()), None)
-            if not task:
-                return {"success": False, "error": f"No open advisor task matching '{fields['title']}'."}
-        else:
-            task = q.order_by(CRMAdvisorTask.created_at.desc()).first()
+        return (task, None) if task else (None, _failure("No matching open advisor task found."))
 
-    if not task:
-        return {"success": False, "error": "No matching open advisor task found."}
+    query = db.query(CRMAdvisorTask).filter(CRMAdvisorTask.status != "DONE")
+    whose = ""
+    names: set = set()
+    if fields.get("client_id") or fields.get("client_name"):
+        client, _ = _find_client_and_trip({"client_id": fields.get("client_id"), "client_name": fields.get("client_name")}, db)
+        if not client:
+            return None, _failure(f"No matching client found for '{fields.get('client_name') or fields.get('client_id')}'.")
+        query = query.filter(CRMAdvisorTask.client_id == client.id)
+        whose = f" for {client.full_name}"
+        names = set(re.findall(r"[a-z]{3,}", (client.full_name or "").lower()))
+    tasks = query.order_by(CRMAdvisorTask.due_date.asc().nullslast(), CRMAdvisorTask.created_at.desc()).all()
 
-    host = fields.get("assigned_to")
-    if host and str(host).lower() == "armaan":
-        host = "Armaan Islam"
-    elif host and str(host).lower() == "kareena":
-        host = "Kareena Islam"
+    title = str(fields.get("title") or "").strip().lower()
+    if title:
+        tasks = [t for t in tasks if title in (t.title or "").lower()]
+        if not tasks:
+            return None, _failure(f"No open advisor task{whose} matching '{fields['title']}'.")
+    elif fields.get("query") and len(tasks) > 1:
+        words = set(re.findall(r"[a-z]{3,}", str(fields["query"]).lower())) - _TASK_COMMAND_WORDS - names
+        scored = [(len(words & set(re.findall(r"[a-z]{3,}", (t.title or "").lower()))), t) for t in tasks]
+        best = max(score for score, _ in scored)
+        if best:
+            tasks = [t for score, t in scored if score == best]
 
+    if not tasks:
+        return None, _failure(f"No open advisor task found{whose}.")
+    if len(tasks) > 1:
+        listed = "; ".join(f"'{t.title}'" + (f" (due {t.due_date})" if t.due_date else "") for t in tasks[:5])
+        return None, _failure(f"Which task{whose}? There are {len(tasks)} open: {listed}.")
+    return tasks[0], None
+
+
+def _handle_update_task(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
+    from backend.sidecar.routers.crm_enhancements import update_crm_task, AdvisorTaskUpdateRequest
+
+    task, error = _find_open_task(fields, db)
+    if error:
+        return error
+
+    changes = {
+        "status": str(fields["status"]).upper() if fields.get("status") else None,
+        "due_date": fields.get("due_date"),
+        "assigned_to": _host_name(fields.get("assigned_to")),
+        "priority": str(fields["priority"]).upper() if fields.get("priority") else None,
+    }
+    changes = {k: v for k, v in changes.items() if v}  # A field left out keeps its value; null would clear it.
+    if not changes:
+        return _failure(f"What should change on the task '{task.title}'?")
     res = update_crm_task(
         task.id,
-        AdvisorTaskUpdateRequest(
-            status=str(fields["status"]).upper() if fields.get("status") else None,
-            due_date=fields.get("due_date"),
-            assigned_to=host,
-            priority=str(fields["priority"]).upper() if fields.get("priority") else None,
-        ),
+        AdvisorTaskUpdateRequest(**changes),
         db=db,
         admin=admin,
     )
@@ -1846,9 +2045,16 @@ def _handle_stage_communication(fields: Dict[str, Any], db: Session, admin: Admi
     from backend.models import ActionDraft
 
     client, _ = _find_client_and_trip(fields, db)
-    guest_name = client.full_name if client else str(fields.get("client_name") or fields.get("guest_name") or "Retreat Guest")
+    if not client:
+        asked = fields.get("client_name") or fields.get("guest_name")
+        return _failure(f"No guest matches '{asked}', so no draft was written." if asked else "Which guest is this message for?")
+    guest_name = client.full_name
     channel = str(fields.get("channel") or "email").lower()
     draft_type = "whatsapp_reply" if ("whatsapp" in channel or "sms" in channel) else "email_reply"
+    if draft_type == "email_reply" and (not client.email or is_placeholder_email(client.email)):
+        return _failure(f"{guest_name} has no email address on file, so the draft would have nowhere to go. Add one first.")
+    if draft_type == "whatsapp_reply" and len(_digits_only(client.phone)) < 7:
+        return _failure(f"{guest_name} has no phone number on file, so the draft would have nowhere to go. Add one first.")
     subject_raw = str(fields.get("subject") or f"KAI Wellness Retreat — Personal Follow-Up for {guest_name}")
     # Strip CRLF/newlines (prevents email header injection) and script/HTML tags
     subject_clean = re.sub(r"<script[^>]*>.*?</script>", " ", subject_raw, flags=re.IGNORECASE | re.DOTALL)
@@ -1871,8 +2077,8 @@ def _handle_stage_communication(fields: Dict[str, Any], db: Session, admin: Admi
     draft = ActionDraft(
         type=draft_type,
         guest_name=guest_name,
-        recipient_email=client.email if client else None,
-        recipient_phone=client.phone if client else None,
+        recipient_email=client.email,
+        recipient_phone=client.phone,
         content=content,
         status="pending_review",
     )
@@ -1952,7 +2158,7 @@ def _handle_query_guest_summary(fields: Dict[str, Any], db: Session, admin: Admi
 
     client, trip = _find_client_and_trip(fields, db)
     if not client:
-        return {"success": False, "error": "Could not locate guest profile."}
+        return _failure("Could not locate guest profile.")
 
     if trip:
         paid = _compute_trip_paid(trip)
@@ -1991,10 +2197,11 @@ def _handle_query_guest_summary(fields: Dict[str, Any], db: Session, admin: Admi
 def _handle_ui_command(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
     cmd = dict(fields)
     if cmd.get("open_guest_name") and not cmd.get("open_guest_id"):
-        r = resolve_guest_candidates(str(cmd["open_guest_name"]), db)
-        if r["client"]:
-            cmd["open_guest_id"] = r["client"].id
-            cmd["open_guest_name"] = r["client"].full_name
+        client, _ = _find_client_and_trip({"client_name": cmd["open_guest_name"]}, db)
+        if not client:
+            return _failure(f"No single guest matches '{cmd['open_guest_name']}'.")
+        cmd["open_guest_id"] = client.id
+        cmd["open_guest_name"] = client.full_name
     label = str(cmd.get("title") or "Portal Navigation")
     return {
         "success": True,
@@ -2130,9 +2337,13 @@ def _build_disambiguation(original_clause: str, candidates: List[Dict[str, Any]]
     for c in candidates[:5]:
         subtitle = " · ".join(x for x in [c.get("email"), c.get("sanctuary_slug"), c.get("room_tier")] if x)
         first = (c["full_name"] or "").split()[0]
-        reply = re.sub(rf"\b{re.escape(first)}(?:'s)?\b", c["full_name"], original_clause, count=1, flags=re.IGNORECASE)
+        reply = original_clause
+        if c["full_name"].lower() not in reply.lower():
+            reply = re.sub(rf"\b{re.escape(first)}(?:'s)?\b", c["full_name"], reply, count=1, flags=re.IGNORECASE)
         if c["full_name"].lower() not in reply.lower():
             reply = f"{original_clause} ({c['full_name']})"
+        if c.get("email") and sum(o["full_name"].lower() == c["full_name"].lower() for o in candidates) > 1:
+            reply = f"{reply} ({c['email']})"  # two guests share the name, so only the address tells them apart
         options.append({
             "client_id": c["client_id"],
             "label": c["full_name"],
@@ -2146,6 +2357,42 @@ def _build_disambiguation(original_clause: str, candidates: List[Dict[str, Any]]
     }
 
 
+_NEGATION = (
+    r"\b(?:not|never|no longer|cannot|without|refused|refuses|declined|denied|yet to|still (?:needs?|has|have) to|"
+    r"(?:is|are|was|were|has|have|had|did|does|do|wo|ca|ai)n'?t)\b"
+)
+
+
+def _denies(lo: str, words: str) -> bool:
+    """True when a message says something did not happen: "hasn't paid", "did not sign", "clearance denied"."""
+    said = rf"(?:{words})"
+    return bool(re.search(rf"{_NEGATION}[^.;,:]{{0,40}}\b{said}|\b{said}\w*[^.;,:]{{0,25}}\b(?:refused|declined|denied|bounced)\b", lo))
+
+
+def _compliance_state(lo: str, done: str, undone: str) -> Optional[bool]:
+    """Whether a message says a waiver or clearance is done. None when it says neither, so nobody is marked by a guess."""
+    if _denies(lo, rf"{done}|{undone}|waiver|clear") or re.search(rf"\b(?:uncheck|unmark|pending|missing|incomplete|{undone})\b", lo):
+        return False
+    return True if re.search(rf"\b(?:{done})\b|^(?:please\s+)?(?:mark|check|tick)\b", lo) else None
+
+
+def _iso_today_as_word(text: str) -> str:
+    """Dates were already spelled out for the write tools; "today's list" is a place, not a date."""
+    return text.replace(office_today().isoformat(), "today")
+
+
+def _ask_for(prompt: str, options: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+    return {"disambiguation": {"reason": "missing_field", "prompt": prompt, "options": options or []}}
+
+
+def _retreat_options(clause: str, db: Session) -> List[Dict[str, str]]:
+    from backend.models import SanctuaryCohort
+    return [
+        {"label": c.title, "subtitle": c.dates or "", "reply_text": f"{clause.rstrip(' .?')} for {c.slug}"}
+        for c in db.query(SanctuaryCohort).order_by(SanctuaryCohort.id).limit(6)
+    ]
+
+
 def _parse_single_clause(
     clause: str,
     db: Session,
@@ -2155,7 +2402,9 @@ def _parse_single_clause(
 ) -> Optional[Dict[str, Any]]:
     cl = clause.strip()
     lo = cl.lower()
+    raw_lo = _iso_today_as_word(lo)
     slug = resolve_cohort_slug(cl, db=db, default=shared_slug)
+    is_question = cl.endswith("?") or bool(re.match(r"(?:is|are|has|have|did|does|do|what|when|which|who|how|why)\b", lo))
 
     def _resolve_target_guest() -> Dict[str, Any]:
         res = resolve_guest_candidates(cl, db, guest_context=guest_context)
@@ -2163,7 +2412,19 @@ def _parse_single_clause(
             return {"status": "matched", **shared_guest}
         return res
 
+    def _ask_retreat(doing: str) -> Dict[str, Any]:
+        return _ask_for(f"Which retreat should I {doing}?", _retreat_options(cl, db))
+
     # 1. UI Navigation, Tabs, Lenses, Modals & Guest Drawer (Tier A)
+    if re.search(r"\btoday(?:'s)?\s+(?:tab|list|view)\b|\b(?:what|who)\b.*\bneeds? (?:me|attention|doing)\b|\bwhat(?:'s| is) due\b", raw_lo):
+        return {
+            "tool_name": "crm_ui_command",
+            "tier": ToolTier.TIER_A_READ_NAV,
+            "low_risk": True,
+            "title": "Open Today",
+            "fields": {"route": "/portal/crm", "crm_tab": "today", "title": "Open Today"},
+        }
+
     for route, kws in [
         ("/portal/drafts", ["open drafts", "go to drafts", "review queue", "open review queue", "show drafts"]),
         ("/portal/calendar", ["open calendar", "go to calendar", "show calendar"]),
@@ -2250,7 +2511,9 @@ def _parse_single_clause(
         re.search(r"\b(how much|what(?:'s| is))\b.*\b(owe|balance|paid|remaining)\b", lo)
         or re.search(r"\b(is|check)\b.*\bready\b", lo)
         or lo.startswith("status on ")
-    ) and not any(k in lo for k in ["settle", "record", "log", "pay ", "paid "]):
+        # "Has Elena paid?" and "is her waiver signed?" ask; they must not record a payment or sign a waiver.
+        or (is_question and re.search(r"\b(paid|pay|deposit|waiver|cleared|clearance|flight|owes?|balance)\b", lo))
+    ) and not re.search(r"\b(?:settle|record|log)\b", lo) and (is_question or not re.search(r"\bpa(?:y|id)\s", lo)):
         g = _resolve_target_guest()
         if g["status"] == "ambiguous":
             return {"disambiguation": _build_disambiguation(cl, g["candidates"])}
@@ -2293,48 +2556,63 @@ def _parse_single_clause(
 
     if "merge" in lo and any(k in lo for k in ["duplicate", "profile", "client", "guest", "into"]):
         m_pair = re.search(r"merge\s+(.+?)\s+(?:into|with)\s+(.+)$", cl, re.IGNORECASE)
-        fields: Dict[str, Any] = {}
-        if m_pair:
-            dup_res = resolve_guest_candidates(m_pair.group(1), db)
-            pri_res = resolve_guest_candidates(m_pair.group(2), db)
-            if pri_res["client"] and dup_res["client"]:
-                fields["primary_client_id"] = pri_res["client"].id
-                fields["primary_name"] = pri_res["client"].full_name
-                fields["duplicate_client_id"] = dup_res["client"].id
-                fields["duplicate_name"] = dup_res["client"].full_name
-        return {"tool_name": "merge_duplicate_clients", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": "Merge Duplicate Profiles", "fields": fields}
+        ids = [_exact_guest_id(m_pair.group(i), db) for i in (1, 2)] if m_pair else []
+        if len(ids) != 2 or not all(ids) or ids[0] == ids[1]:
+            # A merge cannot be undone, so a partial or shared name opens the side-by-side comparison instead.
+            return {
+                "tool_name": "crm_ui_command",
+                "tier": ToolTier.TIER_A_READ_NAV,
+                "low_risk": True,
+                "title": "Open Duplicates",
+                "fields": {"route": "/portal/crm", "open_modal": "duplicates", "title": "Compare Duplicates Side by Side"},
+            }
+        from backend.sidecar.models import CRMClient
+        by_id = {c.id: c for c in db.query(CRMClient).filter(CRMClient.id.in_(ids))}
+        fields: Dict[str, Any] = {
+            "primary_client_id": ids[1],
+            "primary_name": by_id[ids[1]].full_name,
+            "duplicate_client_id": ids[0],
+            "duplicate_name": by_id[ids[0]].full_name,
+        }
+        return {"tool_name": "merge_duplicate_clients", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": f"Merge {fields['duplicate_name']} into {fields['primary_name']}", "fields": fields}
 
     # 5. Cohort Readiness / Chasers / Waitlist / Roommates
     if any(k in lo for k in ["readiness", "cohort ready", "missing items"]) and "chaser" not in lo and "stage" not in lo:
+        if not slug:
+            return _ask_retreat("check")
         return {
             "tool_name": "check_cohort_readiness",
             "tier": ToolTier.TIER_A_READ_NAV,
             "low_risk": True,
-            "title": f"Cohort Readiness ({slug or 'puerto-vallarta-2027'})",
-            "fields": {"sanctuary_slug": slug or "puerto-vallarta-2027"},
+            "title": f"Cohort Readiness ({slug})",
+            "fields": {"sanctuary_slug": slug},
         }
 
     if any(k in lo for k in ["chaser", "chase missing", "t-60", "t-30", "t-14", "t-7", "t60", "t30", "t14", "t7"]):
         ms_m = re.search(r"\bt[\-\s]?(60|30|14|7)\b", lo)
         milestone = f"T-{ms_m.group(1)}" if ms_m else "T-30"
+        if not slug:
+            return _ask_retreat("write reminders for")
         return {
             "tool_name": "stage_cohort_chasers",
             "tier": ToolTier.TIER_C_EXTERNAL_DRAFT,
             "low_risk": False,
-            "title": f"Stage {milestone} Chasers ({slug or 'puerto-vallarta-2027'})",
-            "fields": {"sanctuary_slug": slug or "puerto-vallarta-2027", "milestone": milestone},
+            "title": f"Stage {milestone} Chasers ({slug})",
+            "fields": {"sanctuary_slug": slug, "milestone": milestone},
         }
 
     if ("promote" in lo and "waitlist" in lo) or any(k in lo for k in ["promote waitlist", "promote top waitlist", "waitlist guest", "48h hold", "48-hour hold", "72h hold", "72-hour hold", "promote from waitlist"]):
         hold_m = re.search(r"\b(\d{2,3})\s*(?:h|hr|hrs|hour|hours|\-hour)\b", lo)
         hold_hours = max(12, min(168, int(hold_m.group(1)))) if hold_m else 48
-        fields: Dict[str, Any] = {"sanctuary_slug": slug or "puerto-vallarta-2027", "hold_hours": hold_hours}
+        fields: Dict[str, Any] = {"sanctuary_slug": slug, "hold_hours": hold_hours}
         g = _resolve_target_guest()
         if g["status"] == "matched" and g.get("trip"):
             fields["trip_id"] = g["trip"].id
             fields["client_name"] = g["client"].full_name
             if g["trip"].sanctuary_slug:
                 fields["sanctuary_slug"] = g["trip"].sanctuary_slug
+        if not fields["sanctuary_slug"]:
+            return _ask_retreat("promote someone on")
         return {
             "tool_name": "promote_waitlist_guest",
             "tier": ToolTier.TIER_B_CRM_WRITE,
@@ -2346,12 +2624,15 @@ def _parse_single_clause(
     if ("pair" in lo and "roommate" in lo) or re.search(r"\bpair\s+\S+.*\b(?:and|with)\b", lo):
         m_pair = re.search(r"pair\s+(.+?)\s+(?:and|with)\s+(.+?)(?:\s+(?:with|in|for|as|50/50|split|roommate)|$)", cl, re.IGNORECASE)
         fields = {
-            "sanctuary_slug": slug or "puerto-vallarta-2027",
+            "sanctuary_slug": slug,
             "split_folio_evenly": ("50/50" in lo or "split" in lo or "half" in lo),
         }
         if m_pair:
             ga = resolve_guest_candidates(m_pair.group(1), db)
             gb = resolve_guest_candidates(m_pair.group(2), db)
+            for res in (ga, gb):
+                if res["status"] == "ambiguous":
+                    return {"disambiguation": _build_disambiguation(cl, res["candidates"])}
             if ga["client"]:
                 fields["guest_a"] = ga["client"].full_name
                 if ga["trip"]:
@@ -2363,12 +2644,14 @@ def _parse_single_clause(
         return {"tool_name": "pair_roommates", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": "Pair Solo Roommates", "fields": fields}
 
     if any(k in lo for k in ["roommate match", "solo roommate", "find roommate", "seeking roommate", "who wants a roommate"]):
+        if not slug:
+            return _ask_retreat("look for roommates on")
         return {
             "tool_name": "find_roommate_matches",
             "tier": ToolTier.TIER_A_READ_NAV,
             "low_risk": True,
-            "title": f"Find Roommate Matches ({slug or 'puerto-vallarta-2027'})",
-            "fields": {"sanctuary_slug": slug or "puerto-vallarta-2027"},
+            "title": f"Find Roommate Matches ({slug})",
+            "fields": {"sanctuary_slug": slug},
         }
 
     # 6. Dynamic Cohort Create / Update
@@ -2386,21 +2669,29 @@ def _parse_single_clause(
         fields = {
             "slug": c_slug,
             "title": c_title,
-            "destination": c_title,
-            "capacity_limit": int(cap_m.group(1)) if cap_m else 12,
-            "dates": " to ".join(dates[:2]) if dates else "Dates TBA",
+            **({"destination": c_title} if is_create else {}),
+            **({"capacity_limit": int(cap_m.group(1))} if cap_m else {}),
+            **({"dates": " to ".join(dates[:2])} if dates else {}),
         }
+        if is_create and not dates:
+            return _ask_for(f"What are the dates of {c_title}? Repeat the request with them, such as 2027-04-10 to 2027-04-15.")
         return {"tool_name": "upsert_cohort", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": f"Upsert Cohort: {c_title}", "fields": fields}
 
     # 7. Bulk Trip Ops
     if "bulk" in lo or "everyone in" in lo or "all guests in" in lo or ("broadcast" in lo and any(k in lo for k in ["group", "cohort", "all", "bulk", "stage"])):
+        if not slug:
+            return _ask_retreat("do that for")
         if "broadcast" in lo or "message all" in lo or "email all" in lo:
+            said = re.search(r":\s*(.+)$|\b(?:saying|that says|to say|that)\s+(.+)$", cl, re.IGNORECASE)
+            message = next((g.strip(" '\"") for g in said.groups() if g), "") if said else ""
+            if not message:
+                return _ask_for("What should the message say? Put it after a colon, such as 'broadcast to everyone in Bali: dinner moves to 7'.")
             return {
                 "tool_name": "bulk_trip_action",
                 "tier": ToolTier.TIER_C_EXTERNAL_DRAFT,
                 "low_risk": False,
-                "title": f"Stage Group Broadcast ({slug or 'All'})",
-                "fields": {"action": "stage_broadcast", "sanctuary_slug": slug, "message": cl},
+                "title": f"Stage Group Broadcast ({slug})",
+                "fields": {"action": "stage_broadcast", "sanctuary_slug": slug, "message": message},
             }
         host = _extract_host(cl)
         if host and ("assign" in lo or "host" in lo):
@@ -2408,7 +2699,7 @@ def _parse_single_clause(
                 "tool_name": "bulk_trip_action",
                 "tier": ToolTier.TIER_B_CRM_WRITE,
                 "low_risk": False,
-                "title": f"Bulk Assign Host: {host}",
+                "title": f"Assign {host} to everyone in {slug}",
                 "fields": {"action": "assign_host", "sanctuary_slug": slug, "value": host},
             }
         for st in ("CONFIRMED", "DEPOSIT_PAID", "WAITLIST", "CANCELLED"):
@@ -2417,7 +2708,7 @@ def _parse_single_clause(
                     "tool_name": "bulk_trip_action",
                     "tier": ToolTier.TIER_B_CRM_WRITE,
                     "low_risk": False,
-                    "title": f"Bulk Update Status: {st}",
+                    "title": f"Set everyone in {slug} to {st}",
                     "fields": {"action": "update_status", "sanctuary_slug": slug, "value": st},
                 }
 
@@ -2434,12 +2725,18 @@ def _parse_single_clause(
 
     # 9. Commissions
     if "commission" in lo:
-        amt, _ = _extract_money_and_currency(cl)
         vax_m = re.search(r"\b(\d{7,10})\b", lo)
-        status = "PAID" if "paid" in lo else ("INVOICED" if "invoiced" in lo else "EXPECTED")
+        amt, _ = _extract_money_and_currency(cl.replace(vax_m[1], "") if vax_m else cl)  # a VAX number is not an amount
+        unpaid = "unpaid" in lo or _denies(lo, "paid|received")
+        status = None if unpaid else "PAID" if "paid" in lo else ("INVOICED" if "invoiced" in lo else ("EXPECTED" if "expected" in lo else None))
         sup = "Funjet Vacations" if "funjet" in lo else ("Apple Vacations" if "apple" in lo else ("Travel Impressions" if "travel impressions" in lo else "ALGV / VAX VacationAccess"))
         g = _resolve_target_guest()
-        fields = {"supplier_name": sup, "status": status, "sanctuary_slug": slug or "puerto-vallarta-2027"}
+        if g["status"] == "ambiguous":
+            return {"disambiguation": _build_disambiguation(cl, g["candidates"])}
+        if g["status"] != "matched" and not vax_m:
+            return _ask_for("Which guest or VAX reservation number is this commission for?")
+        # No status unless one was said: "commission $900 for Elena" must not turn a paid entry back to expected.
+        fields = {"supplier_name": sup, "sanctuary_slug": slug, **({"status": status} if status else {})}
         if amt is not None:
             fields["expected_commission"] = amt
         if vax_m:
@@ -2449,7 +2746,7 @@ def _parse_single_clause(
             fields["client_name"] = g["client"].full_name
             if g["trip"]:
                 fields["trip_id"] = g["trip"].id
-        return {"tool_name": "upsert_commission", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": f"Commission ({status}) — {sup}", "fields": fields}
+        return {"tool_name": "upsert_commission", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": f"Commission{f' ({status})' if status else ''} — {fields.get('client_name') or sup}", "fields": fields}
 
     # 10. Advisor Tasks
     if (
@@ -2483,11 +2780,16 @@ def _parse_single_clause(
             fields["status"] = "DONE"
         if "snooze" in lo:
             fields["status"] = "SNOOZED"
-            fields["due_date"] = _extract_iso_date(cl) or (datetime.now(timezone.utc).date() + timedelta(days=3)).isoformat()
+            fields["due_date"] = _extract_iso_date(cl) or (office_today() + timedelta(days=3)).isoformat()
         host = _extract_host(cl)
         if host:
             fields["assigned_to"] = host
-        return {"tool_name": "update_advisor_task", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": True, "title": "Update Advisor Task", "fields": fields}
+        task, _ = _find_open_task({**fields, "query": cl}, db)
+        if task:
+            fields["task_id"] = task.id
+        else:
+            fields["query"] = cl
+        return {"tool_name": "update_advisor_task", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": True, "title": f"Update Task{f': {task.title[:60]}' if task else ''}", "fields": fields}
 
     if re.search(r"\b(add|create|new|remind|schedule)\b.*\b(task|follow[\-\s]?up|reminder|to[\-\s]?do)\b", lo) or lo.startswith("remind me"):
         g = _resolve_target_guest()
@@ -2496,7 +2798,8 @@ def _parse_single_clause(
         due = _extract_iso_date(cl)
         host = _extract_host(cl) or "Kareena Islam"
         prio = "HIGH" if ("urgent" in lo or "high" in lo) else "NORMAL"
-        task_title = re.sub(r"^(?:add|create|new)\s+(?:a\s+)?(?:advisor\s+)?(?:task|reminder|follow[\-\s]?up)\s*(?:to\s*)?", "", cl, flags=re.IGNORECASE).strip() or cl
+        task_title = re.sub(r"^(?:add|create|new)\s+(?:a\s+)?(?:advisor\s+)?(?:task|reminder|follow[\-\s]?up)\s*(?:to\s*)?", "", cl, flags=re.IGNORECASE).strip()
+        task_title = re.sub(r"\s*\b(?:(?:on|by|before|for)\s+)?\d{4}-\d{2}-\d{2}\b", "", task_title).strip(" ,.") or cl  # it is the due date
         fields = {"title": task_title[:140], "due_date": due, "assigned_to": host, "priority": prio}
         if g["status"] == "matched":
             fields["client_id"] = g["client"].id
@@ -2543,20 +2846,25 @@ def _parse_single_clause(
 
     # 11c. Quick-Book Guest into a Cohort (create_trip)
     if (re.search(r"\bbook\s+\S+.*\b(into|for|to)\b", lo) or re.search(r"\b(add|create)\s+(?:a\s+)?(?:new\s+)?(trip|reservation)\b", lo)) and "modal" not in lo:
+        if not slug:
+            return _ask_retreat("book them on")
+        nm = re.search(r"\b(?:[Bb]ook|[Ff]or)\s+([A-Z\u00C0-\u024F][a-zA-Z\u00C0-\u024F'\-]+(?:\s+[A-Z\u00C0-\u024F][a-zA-Z\u00C0-\u024F'\-]+){1,2})", cl)
+        full_name = nm.group(1).strip() if nm else ""
         g = _resolve_target_guest()
-        if g["status"] == "ambiguous":
+        if g["status"] == "matched" and full_name and g["candidates"] and g["candidates"][0]["score"] < _FULL_NAME_SCORE:
+            g = {"status": "not_found"}  # "Elena Rossi" is not the Elena Smith on file.
+        if g["status"] == "ambiguous" and not full_name:
             return {"disambiguation": _build_disambiguation(cl, g["candidates"])}
         amt, _ = _extract_money_and_currency(cl)
-        trip_fields: Dict[str, Any] = {
-            "sanctuary_slug": slug or "puerto-vallarta-2027",
-        }
+        trip_fields: Dict[str, Any] = {"sanctuary_slug": slug}
         if g["status"] == "matched":
             trip_fields["client_id"] = g["client"].id
             trip_fields["client_name"] = g["client"].full_name
-        else:
-            nm = re.search(r"\b(?:book|for)\s+([A-Z\u00C0-\u024F][a-zA-Z\u00C0-\u024F'\-]+(?:\s+[A-Z\u00C0-\u024F][a-zA-Z\u00C0-\u024F'\-]+){1,2})", cl)
-            if nm:
-                trip_fields["client_name"] = nm.group(1).strip()
+        elif full_name:
+            trip_fields["client_name"] = full_name
+            email_m = re.search(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", cl)
+            if email_m:
+                trip_fields["email"] = email_m.group(0).lower()
         if amt is not None:
             trip_fields["total_investment"] = amt
         for tier in [
@@ -2571,12 +2879,25 @@ def _parse_single_clause(
             if tier.lower() in lo:
                 trip_fields["room_tier"] = tier
                 break
-        if trip_fields.get("client_id") or trip_fields.get("client_name"):
+        if trip_fields.get("client_name"):
+            cohort = _cohort_row(slug, db)
+            if amt is None:
+                listed = _tier_price(cohort, trip_fields.get("room_tier") or "")
+                if listed is None:
+                    return _ask_for(
+                        f"What is the total price for {trip_fields['client_name']}'s booking? The room, if you know it, helps too.",
+                        [
+                            {"label": f"{t['name']} (${price:,.0f})", "reply_text": f"{cl.rstrip(' .')} {t['name']} ${price:,.0f}"}
+                            for t in ((cohort.room_tiers if cohort else None) or [])
+                            if isinstance(t, dict) and t.get("name") and (price := _tier_price(cohort, str(t["name"])))
+                        ],
+                    )
+                trip_fields["total_investment"] = listed
             return {
                 "tool_name": "create_trip",
                 "tier": ToolTier.TIER_B_CRM_WRITE,
                 "low_risk": False,
-                "title": f"Book Trip — {trip_fields.get('client_name', 'Guest')}",
+                "title": f"Book {trip_fields['client_name']} on {slug} (${trip_fields['total_investment']:,.0f})",
                 "fields": trip_fields,
             }
 
@@ -2627,7 +2948,7 @@ def _parse_single_clause(
         }
 
     # 13. Compliance Toggle (Waiver / Medical Clearance)
-    if any(k in lo for k in ["waiver", "medical clear", "clinical clear", "health clear"]):
+    if any(k in lo for k in ["waiver", "medical clear", "medically clear", "clinical clear", "clinically clear", "health clear", "medical not clear"]):
         g = _resolve_target_guest()
         if g["status"] == "ambiguous":
             return {"disambiguation": _build_disambiguation(cl, g["candidates"])}
@@ -2636,10 +2957,35 @@ def _parse_single_clause(
             if g["trip"]:
                 fields["trip_id"] = g["trip"].id
             if "waiver" in lo:
-                fields["waiver_signed"] = not any(neg in lo for neg in ["unsigned", "not signed", "uncheck", "pending"])
-            if "medical" in lo or "clinical" in lo or "health" in lo:
-                fields["medical_cleared"] = not any(neg in lo for neg in ["not cleared", "pending", "uncheck"])
-            return {"tool_name": "toggle_client_compliance", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": f"Compliance — {g['client'].full_name}", "fields": fields}
+                fields["waiver_signed"] = _compliance_state(lo, "signed|completed?|received|done", "unsigned")
+            if any(k in lo for k in ("medical", "clinical", "health")):
+                fields["medical_cleared"] = _compliance_state(lo, "cleared?|clearance (?:granted|approved|received|given|done)", "uncleared")
+            states = {k: fields[k] for k in ("waiver_signed", "medical_cleared") if k in fields}
+            name = g["client"].full_name
+            if None in states.values() or (len(states) == 2 and False in states.values()):
+                return _ask_for(
+                    f"What should I record for **{name}**?",
+                    [
+                        option
+                        for key, options in (
+                            ("waiver_signed", (("Waiver signed", f"Mark {name} waiver signed"), ("Waiver not signed", f"Mark {name} waiver not signed"))),
+                            ("medical_cleared", (("Medically cleared", f"Mark {name} medical cleared"), ("Not medically cleared", f"Mark {name} medical not cleared"))),
+                        )
+                        if key in states
+                        for option in ({"label": label, "reply_text": reply} for label, reply in options)
+                    ],
+                )
+            labels = {
+                ("waiver_signed", True): "waiver signed", ("waiver_signed", False): "waiver NOT signed",
+                ("medical_cleared", True): "medically cleared", ("medical_cleared", False): "NOT medically cleared",
+            }
+            return {
+                "tool_name": "toggle_client_compliance",
+                "tier": ToolTier.TIER_B_CRM_WRITE,
+                "low_risk": False,
+                "title": f"Mark {' and '.join(labels[item] for item in states.items())} — {name}",
+                "fields": fields,
+            }
 
     # 14. Log Activity (Call / WhatsApp / Note)
     if re.search(r"\blog\b.*\b(call|whatsapp|note|activity|conversation)\b", lo) or lo.startswith("note on ") or lo.startswith("add note"):
@@ -2661,10 +3007,26 @@ def _parse_single_clause(
     if (
         any(k in lo for k in ["record payment", "record a payment", "log payment", "log a payment", "log deposit", "log a deposit", "record deposit", "paid ", "settle balance", "settle remaining", "pay balance", "paid in full"])
         or re.search(r"\breceived\s+\$?\d", lo)
+        or (not is_question and re.search(r"\b(?:record|log|enter|add)\b.{0,30}\b(?:payment|deposit)\b", lo))
     ):
         g = _resolve_target_guest()
+        if g["status"] == "not_found" and not is_question:
+            return _ask_for("I can't find that guest in the CRM, so nothing was recorded. Which guest is this payment for?")
         if g["status"] == "ambiguous":
             return {"disambiguation": _build_disambiguation(cl, g["candidates"])}
+        if g["status"] == "matched" and _denies(lo, "pay|paid|payment|deposit|received?|record|log|settled?"):
+            # "Hasn't paid $500" reports a debt. Recording it as money received would hide what the guest owes.
+            return {
+                "tool_name": "query_guest_summary",
+                "tier": ToolTier.TIER_A_READ_NAV,
+                "low_risk": True,
+                "title": f"Summary — {g['client'].full_name}",
+                "fields": {
+                    "client_id": g["client"].id,
+                    "client_name": g["client"].full_name,
+                    "trip_id": g["trip"].id if g["trip"] else None,
+                },
+            }
         if g["status"] == "matched":
             settle = any(k in lo for k in ["settle", "remaining balance", "paid in full", "full balance"])
             amt, cur = _extract_money_and_currency(cl)
@@ -2685,17 +3047,15 @@ def _parse_single_clause(
                     method = m_label
                     break
             if not settle and amt is None:
-                return {
-                    "disambiguation": {
-                        "reason": "missing_field",
-                        "prompt": f"What payment amount should I record for **{g['client'].full_name}**?",
-                        "options": [
-                            {"label": "Settle remaining balance", "reply_text": f"Settle remaining balance for {g['client'].full_name}"},
-                            {"label": "Record $1,500 USD", "reply_text": f"Record payment of $1,500 for {g['client'].full_name}"},
-                            {"label": "Record $2,450 USD", "reply_text": f"Record payment of $2,450 for {g['client'].full_name}"},
-                        ],
-                    }
-                }
+                trip = g.get("trip")
+                paid = compute_trip_paid(trip) if trip else 0.0
+                balance = round(float(trip.total_investment or 0.0) - paid, 2) if trip else 0.0
+                options = []
+                if balance > 0:
+                    options.append({"label": f"Settle remaining balance (${balance:,.2f})", "reply_text": f"Settle remaining balance for {g['client'].full_name}"})
+                if trip and paid <= 0 < float(trip.deposit_amount or 0.0) < balance:
+                    options.append({"label": f"Record the ${trip.deposit_amount:,.2f} deposit", "reply_text": f"Record payment of ${trip.deposit_amount:,.2f} for {g['client'].full_name}"})
+                return _ask_for(f"What payment amount should I record for **{g['client'].full_name}**?", options)
             pay_fields: Dict[str, Any] = {
                 "client_id": g["client"].id,
                 "client_name": g["client"].full_name,
@@ -2710,7 +3070,7 @@ def _parse_single_clause(
                 "tool_name": "record_payment",
                 "tier": ToolTier.TIER_B_CRM_WRITE,
                 "low_risk": False,
-                "title": f"Payment — {g['client'].full_name}",
+                "title": f"{'Settle balance' if settle else f'Record {amt:,.2f} {cur}'} — {g['client'].full_name}",
                 "fields": pay_fields,
             }
 
@@ -2792,6 +3152,17 @@ def _parse_single_clause(
                         break
             if len(fields) > 3 or (len(fields) > 2 and "trip_id" not in fields):
                 return {"tool_name": "update_trip", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": f"Update Trip — {g['client'].full_name}", "fields": fields}
+            if is_question:
+                return None
+            cohort = _cohort_row(g["trip"].sanctuary_slug or "", db) if g["trip"] else None
+            rooms = [str(t["name"]) for t in (cohort.room_tiers if cohort else None) or [] if isinstance(t, dict) and t.get("name")]
+            named = next((room for room in rooms if room.lower() in lo), None)
+            if named:
+                return {"tool_name": "update_trip", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": f"Update Trip — {g['client'].full_name}", "fields": {**fields, "room_tier": named}}
+            return _ask_for(
+                f"What should I change on **{g['client'].full_name}**'s trip? Name the room, retreat, flight, host or status.",
+                [{"label": room, "reply_text": f"Change room for {g['client'].full_name} to {room}"} for room in rooms[:5]],
+            )
 
     return None
 
@@ -2817,13 +3188,18 @@ def execute_universal_action(
 
     try:
         result = tool.handler(dict(fields), db, principal)
+        if not result.get("success"):
+            result.setdefault("summary", result.get("error"))
         result.setdefault("tool_name", tool_name)
         result.setdefault("safety_tier", tool.tier.value)
         return result
+    except HTTPException as exc:  # A CRM rule refused it; the reason is written for the advisor.
+        db.rollback()
+        return {**_failure(str(exc.detail)), "tool_name": tool_name}
     except Exception as exc:
         db.rollback()
         logger.error(f"Universal tool error ({tool_name}): {exc}", exc_info=True)
-        return {"success": False, "tool_name": tool_name, "error": str(exc)}
+        return {**_failure(str(exc)), "tool_name": tool_name}
 
 
 def execute_action_chain(
@@ -2852,8 +3228,10 @@ def execute_action_chain(
         if res.get("target_url"):
             target_url = res["target_url"]
 
+    errors = [r["error"] for r in results if not r.get("success") and r.get("error")]
     return {
         "success": all_ok,
+        **({"error": " ".join(errors)} if errors else {}),
         "entity_type": results[-1].get("entity_type") if results else "crm",
         "record_id": results[-1].get("record_id") if results else None,
         "title": f"Executed {len(results)} Actions" if len(results) > 1 else (results[0].get("title") if results else "Executed Action"),
@@ -2884,10 +3262,12 @@ def plan_universal_actions(
     shared_slug = resolve_cohort_slug(normalized, db=db, default=sanctuary_slug)
     shared_guest: Optional[Dict[str, Any]] = None
     planned_steps: List[Dict[str, Any]] = []
+    not_understood: List[str] = []
 
     for clause in clauses:
         parsed = _parse_single_clause(clause, db, shared_guest, shared_slug, guest_context)
         if not parsed:
+            not_understood.append(clause)
             continue
         if "disambiguation" in parsed:
             return {
@@ -2921,6 +3301,9 @@ def plan_universal_actions(
 
     if not planned_steps:
         return None
+
+    # A part of the request that no tool handles is named, so it is not taken as done.
+    skipped = "".join(f"\n\nNot done, because I did not understand it: \"{c}\"" for c in not_understood)
 
     tiers = {s["tier"] for s in planned_steps}
     all_tier_a = tiers == {ToolTier.TIER_A_READ_NAV}
@@ -2958,7 +3341,7 @@ def plan_universal_actions(
             "executed": True,
             "steps": planned_steps,
             "result": exec_res,
-            "response_text": exec_res["summary"],
+            "response_text": exec_res["summary"] + skipped,
             "form_fill_proposal": proposal,
         }
 
@@ -2968,11 +3351,11 @@ def plan_universal_actions(
             "handled": True,
             "normalized_message": normalized,
             "safety_tier": ToolTier.TIER_C_EXTERNAL_DRAFT.value,
-            "executed": True,
+            "executed": exec_res["success"],
             "steps": planned_steps,
             "result": exec_res,
-            "response_text": exec_res["summary"],
-            "form_fill_proposal": {
+            "response_text": exec_res["summary"] + skipped,
+            "form_fill_proposal": None if not exec_res["success"] else {
                 "form_type": "staged_draft_review",
                 "action_type": planned_steps[0]["tool_name"],
                 "form_title": exec_res["title"],
@@ -3006,11 +3389,11 @@ def plan_universal_actions(
             "handled": True,
             "normalized_message": normalized,
             "safety_tier": ToolTier.TIER_B_CRM_WRITE.value,
-            "executed": True,
+            "executed": exec_res["success"],
             "steps": serialized_steps,
             "result": exec_res,
-            "response_text": exec_res["summary"],
-            "form_fill_proposal": {
+            "response_text": exec_res["summary"] + skipped,
+            "form_fill_proposal": None if not exec_res["success"] else {
                 "form_type": "universal_action_chain" if len(serialized_steps) > 1 else serialized_steps[0]["tool_name"],
                 "action_type": "universal_action_chain" if len(serialized_steps) > 1 else serialized_steps[0]["tool_name"],
                 "form_title": exec_res["title"],
@@ -3036,7 +3419,7 @@ def plan_universal_actions(
     summary_text = (
         f"Ready to apply **{len(serialized_steps)} action(s)**:\n"
         + "\n".join(step_lines)
-        + "\n\nClick **Approve & Run** (or say *“confirm”*) to apply."
+        + "\n\nNothing is saved until you press **Approve**."
     )
     return {
         "handled": True,
@@ -3044,7 +3427,7 @@ def plan_universal_actions(
         "safety_tier": ToolTier.TIER_B_CRM_WRITE.value,
         "executed": False,
         "steps": serialized_steps,
-        "response_text": summary_text,
+        "response_text": summary_text + skipped,
         "form_fill_proposal": {
             "form_type": "universal_action_chain" if len(serialized_steps) > 1 else serialized_steps[0]["tool_name"],
             "action_type": "universal_action_chain" if len(serialized_steps) > 1 else serialized_steps[0]["tool_name"],

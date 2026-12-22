@@ -54,80 +54,6 @@ interface PaletteItem {
   action: () => void;
 }
 
-const DEFAULT_GUESTS: Array<{
-  name: string;
-  email: string;
-  flight: string;
-  sanctuary: string;
-  room: string;
-  status: string;
-}> = [
-  {
-    name: "Lady Elena Vance",
-    email: "elena.vance@vanceholdings.co.uk",
-    flight: "BA 2157",
-    sanctuary: "Nosara Coastal Sanctuary",
-    room: "Master Ocean Canopy Villa 1A",
-    status: "Confirmed",
-  },
-  {
-    name: "Marcus Thorne",
-    email: "marcus.thorne@thornecap.com",
-    flight: "AA 1042",
-    sanctuary: "Amalfi Coast Sanctuary",
-    room: "Cliffside Sunset Pavilion 2B",
-    status: "Confirmed",
-  },
-  {
-    name: "Sofia Chen",
-    email: "sofia.chen@novabiowellness.com",
-    flight: "SQ 942",
-    sanctuary: "Sacred Springs Sanctuary, Bali",
-    room: "Oceanfront Villa Suite 3A",
-    status: "Confirmed",
-  },
-  {
-    name: "Dr. Julian Sterling",
-    email: "j.sterling@harborfunctional.org",
-    flight: "UA 1482",
-    sanctuary: "Nosara Coastal Sanctuary",
-    room: "Garden Canopy Suite 4A",
-    status: "Deposit Paid",
-  },
-  {
-    name: "Claire Delacroix",
-    email: "claire@delacroixdesign.fr",
-    flight: "AF 482",
-    sanctuary: "Amalfi Coast Sanctuary",
-    room: "Cliffside Sunset Pavilion 1B",
-    status: "Confirmed",
-  },
-  {
-    name: "David & Rachel Kim",
-    email: "david.kim@kimcapital.com",
-    flight: "DL 1892",
-    sanctuary: "Sacred Springs Sanctuary, Bali",
-    room: "Master Sanctuary Villa 5B",
-    status: "Confirmed",
-  },
-  {
-    name: "Frank Lucas",
-    email: "frank.lucas@lucastech.com",
-    flight: "UA 842",
-    sanctuary: "Puerto Vallarta Sanctuary",
-    room: "Oceanfront Villa Suite 2A",
-    status: "Deposit Paid",
-  },
-  {
-    name: "Sarah Jenkins",
-    email: "sarah.jenkins@zenithmedia.com",
-    flight: "BA 2159",
-    sanctuary: "Nosara Coastal Sanctuary",
-    room: "Oceanfront Villa Suite 1B",
-    status: "Confirmed",
-  },
-];
-
 export default function GlobalCommandPaletteModal({
   isOpen,
   onClose,
@@ -545,7 +471,7 @@ export default function GlobalCommandPaletteModal({
       {
         id: "ai-finance-buyout",
         title: "Calculate Villa Buyout Split Folio (14 Guests)",
-        subtitle: "Compute individual suite share, 30% deposit hold & 70% balance at 45 days",
+        subtitle: "Compute individual suite share, 30% deposit hold & 70% balance due 60 days before",
         mode: "executive_finance",
         icon: DollarSign,
         badge: "Finance",

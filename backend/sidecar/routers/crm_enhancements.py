@@ -33,10 +33,15 @@ from backend.dependencies.auth import get_current_admin, get_optional_admin
 from backend.models import ActionDraft, AuditEvent, SanctuaryCohort
 from backend.services.auth_service import AdminPrincipal, record_audit
 from backend.sidecar.services.crm_ledger import (
+    ADVISOR_SPLIT_PCT,
     CANCELLED_STATUSES,
+    EXPECTED_COMMISSION_PCT,
     compute_trip_net_paid,
     compute_trip_paid,
+    load_trip_for_update,
     refresh_client_totals,
+    serialized,
+    set_trip_total,
     slug_equals,
 )
 from backend.sidecar.services.guest_links import guest_portal_link
@@ -48,6 +53,7 @@ from backend.sidecar.services.guest_profile import (
     trim_activity_log,
 )
 from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
+from backend.sidecar.services import task_templates
 from backend.sidecar.models import (
     CRMAdvisorTask,
     CRMClient,
@@ -259,7 +265,7 @@ def _serialize_cohort(cohort: SanctuaryCohort, matching: List[CRMTrip], clients_
     total_balance = round(max(0.0, total_rev - total_paid), 2)
 
     readiness_scores = [compute_trip_readiness(t, clients_by_id.get(t.client_id))["readiness_score"] for t in active]
-    avg_readiness = round(sum(readiness_scores) / len(readiness_scores)) if readiness_scores else 100
+    avg_readiness = round(sum(readiness_scores) / len(readiness_scores)) if readiness_scores else 0
 
     cap = int(cohort.capacity_limit or 14)
     computed_remaining = max(0, cap - len(active))
@@ -420,7 +426,7 @@ def get_cohort_readiness(sanctuary_slug: str, db: Session = Depends(get_db)):
             "status": t.status,
             **r,
         })
-    avg_score = round(sum(x["readiness_score"] for x in rows) / len(rows)) if rows else 100
+    avg_score = round(sum(x["readiness_score"] for x in rows) / len(rows)) if rows else 0
     incomplete_count = sum(1 for x in rows if x["readiness_score"] < 100)
     return {
         "sanctuary_slug": sanctuary_slug,
@@ -542,12 +548,12 @@ class CommissionCreateRequest(BaseModel):
     vax_reservation_number: Optional[str] = None
     supplier_name: str = "ALGV / VAX VacationAccess"
     gross_booking_amount: float = Field(..., ge=0.0)
-    commission_rate_pct: float = Field(12.0, ge=0.0, le=50.0)
+    commission_rate_pct: float = Field(EXPECTED_COMMISSION_PCT, ge=0.0, le=50.0)
     expected_commission: Optional[float] = None
     received_commission: float = Field(0.0, ge=0.0)
     status: str = Field("EXPECTED", description="EXPECTED, INVOICED, PAID")
     host_advisor: str = "Kareena Islam"
-    advisor_split_pct: float = Field(70.0, ge=0.0, le=100.0)
+    advisor_split_pct: float = Field(ADVISOR_SPLIT_PCT, ge=0.0, le=100.0)
     supplier_deposit_due: Optional[str] = None
     rooming_list_due: Optional[str] = None
     final_supplier_payment_due: Optional[str] = None
@@ -559,6 +565,7 @@ class CommissionUpdateRequest(BaseModel):
     received_commission: Optional[float] = Field(None, ge=0.0)
     commission_rate_pct: Optional[float] = Field(None, ge=0.0, le=50.0)
     gross_booking_amount: Optional[float] = Field(None, ge=0.0)
+    expected_commission: Optional[float] = Field(None, ge=0.0, le=1_000_000.0)
     vax_reservation_number: Optional[str] = None
     host_advisor: Optional[str] = None
     advisor_split_pct: Optional[float] = Field(None, ge=0.0, le=100.0)
@@ -569,7 +576,7 @@ class CommissionUpdateRequest(BaseModel):
 
 
 def _serialize_commission(e: CRMCommissionEntry) -> Dict[str, Any]:
-    advisor_share = round(float(e.expected_commission or 0.0) * (float(e.advisor_split_pct or 70.0) / 100.0), 2)
+    advisor_share = round(float(e.expected_commission or 0.0) * (float(ADVISOR_SPLIT_PCT if e.advisor_split_pct is None else e.advisor_split_pct) / 100.0), 2)
     agency_share = round(max(0.0, float(e.expected_commission or 0.0) - advisor_share), 2)
     return {
         "id": e.id,
@@ -687,6 +694,8 @@ def update_crm_commission(
         raise HTTPException(status_code=404, detail="Commission ledger entry not found.")
 
     changes = payload.model_dump(exclude_unset=True)
+    if changes.get("expected_commission") is not None:
+        entry.expected_commission = round(changes["expected_commission"], 2)
     if "status" in changes and changes["status"]:
         st = str(changes["status"]).strip().upper()
         if st not in ("EXPECTED", "INVOICED", "PAID"):
@@ -709,7 +718,7 @@ def update_crm_commission(
         if field in changes and changes[field] is not None:
             setattr(entry, field, changes[field])
 
-    if "gross_booking_amount" in changes or "commission_rate_pct" in changes:
+    if changes.get("expected_commission") is None and ("gross_booking_amount" in changes or "commission_rate_pct" in changes):
         entry.expected_commission = round(
             float(entry.gross_booking_amount or 0.0) * (float(entry.commission_rate_pct or 0.0) / 100.0), 2
         )
@@ -885,8 +894,19 @@ def pair_cohort_roommates(
             status_code=422,
             detail=f"Both guests must belong to cohort '{sanctuary_slug}' to be paired as roommates.",
         )
-    if (t1.status or "").upper() in ("CANCELLED", "MEDICAL_FREEZE", "WAITLIST", "WAITLIST_PRIORITY") or (t2.status or "").upper() in ("CANCELLED", "MEDICAL_FREEZE", "WAITLIST", "WAITLIST_PRIORITY"):
+    not_pairable = CANCELLED_STATUSES | {"MEDICAL_FREEZE", "WAITLIST", "WAITLIST_PRIORITY"}
+    if any((t.status or "").upper() in not_pairable for t in (t1, t2)):
         raise HTTPException(status_code=422, detail="Cannot pair cancelled, waitlisted, or medical-hold reservations.")
+
+    combined = float(t1.total_investment or 0.0) + float(t2.total_investment or 0.0)
+    half = round(combined / 2.0, 2)
+    if payload.split_folio_evenly:
+        for t in (t1, t2):
+            if _compute_trip_paid(t) > half + 0.005:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{t.client_name} has already paid more than a half share of ${half:,.2f}. Pair them without splitting, or refund the difference first.",
+                )
 
     # Clear any stale previous roommate links to prevent 3-way phantom roommate corruption
     for current_t, new_partner_id in ((t1, t2.id), (t2, t1.id)):
@@ -910,12 +930,8 @@ def pair_cohort_roommates(
         t2.room_tier = payload.shared_room_tier
 
     if payload.split_folio_evenly:
-        combined = float(t1.total_investment or 0.0) + float(t2.total_investment or 0.0)
-        half = round(combined / 2.0, 2)
-        for t in (t1, t2):
-            t.total_investment = half
-            paid = _compute_trip_paid(t)
-            t.final_balance = round(max(0.0, half - paid), 2)
+        set_trip_total(t1, half)
+        set_trip_total(t2, round(combined - half, 2))
 
     if c1 and c2:
         c1.companion_id = c2.id
@@ -937,24 +953,28 @@ def pair_cohort_roommates(
         })
         t.activity_timeline = tl
 
-    draft = ActionDraft(
-        type="roommate_pair_confirmation",
-        guest_name=f"{t1.client_name} & {t2.client_name}",
-        recipient_email=f"{t1.client_email}, {t2.client_email}",
-        content=(
-            f"[SHARED SUITE ROOMMATE MATCH CONFIRMED]\n"
-            f"Hi {_safe_first_name(t1.client_name)} & {_safe_first_name(t2.client_name)},\n\n"
-            f"We're thrilled to introduce you both as suite roommates for {t1.title} ({t1.dates})!\n"
-            f"Suite Category: {t1.room_tier}\n"
-            f"Individual Share: ${t1.total_investment:,.2f} each\n\n"
-            f"Feel free to reply-all to say hello before we gather!\n"
-            f"Warmly,\nKareena & Armaan Islam • KAI Wellness Retreats"
-        ),
-        status="pending_review",
-        target_entity_type="crm_trips",
-        target_entity_id=t1.id,
-    )
-    db.add(draft)
+    # One letter each: a single letter to both would show each guest the other's email address.
+    drafts = [
+        ActionDraft(
+            type="roommate_pair_confirmation",
+            guest_name=t.client_name,
+            recipient_email=t.client_email,
+            content=(
+                f"[SHARED SUITE ROOMMATE MATCH CONFIRMED]\n"
+                f"Hi {_safe_first_name(t.client_name)},\n\n"
+                f"We're thrilled to share that {_safe_first_name(partner.client_name)} will be your suite roommate for {t.title} ({t.dates})!\n"
+                f"Suite Category: {t.room_tier}\n"
+                f"Your Share: ${t.total_investment:,.2f}\n\n"
+                f"Reply if you would like us to put you both in touch before we gather.\n"
+                f"Warmly,\nKareena & Armaan Islam • KAI Wellness Retreats"
+            ),
+            status="pending_review",
+            target_entity_type="crm_trips",
+            target_entity_id=t.id,
+        )
+        for t, partner in ((t1, t2), (t2, t1))
+    ]
+    db.add_all(drafts)
     db.flush()
 
     _safe_audit(
@@ -968,7 +988,8 @@ def pair_cohort_roommates(
         "paired": [t1.client_name, t2.client_name],
         "room_tier": t1.room_tier,
         "split_folio_evenly": payload.split_folio_evenly,
-        "draft_id": draft.id,
+        "draft_id": drafts[0].id,
+        "draft_ids": [d.id for d in drafts],
     }
 
 
@@ -1088,6 +1109,47 @@ def create_crm_task(
     db.commit()
     db.refresh(task)
     return {"success": True, "task": _serialize_task(task)}
+
+
+class ApplyTaskTemplateRequest(BaseModel):
+    template_id: str
+    task_keys: Optional[List[str]] = Field(None, description="Leave out to add every task in the checklist")
+
+
+@router.get("/trips/{trip_id}/task-templates")
+def preview_task_templates(trip_id: str, db: Session = Depends(get_db)):
+    """The team's checklists with the due dates they would get on this booking."""
+    trip = db.query(CRMTrip).filter(or_(CRMTrip.id == trip_id, CRMTrip.crm_trip_id == trip_id)).first()
+    if not trip:
+        raise HTTPException(status_code=404, detail="Booking not found.")
+    return {"trip_id": trip.id, "dates": trip.dates, "templates": task_templates.preview(db, trip)}
+
+
+@router.post("/trips/{trip_id}/task-templates")
+def apply_task_template(
+    trip_id: str,
+    payload: ApplyTaskTemplateRequest,
+    db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
+):
+    template = task_templates.get_template(payload.template_id)
+    if not template:
+        raise HTTPException(status_code=404, detail="Checklist not found.")
+    with serialized(db, f"task_templates:{trip_id}"):
+        trip = load_trip_for_update(db, trip_id)
+        if not trip:
+            raise HTTPException(status_code=404, detail="Booking not found.")
+        if (trip.status or "").upper() in CANCELLED_STATUSES:
+            raise HTTPException(status_code=409, detail=f"{trip.client_name}'s booking is cancelled.")
+        if not task_templates.has_dates(trip):
+            raise HTTPException(status_code=422, detail="Add the retreat dates to this booking first. The due dates are counted from them.")
+        added = task_templates.apply(db, trip, template, admin.full_name, payload.task_keys)
+        _safe_audit(
+            db, admin, "APPLY_TASK_TEMPLATE", "crm_trips", trip.id,
+            {"template": template.name, "client_name": trip.client_name, "tasks": [t.title for t in added]},
+        )
+        db.commit()
+    return {"success": True, "added": [_serialize_task(t) for t in added]}
 
 
 @router.patch("/tasks/{task_id}")

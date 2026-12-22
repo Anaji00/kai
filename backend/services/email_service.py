@@ -356,7 +356,7 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
     booking_data = {k: html.escape(v, quote=False) if isinstance(v, str) else v for k, v in booking_data.items()}
     ref = booking_data.get("reference_code", "KAI-XXXXX")
     retreat_title = retreat_info.get("title", booking_data.get("retreat_id", "Sanctuary Retreat"))
-    retreat_dates = retreat_info.get("dates", "January 28 – 31, 2027")
+    retreat_dates = retreat_info.get("dates", "Dates to be confirmed")
     guest_email = booking_data.get("email")
     guest_name = booking_data.get("full_name") or "Sanctuary Guest"
     phone = booking_data.get("phone", "Not provided")

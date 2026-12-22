@@ -403,7 +403,7 @@ function TripForm({ onClose, onSuccess, clients, cohorts, tripToEdit, preselecte
                 )}
                 <label className="block">
                   <span className={LABEL}>Dates</span>
-                  <input type="text" value={dates} onChange={(e) => setDates(e.target.value)} placeholder="Jan 28–31, 2027" className={FIELD} required />
+                  <input type="text" value={dates} onChange={(e) => setDates(e.target.value)} placeholder="Apr 1–5, 2027" className={FIELD} required />
                 </label>
                 <label className="block">
                   <span className={LABEL}>Room</span>

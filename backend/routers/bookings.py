@@ -35,6 +35,11 @@ def _clean_booking_text(val: Optional[str]) -> str:
     return re.sub(r"\n{3,}", "\n\n", re.sub(r" *\n *", "\n", s)).strip()
 
 
+def _one_line(val: Optional[str]) -> str:
+    """For names and phone numbers: a line break there could start a new header or record line downstream."""
+    return " ".join(_clean_booking_text(val).split())
+
+
 def generate_reference() -> str:
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     chars = "".join(secrets.choice(alphabet) for _ in range(5))
@@ -163,7 +168,7 @@ def _duplicate_booking_response(existing: Booking, data: BookingCreate) -> Booki
         status=existing.status,
         createdAt=existing.created_at,
         suggestedPlan=None,
-        waiverSignedBy=(data.electronicSignature or data.fullName).strip(),
+        waiverSignedBy=_one_line(data.electronicSignature or data.fullName),
         routedEmails=list(settings.FOUNDER_INQUIRY_EMAILS),
     )
 
@@ -191,12 +196,12 @@ def create_booking(
     while not norm_client_ref and db.query(Booking).filter(Booking.reference_code == ref_code).first():
         ref_code = generate_reference()
 
-    clean_full_name = _clean_booking_text(data.fullName) or "Valued Guest"
+    clean_full_name = _one_line(data.fullName) or "Valued Guest"
     clean_email = str(data.email).strip().lower()
-    clean_phone = _clean_booking_text(data.phone) or None
+    clean_phone = _one_line(data.phone) or None
     clean_health = _clean_booking_text(data.healthNotes)
     clean_intentions = _clean_booking_text(data.intentions) or None
-    waiver_signed_by = _clean_booking_text(data.electronicSignature or clean_full_name) or clean_full_name
+    waiver_signed_by = _one_line(data.electronicSignature) or clean_full_name
     waiver_signed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
     waiver_stamp = f"[Waiver E-Signed by: {waiver_signed_by} on {waiver_signed_at}]"
@@ -231,7 +236,7 @@ def create_booking(
     # The staging & alert pipeline opens its own session; return the request connection first.
     db.close()
 
-    retreat_info = retreat if retreat else {"title": retreat_title, "dates": "January 28 – 31, 2027"}
+    retreat_info = retreat if retreat else {"title": retreat_title, "dates": "Dates to be confirmed"}
     data_dict = data.model_dump() if hasattr(data, "model_dump") else data.dict()
     data_dict["fullName"] = clean_full_name
     data_dict["email"] = clean_email

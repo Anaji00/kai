@@ -290,7 +290,7 @@ def test_guest_a_gets_403_on_guest_b_dossier():
 def test_guest_sees_their_own_retreat_not_a_default():
     guest = make_guest_client(f"pv.{uuid.uuid4().hex[:6]}@example.com", f"KAI-P{uuid.uuid4().hex[:6].upper()}")
     data = guest.get("/api/v1/sidecar/guest-portal/me").json()
-    assert data["sanctuary"]["dates"] == "January 28 – 31, 2027"
+    assert data["sanctuary"]["dates"] == "Fall 2027"
     assert "Puerto Vallarta" in data["sanctuary"]["destination"]
     assert data["weather"]["temperature_celsius"] is not None
     assert data["weather"]["humidity_percent"] is not None

@@ -17,6 +17,7 @@ from backend.models import Booking, FlightConciergeRequest, ActionDraft, Sanctua
 from backend.services.auth_service import AdminPrincipal, record_audit
 from backend.sidecar.services.crm_ledger import (
     CANCELLED_STATUSES,
+    cancellation_terms,
     client_lifetime_spend,
     compute_trip_net_paid,
     compute_trip_paid,
@@ -38,6 +39,7 @@ from backend.sidecar.services.guest_profile import (
     refresh_passport_validity,
 )
 from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
+from backend.sidecar.services.task_templates import move_with_trip
 from backend.sidecar.services.guest_safety import (
     CONFIRM_ALLERGY,
     RED_ALERT,
@@ -835,6 +837,7 @@ def update_crm_trip_itinerary_blocks(
         trip.status = "IN_PROGRESS" if val == "IN_RETREAT" else val
         if newly_cancelled:
             _release_cohort_place(db, trip)
+    old_dates, old_slug = trip.dates, trip.sanctuary_slug
     if "dates" in payload and payload["dates"]:
         trip.dates = str(payload["dates"])
     if "title" in payload and payload["title"]:
@@ -849,6 +852,7 @@ def update_crm_trip_itinerary_blocks(
             set_trip_total(trip, new_total)
     if "smart_flight" in payload and isinstance(payload["smart_flight"], dict):
         trip.smart_flight = payload["smart_flight"]
+    tasks_moved = move_with_trip(db, trip, old_dates, old_slug)
 
     _audit(db, admin, "UPDATE_TRIP", "crm_trips", trip.id, {"fields": sorted(payload), "status": trip.status, "total_investment": trip.total_investment})
     db.commit()
@@ -863,8 +867,8 @@ def update_crm_trip_itinerary_blocks(
         "dates": trip.dates,
         "activities_count": len(trip.itinerary_blocks or []),
         "itinerary_blocks": trip.itinerary_blocks or [],
+        "tasks_moved": tasks_moved,
     }
-
 
 
 @router.get("/trips")
@@ -1630,50 +1634,12 @@ def cancel_trip_with_refund_policy(
         prior_record = trip.cancellation_record if isinstance(trip.cancellation_record, dict) else {}
         voided_voucher = prior_record.get("voucher_code") if previous_status == "FORCE_MAJEURE_POSTPONED" else None
 
-        # Never refund or credit money that was never actually collected from the guest
-        paid_above_deposit = round(max(0.0, paid_to_date - deposit), 2)
-        paid_deposit_portion = round(min(paid_to_date, deposit), 2)
-
-        if days_prior_to_departure > 60:
-            admin_fee = min(500.0, paid_deposit_portion)
-            credit_amount = round(max(0.0, paid_deposit_portion - admin_fee), 2)
-            cash_refund = paid_above_deposit
-            forfeiture = round(admin_fee, 2)
-            tier_label = "EARLY_CANCELLATION_GT_60D"
-            policy_note = (
-                f"Over 60 days before retreat start. Paid funds above deposit (${cash_refund:,.2f}) refunded. "
-                f"Paid deposit converted to Future Sanctuary Credit (${credit_amount:,.2f}) minus ${admin_fee:.2f} administration fee. "
-                f"(Total collected to date: ${paid_to_date:,.2f})."
-            )
-        elif 30 <= days_prior_to_departure <= 60:
-            if medical_certificate_provided:
-                credit_amount = paid_to_date
-                cash_refund = 0.0
-                forfeiture = 0.0
-                tier_label = "MEDICAL_EXEMPTION_CONCIERGE_CREDIT_30_60D"
-                policy_note = (
-                    f"Physician medical exemption certificate verified. 100% of collected funds (${paid_to_date:,.2f}) "
-                    f"converted to 18-month KAI Sanctuary Concierge Credit with zero penalty."
-                )
-            else:
-                half_paid_balance = round(paid_above_deposit * 0.5, 2)
-                cash_refund = half_paid_balance
-                credit_amount = 0.0
-                forfeiture = round(max(0.0, paid_to_date - cash_refund), 2)
-                tier_label = "STANDARD_CANCELLATION_30_60D"
-                policy_note = (
-                    f"30 to 60 days prior to departure. Deposit portion (${paid_deposit_portion:,.2f}) forfeited. "
-                    f"50% of paid balance above deposit (${half_paid_balance:,.2f}) refunded."
-                )
-        else:  # < 30 days
-            cash_refund = 0.0
-            credit_amount = 0.0
-            forfeiture = paid_to_date
-            tier_label = "LATE_CANCELLATION_NON_REFUNDABLE_LT_30D"
-            policy_note = (
-                f"Less than 30 days prior to departure. Collected funds (${paid_to_date:,.2f}) are non-refundable. "
-                f"Official Itemized Insurance Claim Statement staged for travel insurance reimbursement."
-            )
+        terms = cancellation_terms(paid_to_date, deposit, days_prior_to_departure, medical_certificate_provided)
+        cash_refund = terms["cash_refund"]
+        credit_amount = terms["concierge_credit"]
+        forfeiture = terms["forfeiture_penalty"]
+        tier_label = terms["policy_tier"]
+        policy_note = terms["policy_note"]
 
         if voided_voucher:
             policy_note += f" Postponement voucher {voided_voucher} is void; this settlement replaces it."
@@ -1855,7 +1821,7 @@ def record_trip_split_payment(
             usd_amount = round(amount, 2)
             orig_amount = round(amount, 2)
 
-        history = list(trip.payment_history or [])
+        history = list(trip.payment_history) if isinstance(trip.payment_history, list) else []
 
         clean_ref = (transaction_reference or "").strip() or "REF-DEFAULT"
         if clean_ref and clean_ref != "REF-DEFAULT":
@@ -2929,8 +2895,8 @@ class PrivateCharterManifestRequest(BaseModel):
     origin_icao: str = "KTEB"
     destination_icao: str = "MMPR"
     fbo_handling_agent: str = "Aerotron FBO Puerto Vallarta"
-    departure_time: str = "2027-01-28T09:00:00"
-    estimated_arrival_time: str = "2027-01-28T13:45:00"
+    departure_time: str = "To be confirmed"
+    estimated_arrival_time: str = "To be confirmed"
     passenger_count: int = 4
     total_luggage_weight_lbs: float = 480.0
     cargo_equipment_weight_lbs: float = 180.0
@@ -3131,7 +3097,7 @@ class WeatherItineraryPivotRequest(BaseModel):
     precipitation_probability: float = 95.0
     wind_gust_kmh: float = 48.0
     severity: str = "SEVERE_WEATHER_ALERT"
-    affected_date: str = "2027-01-29"
+    affected_date: str = "Date to be confirmed"
     operator_name: str = "Armaan & Kareena Islam"
 
 
@@ -3232,7 +3198,7 @@ class ReviewIngestTriageRequest(BaseModel):
     sanctuary_slug: str
     guest_name: str
     guest_email: str
-    stay_dates: str = "Jan 28 - Jan 31, 2027"
+    stay_dates: str = "Fall 2027"
     overall_rating: float = Field(5.0, ge=1.0, le=5.0)
     deep_sleep_score: float = Field(95.0, ge=0.0, le=100.0)
     quietude_score: float = Field(98.0, ge=0.0, le=100.0)
@@ -3922,7 +3888,7 @@ class BodyworkSessionBookingRequest(BaseModel):
     practitioner_service: str = "1:1 Somatic Vagal Nerve Release & Myofascial Psoas Calibration"
     client_name: str
     client_email: str
-    session_date: str = "2027-01-30"
+    session_date: str = "Date to be confirmed"
     requested_time_slot: str = "14:00"
     duration_minutes: int = Field(75, ge=15, le=240)
     notes: Optional[str] = "Chronic neck stiffness and shallow breathing"

@@ -1,20 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import {
-  X,
-  Sparkles,
-  HeartPulse,
-  Plane,
-  Car,
-  Utensils,
-  ShieldCheck,
-  BedDouble,
-  Clock,
-  Plus,
-  Search,
-  Filter
-} from "lucide-react";
+import { Clock, Plus, Search, X } from "lucide-react";
 
 export interface CuratedActivityBlock {
   title: string;
@@ -22,123 +9,114 @@ export interface CuratedActivityBlock {
   activity_type: string;
   description: string;
   badge?: string;
-  benefits?: string[];
 }
 
+/**
+ * Starting points for an itinerary. Guests read these words on their proposal, so they describe what happens
+ * and promise no health result.
+ */
 export const CURATED_SOMATIC_BLOCKS: CuratedActivityBlock[] = [
-  // Somatic Wellness & Recovery
   {
-    title: "432Hz Acoustic Bowl Immersion & Spinal Decompression",
+    title: "Sound Bath & Gentle Stretching",
     time: "16:30 - 18:00",
     activity_type: "somatic_wellness",
-    badge: "Core Somatic",
-    description: "Gentle spinal traction on clinical reformers followed by immersive Tibetan and crystal bowl sound bath tuned to 432Hz for deep vagal down-regulation.",
-    benefits: ["Nervous system reset", "Spinal alignment", "Anxiety relief"]
+    badge: "Wellness",
+    description: "Slow assisted stretching, then a live sound bath with crystal and Tibetan bowls. Mats and blankets are provided.",
   },
   {
-    title: "Infrared Sauna & Cedar Cold Plunge Thermal Contrast",
+    title: "Sauna & Cold Plunge",
     time: "09:00 - 10:30",
     activity_type: "somatic_wellness",
-    badge: "Contrast Therapy",
-    description: "Thermogenic Finnish sauna protocol (>80°C) alternating with 3-minute immersion in 11°C mineral cedar plunge tubs to stimulate mitochondrial biogenesis.",
-    benefits: ["Mitochondrial renewal", "Circulation boost", "Endorphin release"]
+    badge: "Health check first",
+    description: "Guided rounds of sauna and a short cold plunge, with rest in between. Guests who are pregnant or have a heart or blood pressure condition need nurse clearance first.",
   },
   {
-    title: "Vagal Nerve Realignment & Parasympathetic Breathwork",
+    title: "Guided Breathwork",
     time: "10:30 - 12:00",
     activity_type: "somatic_wellness",
-    badge: "Autonomic Care",
-    description: "Guided 4-7-8 and extended exhalation breathwork masterclass combined with gentle sub-occipital cranial release to restore autonomic parasympathetic tone.",
-    benefits: ["HRV enhancement", "Vagal tone activation", "Cortisol reduction"]
+    badge: "Health check first",
+    description: "A seated breathing class at an easy pace. Guests with asthma, epilepsy or a heart condition should speak to the nurse first.",
   },
   {
-    title: "Craniosacral Structural Integration & Saltwater Float",
+    title: "Massage & Saltwater Float",
     time: "14:00 - 16:30",
     activity_type: "somatic_wellness",
-    badge: "Restorative Release",
-    description: "One-on-one craniosacral fascia mobilization followed by sensory-deprivation warm magnesium ocean floatation for deep neuromuscular decompression.",
-    benefits: ["Fascial release", "Sensory rest", "Sleep architecture"]
+    badge: "Private session",
+    description: "A one-to-one massage followed by quiet time floating in warm salt water. Ask about injuries, skin conditions and pregnancy when booking.",
   },
   {
-    title: "Dawn Vinyasa & Autonomic Morning Integration",
+    title: "Morning Yoga",
     time: "07:30 - 08:45",
     activity_type: "somatic_wellness",
-    badge: "Circadian Alignment",
-    description: "Gentle sunrise somatic flow designed to align biological circadian clocks with morning sunlight exposure and ocean-air diaphragmatic breathing.",
-    benefits: ["Circadian sync", "Gentle mobility", "Natural cortisol peak"]
+    badge: "All levels",
+    description: "A gentle sunrise class, suitable for beginners. Modifications are offered for injuries.",
   },
-
-  // Blue Zone Dining & Clinical Nutrition
   {
-    title: "Organic Farm-to-Table Welcome Feast (Seed-Oil-Free)",
+    title: "Welcome Dinner",
     time: "19:00 - 21:00",
     activity_type: "blue_zone_dining",
-    badge: "Executive Chef",
-    description: "Chef-curated 5-course coastal dinner featuring 100% regeneratively farmed local ingredients, grass-fed bone broths, organic olive oil, and wild-caught fish.",
-    benefits: ["Anti-inflammatory", "Gut microbiome balance", "Cellular nutrition"]
+    badge: "Group dinner",
+    description: "A shared welcome dinner made with local ingredients. Confirm every guest's diet and allergies with the kitchen beforehand.",
   },
   {
-    title: "Blue Zone Longevity Gastronomy Tasting Menu",
+    title: "Group Lunch",
     time: "12:30 - 14:00",
     activity_type: "blue_zone_dining",
-    badge: "Longevity Nutrition",
-    description: "Multi-course antioxidant-rich lunch modeled on Nicoya/Okinawa Blue Zone diets, pairing polyphenol-rich mountain vegetables with anti-inflammatory herbal elixirs.",
-    benefits: ["Antioxidant delivery", "Clean energy", "Zero refined sugars"]
+    badge: "Group meal",
+    description: "A relaxed lunch built around vegetables, fish and olive oil. Confirm every guest's diet and allergies with the kitchen beforehand.",
   },
   {
-    title: "Evening Adaptogenic Herbal Elixir Tasting & Tea Circle",
+    title: "Evening Tea Circle",
     time: "20:30 - 21:30",
     activity_type: "blue_zone_dining",
-    badge: "Sleep Elixir",
-    description: "Ceremonial evening herbal tea formulation with ashwagandha, reishi, magnesium glycinate, and wild passionflower to promote restorative REM sleep.",
-    benefits: ["Sleep induction", "GABA support", "Evening unwinding"]
+    badge: "Evening",
+    description: "Caffeine-free herbal teas and quiet conversation before bed. Check herbal ingredients with guests who take medication or are pregnant.",
   },
-
-  // Aviation & VIP Ground Chauffeur
   {
-    title: "Private SUV Tarmac Meet & Adaptogenic Welcome",
+    title: "Airport Pickup & Transfer",
     time: "14:00 - 16:00",
     activity_type: "aviation_arrival",
-    badge: "VIP Tarmac",
-    description: "Dedicated airport meet-and-greet at gateway customs gate, VIP luggage transport, chilled herbal hydration tonics, and direct private luxury transfer to sanctuary grounds.",
-    benefits: ["Zero transit friction", "Hydration recovery", "Seamless arrival"]
+    badge: "Arrival",
+    description: "A driver meets the guest at arrivals, helps with luggage and takes them to the retreat by private car. Set the time from the guest's own flight.",
   },
   {
-    title: "Scenic 4WD Mountain River-Crossing Chauffeur Escort",
+    title: "Scenic Drive",
     time: "11:00 - 13:30",
     activity_type: "ground_chauffeur",
-    badge: "Expedition Escort",
-    description: "Panoramic luxury 4WD escort navigating private coastal mountain passes, seasonal river overlooks, and tropical biodiversity canopy points with expert driver.",
-    benefits: ["Scenic immersion", "Safe terrain navigation", "Air-conditioned comfort"]
+    badge: "Excursion",
+    description: "A private drive along the coast and mountains with stops at viewpoints. The route depends on weather and road conditions.",
   },
-
-  // Clinical Protocol & Nurse Kareena Screening
   {
-    title: "Nurse Kareena Intake & Autonomic Biometric Baseline",
+    title: "Nurse Consultation",
     time: "09:30 - 10:30",
     activity_type: "clinical_screening",
-    badge: "Clinical Triage",
-    description: "Confidential clinical consultation with Nurse Kareena Islam, BSN, RN. Includes baseline HRV telemetry, vital signs review, contraindication checks, and tailored schedule adjustments.",
-    benefits: ["100% personalized care", "Safety verification", "Biometric tracking"]
+    badge: "Private session",
+    description: "A private talk with Kareena Islam, BSN, RN about health history, medication and how to adapt the week's activities.",
   },
   {
-    title: "Daily Morning HRV Telemetry & Circadian Check-In",
+    title: "Morning Check-In",
     time: "08:00 - 08:30",
     activity_type: "clinical_screening",
-    badge: "Daily Vitality",
-    description: "5-minute non-invasive biometric telemetry check evaluating resting heart rate, autonomic recovery scores, and physiological readiness for daily retreat modalities.",
-    benefits: ["Daily calibration", "Fatigue prevention", "Clinical peace of mind"]
+    badge: "Daily",
+    description: "A five-minute check-in with the team on sleep, energy and anything the guest wants to change today.",
   },
-
-  // Sanctuary Living & Lodging
   {
-    title: "Private Cliffside Plunge Session & Sunset Soaking",
+    title: "Sunset Free Time",
     time: "17:30 - 19:00",
     activity_type: "lodging_sanctuary",
-    badge: "Sanctuary Living",
-    description: "Uninterrupted quiet recovery time on private villa terrace with panoramic sunset ocean views, private magnesium soaking plunge, and warm herbal compresses.",
-    benefits: ["Deep solitude", "Sensory grounding", "Restorative peace"]
-  }
+    badge: "Free time",
+    description: "Unscheduled time to rest, swim or watch the sunset.",
+  },
+];
+
+const CATEGORIES = [
+  { id: "all", label: "All" },
+  { id: "somatic_wellness", label: "Wellness" },
+  { id: "blue_zone_dining", label: "Dining" },
+  { id: "aviation_arrival", label: "Arrival" },
+  { id: "ground_chauffeur", label: "Excursions" },
+  { id: "clinical_screening", label: "Nurse" },
+  { id: "lodging_sanctuary", label: "Free time" },
 ];
 
 interface SomaticActivityBlockLibraryProps {
@@ -171,23 +149,16 @@ export default function SomaticActivityBlockLibrary({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="bg-[#FAF7F2] text-[#2D3E35] w-full max-w-2xl rounded-2xl border border-[#E5DDD0] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+      <div role="dialog" aria-modal="true" aria-label="Activity library" className="bg-[#FAF7F2] text-[#2D3E35] w-full max-w-2xl rounded-2xl border border-[#E5DDD0] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
         {/* Header */}
         <div className="p-4 sm:p-5 bg-white border-b border-[#E5DDD0] flex items-center justify-between">
-          <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-800">
-              <Sparkles className="w-4 h-4 text-emerald-700" />
-            </div>
-            <div>
-              <h3 className="font-serif text-base font-bold text-[#2D3E35] leading-tight">
-                Curated Somatic Activity Block Library
-              </h3>
-              <p className="text-[11px] text-[#5C6B5E]">
-                Clinically vetted, reusable retreat blocks · 1-click injection into itinerary
-              </p>
-            </div>
+          <div>
+            <h3 className="font-serif text-base font-bold text-[#2D3E35] leading-tight">Activity library</h3>
+            <p className="text-[11px] text-[#5C6B5E]">Add an activity, then set its real time and place in the itinerary.</p>
           </div>
           <button
+            type="button"
+            aria-label="Close activity library"
             onClick={onClose}
             className="p-1.5 text-[#5C6B5E] hover:text-[#2D3E35] rounded-md hover:bg-[#F2ECE4] transition-colors"
           >
@@ -201,7 +172,8 @@ export default function SomaticActivityBlockLibrary({
             <Search className="w-3.5 h-3.5 text-[#5C6B5E] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search somatic modalities, dining, breathwork..."
+              aria-label="Search activities"
+              placeholder="Search activities"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-8 pr-3 py-1.5 text-xs bg-[#FAF7F2] border border-[#E5DDD0] rounded-lg text-[#2D3E35] placeholder-[#5C6B5E]/60 focus:outline-none focus:border-emerald-600"
@@ -209,16 +181,11 @@ export default function SomaticActivityBlockLibrary({
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto scrollbar-none">
-            {[
-              { id: "all", label: "All" },
-              { id: "somatic_wellness", label: "Somatics" },
-              { id: "blue_zone_dining", label: "Dining" },
-              { id: "aviation_arrival", label: "Aviation" },
-              { id: "clinical_screening", label: "Clinical" },
-            ].map((cat) => (
+            {CATEGORIES.map((cat) => (
               <button
                 key={cat.id}
                 type="button"
+                aria-pressed={selectedCategory === cat.id}
                 onClick={() => setSelectedCategory(cat.id)}
                 className={`px-2.5 py-1 rounded-full text-[10px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
                   selectedCategory === cat.id
@@ -236,12 +203,12 @@ export default function SomaticActivityBlockLibrary({
         <div className="p-4 sm:p-5 overflow-y-auto space-y-3 flex-1">
           {filteredBlocks.length === 0 ? (
             <div className="text-center py-8 text-xs text-[#5C6B5E]">
-              No activity blocks match your search query. Try another term.
+              No activity matches that search.
             </div>
           ) : (
-            filteredBlocks.map((block, idx) => (
+            filteredBlocks.map((block) => (
               <div
-                key={idx}
+                key={block.title}
                 className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] hover:border-emerald-500/50 transition-all shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
               >
                 <div className="space-y-1.5 flex-1">
@@ -263,19 +230,6 @@ export default function SomaticActivityBlockLibrary({
                   <p className="text-[11px] text-[#5C6B5E] leading-relaxed">
                     {block.description}
                   </p>
-
-                  {block.benefits && (
-                    <div className="flex items-center gap-1.5 pt-1">
-                      {block.benefits.map((b, bIdx) => (
-                        <span
-                          key={bIdx}
-                          className="text-[9px] text-[#2D3E35]/80 bg-[#FAF7F2] border border-[#E5DDD0] px-1.5 py-0.2 rounded"
-                        >
-                          {b}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
 
                 <button
@@ -287,16 +241,11 @@ export default function SomaticActivityBlockLibrary({
                   className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-700 hover:text-white border border-emerald-300 text-emerald-900 text-xs font-semibold flex items-center gap-1 transition-all shrink-0 cursor-pointer shadow-2xs"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>Insert Block</span>
+                  <span>Add</span>
                 </button>
               </div>
             ))
           )}
-        </div>
-
-        {/* Footer */}
-        <div className="p-3 bg-white border-t border-[#E5DDD0] text-center text-[10px] text-[#5C6B5E]">
-          Tern-Style Reusable Itinerary Activity Blocks · Pre-calculated for 12–14 guest intimate cohorts
         </div>
       </div>
     </div>

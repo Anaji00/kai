@@ -216,18 +216,25 @@ def test_multicurrency_fx_precision_overpayment_clamping_and_payment_integrity(e
     assert len(tr_db.payment_history) == 5
     assert tr_db.final_balance == round(max(0.0, 5000.0 - expected_paid), 2)
 
-    # Overpayment clamps final_balance cleanly at 0.0 (never negative!) and marks PAID_IN_FULL
+    # More than the balance is refused, as in Billing, and settling pays exactly what is left
     over = execute_universal_action(
         "record_payment",
         {"client_id": g.id, "trip_id": tr.id, "amount": 9999.99, "currency": "USD"},
         db=db,
         admin=admin,
     )
-    assert over["success"] is True
+    assert over["success"] is False
+    settled = execute_universal_action(
+        "record_payment",
+        {"client_id": g.id, "trip_id": tr.id, "settle_balance": True},
+        db=db,
+        admin=admin,
+    )
+    assert settled["success"] is True, settled
     db.expire_all()
     tr_paid = db.query(CRMTrip).filter(CRMTrip.id == tr.id).first()
     assert tr_paid.final_balance == 0.0
-    assert tr_paid.final_balance_status == "PAID_IN_FULL"
+    assert tr_paid.final_balance_status in ("PAID_IN_FULL", "SETTLED_IN_FULL")
     assert tr_paid.status == "CONFIRMED"
 
     # Trying to settle an already-settled balance returns clean error (no $0 phantom row)
@@ -268,6 +275,7 @@ def test_full_7stage_guest_lifecycle_with_merge_blob_verify_sweep_and_smtp(extre
         id=str(uuid.uuid4()),
         full_name="Nadia Sterling",
         email="nadia@sterling.co",
+        passport_expiry="2031-05-01",
         passport_valid_6mo=False,
         waiver_status="PENDING",
         medical_clearance_status="PENDING_REVIEW",

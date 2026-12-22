@@ -13,8 +13,8 @@ import FAQSection from "@/components/FAQSection";
 export default function HomePage() {
   const [somaticModalOpen, setSomaticModalOpen] = useState(false);
 
-  // Featured retreats: Cozumel (next), Marival Armony (coming soon) and the completed El Dorado Seaside Palms retreat
-  const featuredRetreats = RETREATS.filter((r) => r.featured);
+  const upcomingRetreats = RETREATS.filter((r) => r.featured && r.status !== "completed");
+  const pastRetreats = RETREATS.filter((r) => r.featured && r.status === "completed");
 
   return (
     <div className="relative overflow-hidden">
@@ -134,7 +134,7 @@ export default function HomePage() {
               Where We’re Going
             </h2>
             <p className="text-sm text-sage/75 mt-2 max-w-xl">
-              Our next retreat is at Dreams Cape Cozumel, Marival Armony is coming soon, and El Dorado Seaside Palms was our fall retreat.
+              Our next retreat is at Dreams Cape Cozumel in April 2027, followed by Marival Armony in fall 2027.
             </p>
           </div>
 
@@ -147,9 +147,29 @@ export default function HomePage() {
           </Link>
         </div>
 
-        {/* Featured Cards: Marival Armony & El Dorado Seaside Palms */}
-        <RetreatGrid retreats={featuredRetreats} className="grid grid-flow-row-dense grid-cols-1 md:grid-cols-2 gap-8" />
+        <RetreatGrid retreats={upcomingRetreats} className="grid grid-flow-row-dense grid-cols-1 md:grid-cols-2 gap-8" />
 
+        {pastRetreats.length > 0 && (
+          <div className="mt-24">
+            <div className="mb-14">
+              <span className="text-xs uppercase tracking-[0.25em] text-olive font-semibold">
+                Past Retreats
+              </span>
+              <h2 className="font-serif text-3xl sm:text-5xl text-sage font-light mt-2">
+                Where We’ve Been
+              </h2>
+              <p className="text-sm text-sage/75 mt-2 max-w-xl">
+                El Dorado Seaside Palms on the Riviera Maya was our fall retreat.
+              </p>
+            </div>
+
+            <RetreatGrid
+              retreats={pastRetreats}
+              priorityCount={0}
+              className="grid grid-flow-row-dense grid-cols-1 md:grid-cols-2 gap-8"
+            />
+          </div>
+        )}
       </section>
 
       {/* 3. WHY KAI WELLNESS RETREATS? */}

@@ -116,7 +116,7 @@ const DEFAULT_SANCTUARY_OPTIONS = [
 const SANCTUARY_OPTIONS = DEFAULT_SANCTUARY_OPTIONS.length
   ? DEFAULT_SANCTUARY_OPTIONS
   : [
-    { slug: "puerto-vallarta-2027", name: "Puerto Vallarta, Mexico (Jan 28–31, 2027)", flag: "MX" },
+    { slug: "puerto-vallarta-2027", name: "Puerto Vallarta, Mexico (Fall 2027)", flag: "MX" },
     { slug: "riviera-maya", name: "Riviera Maya, Mexico (Completed)", flag: "MX" },
   ];
 

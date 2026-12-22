@@ -633,13 +633,13 @@ export default function AboutPage() {
           <div className="rounded-2xl border border-sand-border bg-linen p-6 sm:p-7 space-y-3 flex flex-col justify-between shadow-sm text-center">
             <div className="space-y-3">
               <span className="rounded-full bg-terracotta/15 text-terracotta border border-terracotta/30 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-wider inline-block">
-                Coming Soon • Puerto Vallarta
+                Coming Soon • Fall 2027
               </span>
               <h3 className="font-serif text-2xl text-sage font-normal">
                 Marival Armony • Puerto Vallarta
               </h3>
               <p className="text-xs sm:text-sm text-sage/80 leading-relaxed font-light">
-                Where the Sierra Madre meets the Pacific on Banderas Bay. Sunrise yoga by the ocean, evening sound baths, Jalisco cooking, and humpback whales offshore in winter.
+                Where the Sierra Madre meets the Pacific on Banderas Bay. Sunrise yoga by the ocean, evening sound baths, Jalisco cooking, and quiet time by the bay.
               </p>
             </div>
             <div className="pt-3 border-t border-sand-border/60 text-[11px] text-olive font-medium">

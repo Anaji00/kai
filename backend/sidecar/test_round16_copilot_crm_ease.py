@@ -158,7 +158,7 @@ def test_copilot_natural_payment_phrasing_extracts_method_and_handles_formatted_
 
     db.expire_all()
     trip = db.query(CRMTrip).filter(CRMTrip.id == t_elena.id).first()
-    assert trip.payment_history[-1]["method"] == "Zelle"
+    assert trip.payment_history[-1]["payment_method"].upper() == "ZELLE"
     assert trip.payment_history[-1]["amount"] == 1250.0
 
     # 2. "Log a deposit of $735 for Elena Rostova by wire"

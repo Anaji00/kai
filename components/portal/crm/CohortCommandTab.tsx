@@ -231,7 +231,7 @@ export default function CohortCommandTab({
         split_folio_evenly: rmSplitEvenly,
       });
       notifyDraftUpdate(
-        `Paired ${res.paired.join(" & ")} in ${res.room_tier}${res.split_folio_evenly ? " (Folio split 50/50)" : ""} — Intro Draft #${res.draft_id} staged.`
+        `Paired ${res.paired.join(" & ")} in ${res.room_tier}${res.split_folio_evenly ? " (Folio split 50/50)" : ""} . ${res.draft_ids.length === 2 ? "An introduction email for each guest is" : "The introduction email is"} waiting for approval.`
       );
       setRmGuestA("");
       setRmGuestB("");

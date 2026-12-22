@@ -143,7 +143,7 @@ class KaiTravelCRMClient:
             # 3. UPSERT CRMTrip in native database
             sanctuary_title = (sanctuary_slug or "puerto-vallarta-2027").replace("-", " ").title()
             trip_id = f"kai_trp_{uuid.uuid4().hex[:12]}"
-            dates_label = "Jan 28 – 31, 2027" if "puerto" in (sanctuary_slug or "") else "2027 Cohort Window"
+            dates_label = "Fall 2027" if "puerto" in (sanctuary_slug or "") else "2027 Cohort Window"
 
             crm_trip = CRMTrip(
                 crm_trip_id=trip_id,

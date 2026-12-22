@@ -1,7 +1,7 @@
 """
 The "Today" page of the CRM: everything that needs a person now, from every retreat, in one read-only call.
 """
-from datetime import date, timedelta
+from datetime import date
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends
@@ -11,7 +11,7 @@ from backend.database import get_db
 from backend.models import ActionDraft, SanctuaryCohort
 from backend.sidecar.models import CRMAdvisorTask, CRMClient, CRMTrip
 from backend.sidecar.routers.crm_enhancements import _serialize_task, compute_trip_readiness
-from backend.sidecar.services.crm_ledger import compute_trip_paid
+from backend.sidecar.services.crm_ledger import CANCELLED_STATUSES, compute_trip_paid
 from backend.sidecar.services.guest_profile import (
     OFFICE_TIMEZONE,
     PASSPORT_OK_STATUSES,
@@ -23,6 +23,7 @@ from backend.sidecar.services.guest_profile import (
     passport_status,
 )
 from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
+from backend.sidecar.services.task_templates import CHECKLIST_TITLES, final_payment_date
 
 router = APIRouter(prefix="/crm", tags=["KAI Sanctuary Travel CRM"])
 
@@ -31,8 +32,6 @@ PAYMENT_NOTICE_DAYS = 14
 ARRIVAL_NOTICE_DAYS = 30
 FLIGHT_NOTICE_DAYS = 60
 BIRTHDAY_NOTICE_DAYS = 14
-# What guests are told on their proposal page. Used until a retreat gets its own payment deadline.
-FINAL_PAYMENT_DAYS_BEFORE_START = 60
 # Nobody owes money on a trip they have not agreed to yet.
 _NOT_YET_BILLED = frozenset({"INQUIRY", "PROPOSED_ITINERARY"})
 
@@ -45,7 +44,10 @@ def _task_buckets(db: Session, today: date) -> Dict[str, List[Dict[str, Any]]]:
         .filter(CRMAdvisorTask.status.in_(["OPEN", "SNOOZED"]))
         .order_by(CRMAdvisorTask.due_date.asc().nullslast(), CRMAdvisorTask.created_at.asc())
     )
+    cancelled = {trip_id for (trip_id,) in db.query(CRMTrip.id).filter(CRMTrip.status.in_(CANCELLED_STATUSES))}
     for task in tasks:
+        if task.trip_id in cancelled and task.title in CHECKLIST_TITLES:
+            continue  # Nobody prepares a cancelled booking. A follow-up someone wrote by hand still shows.
         remaining = days_until(parse_date(task.due_date), today)
         if remaining is None or remaining > TASK_SOON_DAYS or (task.status == "SNOOZED" and remaining > 0):
             bucket = "later"
@@ -68,9 +70,7 @@ def _payment_due(trip: CRMTrip, cohort: Optional[SanctuaryCohort], today: date) 
         return None
 
     start, end = parse_trip_window(trip.dates)
-    final_due = parse_date(cohort.final_payment_due_date) if cohort else None
-    if final_due is None and start and end >= today:
-        final_due = start - timedelta(days=FINAL_PAYMENT_DAYS_BEFORE_START)
+    final_due = final_payment_date(start if start and end >= today else None, cohort)
     deposit_due = parse_date(cohort.deposit_due_date) if cohort else None
     if deposit_left > 0 and deposit_due and not (final_due and final_due <= today):
         kind, amount, due = "Deposit", deposit_left, deposit_due

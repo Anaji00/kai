@@ -9,7 +9,7 @@ from backend.config import settings
 logger = logging.getLogger("kai_voice_transcriber")
 
 SANCTUARY_KEYWORDS = {
-    "puerto-vallarta-2027": ["puerto vallarta", "vallarta", "marival", "harmony", "armony", "banderas", "pvr", "punta de mita", "january"],
+    "puerto-vallarta-2027": ["puerto vallarta", "vallarta", "marival", "harmony", "armony", "banderas", "pvr", "punta de mita"],
     "nosara": ["nosara", "costa rica", "nicoya", "guanacaste", "canopy", "lir"],
     "amalfi": ["amalfi", "positano", "naples", "italy", "capri", "mediterranean", "nap"],
     "bali": ["bali", "ubud", "canggu", "indonesia", "dps"],

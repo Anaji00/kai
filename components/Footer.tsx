@@ -108,7 +108,7 @@ export default function Footer() {
               </li>
               <li>
                 <Link href="/retreats/puerto-vallarta-mexico-2027" className="hover:text-terracotta transition-colors">
-                  Marival Armony • Puerto Vallarta (Coming Soon)
+                  Marival Armony • Puerto Vallarta (Fall 2027)
                 </Link>
               </li>
               <li>

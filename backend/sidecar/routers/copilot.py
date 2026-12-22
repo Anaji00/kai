@@ -32,6 +32,7 @@ import uuid
 from pydantic import BaseModel
 from typing import List, Dict, Any
 
+from backend.config import settings
 from backend.dependencies.auth import get_current_admin
 from backend.services.auth_service import AdminPrincipal
 from backend.sidecar.services.copilot_toolkit import (
@@ -114,9 +115,8 @@ def chat_with_copilot(
         elapsed_ms = int((time.time() - t0) * 1000)
         fallback_mode = req.mode or "omniscient"
         fallback_text = (
-            f"KAI Sanctuary Briefing ({req.sanctuary_slug or 'Sanctuary'}): Operations active. "
-            "All retreat groups maintain a 12–14 guest maximum, 30% deposit / 70% balance schedule, "
-            "and coordinated VAX VacationAccess / Amstar transfers."
+            "The AI service did not answer, so I could not reply to that. Nothing was changed. "
+            "Commands such as “record payment” or “what is due today” still work without it."
         )
         fallback_model = "Deterministic-Hospitality-Synthesis-v1"
         try:
@@ -146,7 +146,7 @@ def chat_with_copilot(
             safety_screened=True,
             tool_calls=[],
             citations=[],
-            suggested_followups=["Check 12–14 guest capacity", "Import VAX reservation #38492014", "Build chef dietary sheet"],
+            suggested_followups=["Which retreats still have open places?", "Who still owes a balance?"],
             latency_ms=elapsed_ms,
             model_used=fallback_model
         )
@@ -736,6 +736,9 @@ def execute_ai_automation_playbook(
     verified scenario handlers, records an immutable AIAutomationExecutionLog row,
     increments playbook telemetry counters, and returns the AI Copilot synthesis briefing.
     """
+    if settings.is_public_deployment:
+        # These are rehearsals: they freeze, postpone and record payments on whichever booking comes first.
+        raise HTTPException(status_code=403, detail="Playbook rehearsals are switched off on the live site, because they change real bookings.")
     t0 = time.time()
     req = payload or ExecutePlaybookRequest()
     sanctuary_slug = req.sanctuary_slug or "puerto-vallarta-2027"

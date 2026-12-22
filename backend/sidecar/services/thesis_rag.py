@@ -82,9 +82,9 @@ SANCTUARY_KNOWLEDGE_SEEDS = [
             "All KAI Retreats operate on an all-inclusive pricing structure: Private Ocean Canopy Villas ($9,800 – $14,500 "
             "per traveler depending on sanctuary season) and Shared Ocean Pavilions ($6,800 – $8,200). "
             "Payment schedules: A 30% non-refundable reservation deposit is authorized natively through KAI Sanctuary CRM upon Founder review, "
-            "with the 70% balance due 45 days prior to retreat group arrival. Strict 12–14 guest maximum per retreat group."
+            "with the 70% balance due 60 days before the retreat unless it sets its own deadline. Strict 12–14 guest maximum per retreat group."
         ),
-        "metadata_json": {"deposit_percent": 30, "balance_due_days": 45, "pricing_tier_min": 6800, "pricing_tier_max": 14500}
+        "metadata_json": {"deposit_percent": 30, "balance_due_days": 60, "pricing_tier_min": 6800, "pricing_tier_max": 14500}
     },
     {
         "category": "kai_crm",
@@ -124,11 +124,11 @@ SANCTUARY_KNOWLEDGE_SEEDS = [
             "Executive villa buyouts allow single syndicates, private family offices, or C-suite executive teams to reserve "
             "an entire sanctuary (strictly 12–14 guests maximum). Financial folios are apportioned by suite tier with an initial "
             "30% non-refundable deposit authorized through KAI Sanctuary CRM's secure vault, followed by the remaining 70% balance "
-            "due 45 days prior to retreat arrival. Net contribution margins are maintained at 38%–44% after accounting for "
+            "due 60 days before the retreat. Net contribution margins are maintained at 38%–44% after accounting for "
             "Grand Travel & Cruise wholesale contracts, private chef botanical banquets, and airport tarmac transfers. "
             "International wire settlements (USD, EUR, GBP) are cleared with zero merchant surcharge via direct SWIFT/Fedwire reconciliation."
         ),
-        "metadata_json": {"module": "executive_finance", "target": "buyout_split", "margin_standard": "38-44%", "deposit_percent": 30, "balance_due_days": 45}
+        "metadata_json": {"module": "executive_finance", "target": "buyout_split", "margin_standard": "38-44%", "deposit_percent": 30, "balance_due_days": 60}
     },
     {
         "category": "flight_radar_logistics",
@@ -241,9 +241,9 @@ def generate_pre_call_thesis(
     # Sanctuary & Tier recommendation
     target_slug = (sanctuary_slug or "puerto-vallarta-2027").lower()
     sanctuary_names = {
-        "puerto-vallarta": "Puerto Vallarta • Marival Harmony (Armony) Luxury Sanctuary (Jan 28–31, 2027)",
-        "puerto-vallarta-2027": "Puerto Vallarta • Marival Harmony (Armony) Luxury Sanctuary (Jan 28–31, 2027)",
-        "puerto-vallarta-mexico-2027": "Puerto Vallarta • Marival Harmony (Armony) Luxury Sanctuary (Jan 28–31, 2027)",
+        "puerto-vallarta": "Puerto Vallarta • Marival Harmony (Armony) Luxury Sanctuary (Fall 2027)",
+        "puerto-vallarta-2027": "Puerto Vallarta • Marival Harmony (Armony) Luxury Sanctuary (Fall 2027)",
+        "puerto-vallarta-mexico-2027": "Puerto Vallarta • Marival Harmony (Armony) Luxury Sanctuary (Fall 2027)",
         "nosara": "Nosara Costa Rica Blue Zone Sanctuary",
         "nosara-2027": "Nosara Costa Rica Blue Zone Sanctuary",
         "amalfi": "Amalfi Coast Cliffside Stillness Retreat",
@@ -253,7 +253,7 @@ def generate_pre_call_thesis(
         "riviera-maya": "Riviera Maya Coastal Grounding Sanctuary",
         "riviera-2026": "Riviera Maya Coastal Grounding Sanctuary",
     }
-    rec_sanctuary = sanctuary_names.get(target_slug, "Puerto Vallarta • Marival Harmony (Jan 28–31, 2027)")
+    rec_sanctuary = sanctuary_names.get(target_slug, "Puerto Vallarta • Marival Harmony (Fall 2027)")
     rec_room = room_tier or "Private Luxury Ocean-View Suite"
 
     # Circadian schedule
@@ -434,7 +434,7 @@ def generate_llm_suggested_plan(
     is_pv = "puerto" in slug_lower or "vallarta" in slug_lower or slug_lower == "custom"
 
     sanctuary_label = (
-        "Puerto Vallarta, Mexico • Marival Harmony (Armony) — January 28–31, 2027"
+        "Puerto Vallarta, Mexico • Marival Harmony (Armony) — Fall 2027"
         if is_pv
         else f"{retreat_id.replace('-', ' ').title()} Sanctuary (2027 Season)"
     )
@@ -462,7 +462,7 @@ def generate_llm_suggested_plan(
             "Wixárika (Huichol) indigenous beadwork & ancestral storytelling dialogue with local Sierra Madre artisans",
             "Sacred coastal Jalisco cacao & copal intention ceremony overlooking Banderas Bay",
             "Nayarit & Jalisco sea-to-table healing gastronomy with anti-inflammatory heritage botanicals",
-            "Late-January Banderas Bay humpback whale migration observation during morning coastal meditation",
+            "Morning coastal meditation overlooking Banderas Bay",
         ]
         if is_pv
         else [
@@ -474,8 +474,8 @@ def generate_llm_suggested_plan(
 
     weather_and_packing = (
         [
-            "Historical Climate (Jan 28–31, Puerto Vallarta): 81°F (27°C) sunny days, 63°F (17°C) crisp coastal evenings, 75°F (24°C) ocean water, 3% rain probability",
-            "Morning Practice Attire: Breathable yoga layers + light bamboo/linen wrap for 64°F sunrise ocean breezes",
+            "Fall in Puerto Vallarta: warm, humid days and warm evenings, with a chance of rain early in the season. Exact dates to be confirmed",
+            "Morning Practice Attire: Breathable yoga layers + light bamboo/linen wrap for sunrise ocean breezes",
             "Daytime & Cultural Excursion: UPF linen shirt, resort shorts/flowy dress, polarized sunglasses, reef-safe SPF 30+, and supportive sandals",
             "Evening Sound Bath & Dining: Elevated coastal resort casual with a lightweight cashmere shawl or linen jacket",
         ]

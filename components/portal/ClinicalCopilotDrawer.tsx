@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import {
   Sparkles,
   X,
@@ -19,7 +20,7 @@ import {
   executeCopilotCrmAction,
   transcribeCopilotVoice,
 } from "@/lib/sidecar-api";
-import { dispatchFormFill, FormFillProposal } from "@/lib/portal-form-bus";
+import { dispatchCrmCommand, FormFillProposal } from "@/lib/portal-form-bus";
 
 export type CopilotMode =
   | "omniscient"
@@ -54,6 +55,7 @@ interface MessageItem {
   suggested_followups?: string[];
   form_fill_proposal?: FormFillProposal | null;
   proposalApplied?: boolean;
+  proposalResult?: string;
   isError?: boolean;
   retryPrompt?: string;
 }
@@ -85,6 +87,12 @@ function renderFormattedText(text: string): React.ReactNode {
   });
 }
 
+const plain = (text: string) => text.replace(/[*\s]+/g, " ").trim();
+
+/** Only a change that has not run yet gets an Approve button. Approving one that already ran would apply it twice. */
+const needsApproval = (proposal: FormFillProposal) =>
+  !proposal.executed && proposal.requires_approval !== false && proposal.form_type !== "disambiguation";
+
 export default function ClinicalCopilotDrawer({
   isOpen,
   onClose,
@@ -92,6 +100,7 @@ export default function ClinicalCopilotDrawer({
   initialQuery,
   initialMode = "omniscient",
 }: ClinicalCopilotDrawerProps) {
+  const router = useRouter();
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -172,6 +181,11 @@ export default function ClinicalCopilotDrawer({
           history,
           {
             onMeta: (meta) => {
+              const proposal = meta.form_fill_proposal;
+              if (proposal?.form_type === "crm_ui_command") {
+                dispatchCrmCommand(proposal.fields || {}, (route) => router.push(route));
+                onClose();
+              }
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === botId
@@ -225,7 +239,7 @@ export default function ClinicalCopilotDrawer({
         setSending(false);
       }
     },
-    [sending, messages, initialMode, guestContext, activeSanctuarySlug]
+    [sending, messages, initialMode, guestContext, activeSanctuarySlug, router, onClose]
   );
 
   useEffect(() => {
@@ -246,15 +260,16 @@ export default function ClinicalCopilotDrawer({
       const res = await executeCopilotCrmAction({
         form_type: proposal.form_type,
         action_type: proposal.action_type,
+        target_id: proposal.target_id,
+        steps: proposal.steps,
         sanctuary_slug: activeSanctuarySlug,
         fields: (proposal.fields || proposal.payload || {}) as Record<string, unknown>,
       });
       if (res && res.success === false) {
-        throw new Error(res.summary || "Could not apply suggested change.");
+        throw new Error(res.error || res.summary || "Could not apply suggested change.");
       }
-      dispatchFormFill(proposal);
       setMessages((prev) =>
-        prev.map((m) => (m.id === msg.id ? { ...m, proposalApplied: true } : m))
+        prev.map((m) => (m.id === msg.id ? { ...m, proposalApplied: true, proposalResult: res.summary } : m))
       );
     } catch (err) {
       setMessages((prev) => [
@@ -450,18 +465,35 @@ export default function ClinicalCopilotDrawer({
                   )}
 
                   {/* Preview-then-Approve Card for Suggested CRM Changes */}
-                  {m.form_fill_proposal && !m.isError && (
+                  {m.form_fill_proposal?.form_type === "disambiguation" && !m.isError && (
+                    <div className="mt-2 flex flex-col gap-1.5">
+                      {(m.form_fill_proposal.disambiguation?.options || []).map((option) => (
+                        <button
+                          key={option.reply_text}
+                          type="button"
+                          disabled={sending}
+                          onClick={() => sendPrompt(option.reply_text)}
+                          className="w-full text-left px-3 py-2 rounded-lg bg-[#FAF7F2] hover:bg-[#F2ECE4] border border-[#E5DDD0] cursor-pointer disabled:opacity-50"
+                        >
+                          <span className="block font-semibold text-[#2D3E35]">{option.label}</span>
+                          {option.subtitle && <span className="block text-[11px] text-[#5C6B5E]">{option.subtitle}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {m.form_fill_proposal && needsApproval(m.form_fill_proposal) && !m.isError && (
                     <div className="mt-2 p-3 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] space-y-2">
                       <div className="font-semibold text-[#2D3E35]">
                         {m.form_fill_proposal.form_title || "Suggested CRM Update"}
                       </div>
-                      {m.form_fill_proposal.summary && (
-                        <p className="text-[11px] text-[#5C6B5E]">{m.form_fill_proposal.summary}</p>
+                      {m.form_fill_proposal.summary && !plain(m.text).includes(plain(m.form_fill_proposal.summary)) && (
+                        <div className="text-[11px] text-[#5C6B5E]">{renderFormattedText(m.form_fill_proposal.summary)}</div>
                       )}
                       {m.proposalApplied ? (
-                        <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Saved to CRM</span>
+                        <div role="status" className="flex items-start gap-1.5 text-[11px] text-emerald-800">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <div>{renderFormattedText(m.proposalResult || "Saved to the CRM.")}</div>
                         </div>
                       ) : (
                         <button

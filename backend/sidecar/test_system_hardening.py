@@ -369,7 +369,7 @@ def test_broadened_copilot_business_modes():
     )
     assert any(tc.get("tool") == "generate_chef_dietary_matrix" for tc in res_chef.get("tool_calls", []))
     chef_context = next(tc["summary"] for tc in res_chef["tool_calls"] if tc.get("tool") == "generate_chef_dietary_matrix")
-    assert "DIETARY MATRIX" in chef_context
+    assert "Dietary & Allergy Matrix" in chef_context
     assert "Lady Elena" not in chef_context  # guests and allergies must come from records on file, never be invented
 
     # 5. Pillar 5: Clinical Somatic Safety Contraindication Triage

@@ -293,7 +293,7 @@ def test_e2e_inbound_vax_email_to_commission_settlement_and_audit_trail(r5_env, 
     assert r_audit.status_code == 200
     actions = {ev["action"] for ev in r_audit.json()}
     assert "CREATE_COMMISSION" in actions
-    assert "COPILOT_RECORD_PAYMENT" in actions
+    assert "RECORD_PAYMENT" in actions  # recorded through the Billing route
 
     db.expire_all()
     assert db.query(CRMTrip).filter(CRMTrip.id == trip.id).first().final_balance == 0.0

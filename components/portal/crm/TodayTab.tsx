@@ -19,16 +19,19 @@ import {
   CRMTaskBucket,
   CRMTodayDeparture,
   CRMTodayResponse,
+  CRMTripItem,
   createCrmTask,
   fetchCrmToday,
   updateCrmTask,
 } from "@/lib/sidecar-api";
 import { addDays, formatDay, officeToday, passportLabel, relativeDays, usd } from "@/lib/crm-display";
+import TaskTemplatePicker from "./TaskTemplatePicker";
 
 interface TodayTabProps {
   /** Changes each time the CRM reloads, so this list reloads with it. 0 means the first load is still running. */
   revision: number;
   clients: CRMClientItem[];
+  trips: CRMTripItem[];
   onInspectGuest: (clientId: string) => void;
   onInspectTrip: (tripId: string) => void;
   onNotify: (message: string) => void;
@@ -284,12 +287,12 @@ function AddTaskForm({
   );
 }
 
-export default function TodayTab({ revision, clients, onInspectGuest, onInspectTrip, onNotify }: TodayTabProps) {
+export default function TodayTab({ revision, clients, trips, onInspectGuest, onInspectTrip, onNotify }: TodayTabProps) {
   const [data, setData] = useState<CRMTodayResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
-  const [showAddTask, setShowAddTask] = useState(false);
+  const [taskPanel, setTaskPanel] = useState<"task" | "checklist" | null>(null);
   const [showLater, setShowLater] = useState(false);
 
   useEffect(() => {
@@ -375,23 +378,44 @@ export default function TodayTab({ revision, clients, onInspectGuest, onInspectT
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
-        <section aria-label="Tasks" className="bg-white rounded-xl border border-[#E5DDD0] p-4 space-y-3 lg:row-span-3">
+        <section aria-label="Tasks" className="bg-white rounded-xl border border-[#E5DDD0] p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 font-serif font-bold text-sm text-[#2D3E35]">
               <ListTodo className="w-4 h-4 text-[#C07D63]" />
               <span>Tasks</span>
             </h2>
-            <button type="button" onClick={() => setShowAddTask((open) => !open)} className={`${smallButton} inline-flex items-center gap-1`}>
-              <Plus className="w-3 h-3" />
-              {showAddTask ? "Close" : "Add task"}
-            </button>
+            <div className="flex items-center gap-1.5">
+              {(["task", "checklist"] as const).map((panel) => (
+                <button
+                  key={panel}
+                  type="button"
+                  aria-expanded={taskPanel === panel}
+                  onClick={() => setTaskPanel((open) => (open === panel ? null : panel))}
+                  className={`${smallButton} inline-flex items-center gap-1`}
+                >
+                  {taskPanel !== panel && <Plus className="w-3 h-3" />}
+                  {taskPanel === panel ? "Close" : `Add ${panel}`}
+                </button>
+              ))}
+            </div>
           </div>
-          {showAddTask && (
+          {taskPanel === "checklist" && (
+            <TaskTemplatePicker
+              trips={trips}
+              onError={(message) => onNotify(`Notice: ${message}`)}
+              onAdded={(message) => {
+                onNotify(message);
+                setTaskPanel(null);
+                reload();
+              }}
+            />
+          )}
+          {taskPanel === "task" && (
             <AddTaskForm
               clients={clients}
               onNotify={onNotify}
               onAdded={() => {
-                setShowAddTask(false);
+                setTaskPanel(null);
                 reload();
               }}
             />
@@ -432,93 +456,95 @@ export default function TodayTab({ revision, clients, onInspectGuest, onInspectT
           })}
         </section>
 
-        <Section
-          icon={<CreditCard className="w-4 h-4 text-emerald-700" />}
-          title="Payments due"
-          count={data.payments.length}
-          empty="No payment is due in the next 14 days."
-        >
-          {data.payments.map((p) => (
-            <Row
-              key={p.trip_id}
-              name={`${p.client_name}, ${usd(p.amount)}`}
-              detail={`${p.kind} for ${p.retreat}, due ${formatDay(p.due_date)}`}
-              note={p.days_until < 0 ? `${-p.days_until} ${p.days_until === -1 ? "day" : "days"} late` : relativeDays(p.days_until)}
-              urgent={p.days_until <= 0}
-              onOpen={() => onInspectTrip(p.trip_id)}
-            />
-          ))}
-        </Section>
-
-        {data.on_retreat.length > 0 && (
+        <div className="space-y-3">
           <Section
-            icon={<CheckCircle2 className="w-4 h-4 text-emerald-700" />}
-            title="On retreat now"
-            count={data.on_retreat.length}
-            empty=""
+            icon={<CreditCard className="w-4 h-4 text-emerald-700" />}
+            title="Payments due"
+            count={data.payments.length}
+            empty="No payment is due in the next 14 days."
           >
-            {data.on_retreat.map((trip) => departureRow(trip, `until ${formatDay(trip.end_date)}`))}
-          </Section>
-        )}
-
-        <Section
-          icon={<PlaneLanding className="w-4 h-4 text-[#C07D63]" />}
-          title="Arriving soon"
-          count={data.arrivals.length}
-          empty="Nobody arrives in the next 30 days."
-        >
-          {data.arrivals.map((trip) => departureRow(trip, relativeDays(trip.days_until)))}
-        </Section>
-
-        <Section
-          icon={<Plane className="w-4 h-4 text-blue-700" />}
-          title="No flight on file"
-          count={data.missing_flights.length}
-          empty="Every guest arriving in the next 60 days has a flight."
-        >
-          {data.missing_flights.map((trip) => (
-            <Row
-              key={trip.trip_id}
-              name={trip.client_name}
-              detail={`${trip.retreat}, ${trip.dates}`}
-              note={relativeDays(trip.days_until)}
-              urgent={trip.days_until <= 14}
-              onOpen={() => onInspectTrip(trip.trip_id)}
-            />
-          ))}
-        </Section>
-
-        <Section
-          icon={<AlertTriangle className="w-4 h-4 text-amber-700" />}
-          title="Passports to check"
-          count={data.passports.length}
-          empty="Every upcoming guest has a valid passport on file."
-        >
-          {data.passports.map((p) => (
-            <Row
-              key={p.client_id}
-              name={p.client_name}
-              detail={`${passportLabel(p.status)}${p.passport_expiry ? `, expires ${formatDay(p.passport_expiry)}` : ""}. ${p.retreat}`}
-              note={`travels ${relativeDays(p.days_until)}`}
-              urgent={p.blocks_travel}
-              onOpen={() => onInspectGuest(p.client_id)}
-            />
-          ))}
-        </Section>
-
-        {data.birthdays.length > 0 && (
-          <Section icon={<Cake className="w-4 h-4 text-[#C07D63]" />} title="Birthdays" count={data.birthdays.length} empty="">
-            {data.birthdays.map((b) => (
+            {data.payments.map((p) => (
               <Row
-                key={b.client_id}
-                name={b.client_name}
-                detail={formatDay(b.date)}
-                note={relativeDays(b.days_until)}
-                onOpen={() => onInspectGuest(b.client_id)}
+                key={p.trip_id}
+                name={`${p.client_name}, ${usd(p.amount)}`}
+                detail={`${p.kind} for ${p.retreat}, due ${formatDay(p.due_date)}`}
+                note={p.days_until < 0 ? `${-p.days_until} ${p.days_until === -1 ? "day" : "days"} late` : relativeDays(p.days_until)}
+                urgent={p.days_until <= 0}
+                onOpen={() => onInspectTrip(p.trip_id)}
               />
             ))}
           </Section>
-        )}
+
+          {data.on_retreat.length > 0 && (
+            <Section
+              icon={<CheckCircle2 className="w-4 h-4 text-emerald-700" />}
+              title="On retreat now"
+              count={data.on_retreat.length}
+              empty=""
+            >
+              {data.on_retreat.map((trip) => departureRow(trip, `until ${formatDay(trip.end_date)}`))}
+            </Section>
+          )}
+
+          <Section
+            icon={<PlaneLanding className="w-4 h-4 text-[#C07D63]" />}
+            title="Arriving soon"
+            count={data.arrivals.length}
+            empty="Nobody arrives in the next 30 days."
+          >
+            {data.arrivals.map((trip) => departureRow(trip, relativeDays(trip.days_until)))}
+          </Section>
+
+          <Section
+            icon={<Plane className="w-4 h-4 text-blue-700" />}
+            title="No flight on file"
+            count={data.missing_flights.length}
+            empty="Every guest arriving in the next 60 days has a flight."
+          >
+            {data.missing_flights.map((trip) => (
+              <Row
+                key={trip.trip_id}
+                name={trip.client_name}
+                detail={`${trip.retreat}, ${trip.dates}`}
+                note={relativeDays(trip.days_until)}
+                urgent={trip.days_until <= 14}
+                onOpen={() => onInspectTrip(trip.trip_id)}
+              />
+            ))}
+          </Section>
+
+          <Section
+            icon={<AlertTriangle className="w-4 h-4 text-amber-700" />}
+            title="Passports to check"
+            count={data.passports.length}
+            empty="Every upcoming guest has a valid passport on file."
+          >
+            {data.passports.map((p) => (
+              <Row
+                key={p.client_id}
+                name={p.client_name}
+                detail={`${passportLabel(p.status)}${p.passport_expiry ? `, expires ${formatDay(p.passport_expiry)}` : ""}. ${p.retreat}`}
+                note={`travels ${relativeDays(p.days_until)}`}
+                urgent={p.blocks_travel}
+                onOpen={() => onInspectGuest(p.client_id)}
+              />
+            ))}
+          </Section>
+
+          {data.birthdays.length > 0 && (
+            <Section icon={<Cake className="w-4 h-4 text-[#C07D63]" />} title="Birthdays" count={data.birthdays.length} empty="">
+              {data.birthdays.map((b) => (
+                <Row
+                  key={b.client_id}
+                  name={b.client_name}
+                  detail={formatDay(b.date)}
+                  note={relativeDays(b.days_until)}
+                  onOpen={() => onInspectGuest(b.client_id)}
+                />
+              ))}
+            </Section>
+          )}
+        </div>
       </div>
     </div>
   );

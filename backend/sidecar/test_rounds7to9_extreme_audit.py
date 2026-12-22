@@ -322,9 +322,13 @@ class TestRound8CalendarFlightMergeAndGeoBounds:
         assert "SUMMARY:FORGED_PHISHING_EVENT" not in ics_lines
         assert "URL:https://evil.example" not in ics_lines
 
-        # Flagship Puerto Vallarta 2027 cohort appears in calendar events
-        evts = client.get("/api/v1/sidecar/calendar/events?sanctuary_slug=puerto-vallarta-2027", headers=hdrs).json()
-        assert any(e["id"] == "cohort_pv_2027" for e in evts)
+        # A cohort with confirmed dates appears in calendar events; "Fall 2027" has no day to place it on yet
+        def cohort_events(slug):
+            evts = client.get(f"/api/v1/sidecar/calendar/events?sanctuary_slug={slug}", headers=hdrs).json()
+            return [e for e in evts if e["category"] == "COHORT" and e["sanctuary_slug"] == slug]
+
+        assert cohort_events("cozumel-2027")
+        assert not cohort_events("puerto-vallarta-2027")
 
     def test_r8_02_batch_flight_disruption_preserves_airline_and_skips_cancelled_trips(self):
         hdrs = admin_headers()

@@ -77,22 +77,23 @@ export default function PortalDashboard() {
 
   const initProposalForm = (prop: FormFillProposal) => {
     const f = prop.fields || prop.payload || {};
-    const nights = Number(f.nights) || 3;
-    const total = Number(f.total_amount) || 2450;
+    // What the memo or message did not say stays empty, so nobody approves an invented name, address or price.
+    const nights = Number(f.nights) || 0;
+    const total = Number(f.total_amount) || 0;
     const dep = Number(f.deposit_30) || Math.round(total * 0.3);
     const bal = Number(f.balance_70) || (total - dep);
 
     setProposalFormData({
-      client_name: (f.client_name as string) || "Prospective Traveler",
-      email: (f.email as string) || `${String(f.client_name || "traveler").toLowerCase().replace(/\s+/g, ".")}@example.com`,
-      phone: (f.phone as string) || "+1 (555) 019-2834",
+      client_name: (f.client_name as string) || "",
+      email: (f.email as string) || "",
+      phone: (f.phone as string) || "",
       sanctuary_slug: (f.sanctuary_slug as string) || "puerto-vallarta-2027",
       room_tier: (f.room_tier as string) || "Oceanfront King Suite",
       nights: nights,
       total_amount: total,
       deposit_30: dep,
       balance_70: bal,
-      clinical_notes: (f.clinical_notes as string) || (f.intentions as string) || "Nervous system reset & restorative sleep",
+      clinical_notes: (f.clinical_notes as string) || (f.intentions as string) || "",
     });
   };
 
@@ -207,13 +208,13 @@ export default function PortalDashboard() {
     try {
       const f = proposalFormData;
       const newIntake = await createStagedIntake({
-        client_name: f.client_name || "Prospective Traveler",
-        email: f.email || `${String(f.client_name || "traveler").toLowerCase().replace(/\s+/g, ".")}@example.com`,
-        phone: f.phone || "+1 (555) 019-2834",
+        client_name: f.client_name,
+        email: f.email,
+        phone: f.phone,
         sanctuary_slug: f.sanctuary_slug || "nosara",
         room_tier: f.room_tier || "Private Villa Sanctuary",
         clinical_profile: {
-          intentions: f.clinical_notes || "Nervous system reset & restorative sleep",
+          intentions: f.clinical_notes || "",
           health_notes: f.clinical_notes || "",
           nights: Number(f.nights),
           total_amount: Number(f.total_amount),
@@ -1003,7 +1004,7 @@ export default function PortalDashboard() {
                     {stagedProposal.form_title || "Review & Approve Guest Intake"}
                   </h3>
                   <p className="text-xs text-[#5C6B5E]">
-                    Founder Oversight · 100% Founder Approved · Verified Data
+                    Nothing is saved until you approve it
                   </p>
                 </div>
               </div>
@@ -1022,9 +1023,7 @@ export default function PortalDashboard() {
                     <ShieldCheck className="w-4 h-4 text-amber-600" />
                     <span>Proposed by AI Copilot</span>
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3" /> Data Verified for KAI Sanctuary CRM
-                  </span>
+                  <span className="text-[10px] font-bold">Check every field before saving</span>
                 </div>
                 <p className="text-[11px] text-[#5C6B5E] leading-relaxed">
                   {stagedProposal.summary}
@@ -1063,11 +1062,10 @@ export default function PortalDashboard() {
 
                   <div>
                     <label className="text-[10px] font-bold text-[#5C6B5E] uppercase tracking-wider block mb-1">
-                      Guest Phone Number *
+                      Guest Phone Number
                     </label>
                     <input
                       type="text"
-                      required
                       value={proposalFormData.phone}
                       onChange={(e) => setProposalFormData({ ...proposalFormData, phone: e.target.value })}
                       className="w-full px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]/60 text-xs font-semibold text-[#2D3E35] focus:bg-white focus:ring-2 focus:ring-[#2D3E35]/30 outline-none"
@@ -1084,6 +1082,10 @@ export default function PortalDashboard() {
                       onChange={(e) => setProposalFormData({ ...proposalFormData, sanctuary_slug: e.target.value })}
                       className="w-full px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]/60 text-xs font-semibold text-[#2D3E35] focus:bg-white focus:ring-2 focus:ring-[#2D3E35]/30 outline-none"
                     >
+                      {!["puerto-vallarta-2027", "nosara", "amalfi", "bali", "riviera-maya"].includes(proposalFormData.sanctuary_slug) && (
+                        <option value={proposalFormData.sanctuary_slug}>{proposalFormData.sanctuary_slug}</option>
+                      )}
+                      <option value="puerto-vallarta-2027">Puerto Vallarta, Mexico</option>
                       <option value="nosara">Nosara, Costa Rica</option>
                       <option value="amalfi">Amalfi Coast, Italy</option>
                       <option value="bali">Ubud, Bali</option>
@@ -1100,6 +1102,9 @@ export default function PortalDashboard() {
                       onChange={(e) => setProposalFormData({ ...proposalFormData, room_tier: e.target.value })}
                       className="w-full px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]/60 text-xs font-semibold text-[#2D3E35] focus:bg-white focus:ring-2 focus:ring-[#2D3E35]/30 outline-none"
                     >
+                      {!["Private Villa Sanctuary", "Ocean Pavilion Suite", "Sacred Mountain Compound", "Presidential Wellness Estate"].includes(proposalFormData.room_tier) && (
+                        <option value={proposalFormData.room_tier}>{proposalFormData.room_tier}</option>
+                      )}
                       <option value="Private Villa Sanctuary">Private Villa Sanctuary</option>
                       <option value="Ocean Pavilion Suite">Ocean Pavilion Suite</option>
                       <option value="Sacred Mountain Compound">Sacred Mountain Compound</option>
@@ -1116,20 +1121,8 @@ export default function PortalDashboard() {
                       min={1}
                       max={30}
                       required
-                      value={proposalFormData.nights}
-                      onChange={(e) => {
-                        const nights = Math.max(1, parseInt(e.target.value) || 1);
-                        const total = nights * 1900;
-                        const dep = Math.round(total * 0.3);
-                        const bal = total - dep;
-                        setProposalFormData({
-                          ...proposalFormData,
-                          nights,
-                          total_amount: total,
-                          deposit_30: dep,
-                          balance_70: bal
-                        });
-                      }}
+                      value={proposalFormData.nights || ""}
+                      onChange={(e) => setProposalFormData({ ...proposalFormData, nights: parseInt(e.target.value) || 0 })}
                       className="w-full px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]/60 text-xs font-semibold text-[#2D3E35] focus:bg-white focus:ring-2 focus:ring-[#2D3E35]/30 outline-none"
                     />
                   </div>
@@ -1140,9 +1133,9 @@ export default function PortalDashboard() {
                     </label>
                     <input
                       type="number"
-                      min={0}
+                      min={1}
                       required
-                      value={proposalFormData.total_amount}
+                      value={proposalFormData.total_amount || ""}
                       onChange={(e) => {
                         const total = Math.max(0, parseInt(e.target.value) || 0);
                         const dep = Math.round(total * 0.3);
@@ -1187,7 +1180,7 @@ export default function PortalDashboard() {
                     value={proposalFormData.clinical_notes}
                     onChange={(e) => setProposalFormData({ ...proposalFormData, clinical_notes: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]/60 text-xs text-[#2D3E35] focus:bg-white focus:ring-2 focus:ring-[#2D3E35]/30 outline-none"
-                    placeholder="Nervous system reset & restorative sleep protocols..."
+                    placeholder="What the guest asked for, and anything the team should know"
                   />
                 </div>
 

@@ -32,7 +32,7 @@ This repository contains the three parts of the KAI system:
 ## Key Pages
 
 ### Public Website
-* **Retreats (`/retreats`)**: Upcoming and past retreats, including Marival Armony in Puerto Vallarta (Jan 28–31, 2027) and El Dorado Seaside Palms in the Riviera Maya.
+* **Retreats (`/retreats`)**: Upcoming and past retreats, including Marival Armony in Puerto Vallarta (Fall 2027) and El Dorado Seaside Palms in the Riviera Maya.
 * **The Hearts Behind KAI (`/about`)**: Kareena and Armaan Islam's story, background, and the *Living BIG — Be In Gratitude* philosophy.
 * **Beyond The Retreats (`/newsletter`)**: Newsletter signup, reflections from Kareena and Armaan, and press features from *TravelAge West*, *Travel Weekly*, and *Click2Houston*.
 * **Reserve (`/book`)**: Booking request and guest health/dietary intake form.

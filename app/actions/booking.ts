@@ -176,7 +176,7 @@ export async function submitBookingInquiry(
   const retreat = getRetreatById(data.retreatId);
   const retreatTitle = (retreat ? `${retreat.title} (${retreat.destination})` : data.retreatId).replace(/[\r\n]+/g, " ");
   const safeGuestName = data.fullName.replace(/[\r\n]+/g, " ").trim();
-  const retreatDates = retreat ? retreat.dates : "January 28 – 31, 2027";
+  const retreatDates = retreat ? retreat.dates : "Dates to be confirmed";
   const resendApiKey = process.env.RESEND_API_KEY;
   const fromEmailAdmin =
     process.env.RESEND_FROM_EMAIL || "KAI Sanctuary Reservations <reservations@kaiwellnessretreats.com>";

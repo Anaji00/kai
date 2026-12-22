@@ -46,9 +46,19 @@ const REQUIRED: Array<[DraftField, string]> = [
 
 const amountText = (value: number) => (value > 0 ? String(value) : "");
 
+/** The one retreat whose town the text names. Two matches are left for a person to settle. */
+function retreatNamedIn(text: string, cohorts: CRMCohortItem[]): CRMCohortItem | undefined {
+  const lower = text.toLowerCase();
+  const named = cohorts.filter((c) => {
+    const town = (c.destination || "").split(",")[0].trim().toLowerCase();
+    return town.length > 3 && lower.includes(town);
+  });
+  return named.length === 1 ? named[0] : undefined;
+}
+
 function draftFromText(text: string, cohorts: CRMCohortItem[]): BookingDraft {
   const found = parseSmartPasteText(text);
-  const cohort = cohorts.find((c) => sameSlug(c.slug, found.sanctuary_slug));
+  const cohort = cohorts.find((c) => sameSlug(c.slug, found.sanctuary_slug)) || retreatNamedIn(text, cohorts);
   return {
     guestName: found.guest_name,
     email: found.email,
@@ -57,7 +67,7 @@ function draftFromText(text: string, cohorts: CRMCohortItem[]): BookingDraft {
     companionName: found.companion_name || "",
     companionEmail: "",
     retreatSlug: cohort?.slug || "",
-    dates: cohort?.dates || "",
+    dates: found.dates || cohort?.dates || "",
     roomTier: found.room_tier,
     total: amountText(found.total_investment),
     paid: amountText(found.deposit_paid),

@@ -58,17 +58,17 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
         "destination": "Puerto Vallarta, Jalisco",
         "country": "Mexico",
         "locationDetails": "Marival Armony Luxury Resort & Suites • Punta de Mita & Banderas Bay",
-        "dates": "January 28 – 31, 2027",
+        "dates": "Fall 2027",
         "year": 2027,
-        "season": "Winter",
+        "season": "Fall",
         "duration": "4 Days / 3 Nights",
         "spotsTotal": 14,
         "baseSpotsRemaining": 14,
         "investmentStarting": "$2,450",
-        "tagline": "The inaugural 2027 KAI retreat at Marival Armony — where your peace within blends with the pieces around on the Sierra Madre coast.",
-        "description": "Our flagship First Retreat of 2027 at Marival Armony in Puerto Vallarta / Punta de Mita. Set where the emerald Sierra Madre Occidental mountains meet the tranquil sapphire waters of Banderas Bay, this 4-day sanctuary blends Kareena Islam's clinical somatic restoration and 432Hz crystal bowl acoustics with Armaan Islam's endurance recovery protocols and deep Jalisco cultural integration.",
+        "tagline": "The fall 2027 KAI retreat at Marival Armony — where your peace within blends with the pieces around on the Sierra Madre coast.",
+        "description": "Our fall 2027 retreat at Marival Armony in Puerto Vallarta / Punta de Mita. Set where the emerald Sierra Madre Occidental mountains meet the tranquil sapphire waters of Banderas Bay, this 4-day sanctuary blends Kareena Islam's clinical somatic restoration and 432Hz crystal bowl acoustics with Armaan Islam's endurance recovery protocols and deep Jalisco cultural integration.",
         "clinicalFocus": [
-            "Post-winter circadian and cortisol reset via morning Pacific solar light and negative marine ion immersion",
+            "Circadian and cortisol reset via morning Pacific solar light and negative marine ion immersion",
             "Vagus nerve down-regulation combining 432Hz crystal singing bowls with rhythmic ocean acoustics",
             "Endurance recovery & metabolic restoration co-designed with Ironman athlete Armaan Islam & nurse clinician Kareena Islam, BSN, RN"
         ],
@@ -82,7 +82,7 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
             "Wixárika (Huichol) sacred beadwork & ancestral storytelling dialogue with local Sierra Madre artisans",
             "Cacao & copal intention ceremony honoring coastal Jalisco Indigenous traditions",
             "Regional Nayarit & Jalisco sea-to-table healing gastronomy featuring heritage corn, Pacific catch, and anti-inflammatory botanicals",
-            "Guided coastal ecology walk & Banderas Bay humpback whale migration observation (peak late-January season)"
+            "Guided coastal ecology walk along Banderas Bay"
         ],
         "inclusions": [
             "3 nights luxury all-inclusive oceanfront or lush botanical suite accommodations at Marival Armony Resort & Suites",
@@ -102,7 +102,7 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
         ],
         "schedule": [
             {
-                "day": "Day 1 • Jan 28",
+                "day": "Day 1",
                 "title": "Arrival in Banderas Bay & Somatic Unwinding",
                 "highlights": [
                     "VIP pickup at Puerto Vallarta Airport (PVR) & private coastal transfer to Marival Armony",
@@ -112,17 +112,17 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
                 ]
             },
             {
-                "day": "Day 2 • Jan 29",
+                "day": "Day 2",
                 "title": "Peace Within & The Pieces Around: Movement & Culture",
                 "highlights": [
-                    "Sunrise anatomical vinyasa & vagal breathwork overlooking Banderas Bay (whale sightings common)",
+                    "Sunrise anatomical vinyasa & vagal breathwork overlooking Banderas Bay",
                     "Founders Seminar with Kareena & Armaan: Clinical Somatics Meets Ironman Endurance Recovery",
                     "Wixárika (Huichol) cultural integration & Melange Spa thermal hydrotherapy circuit",
                     "Starlight 432Hz crystal singing bowl sound bath on the ocean terrace"
                 ]
             },
             {
-                "day": "Day 3 • Jan 30",
+                "day": "Day 3",
                 "title": "Ocean Hydrotherapy, Sierra Madre Wisdom & Integration",
                 "highlights": [
                     "Morning coastal mobility, myofascial release & guided ocean immersion",
@@ -132,7 +132,7 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
                 ]
             },
             {
-                "day": "Day 4 • Jan 31",
+                "day": "Day 4",
                 "title": "Renewal & Return",
                 "highlights": [
                     "Sunrise gratitude meditation & circadian anchoring protocol for home",

@@ -109,6 +109,35 @@ def _init_db_schema():
     _apply_schema(engine)
 
 
+def _move_marival_bookings(db, slugs) -> int:
+    """
+    Gives bookings still on Marival's old January dates the dates its retreat has now, with their checklist tasks.
+    Otherwise the CRM chases a balance and flights for a January trip that is not happening.
+    """
+    from datetime import date
+    from backend.models import SanctuaryCohort
+    from backend.sidecar.models import CRMTrip
+    from backend.sidecar.services.crm_ledger import CANCELLED_STATUSES
+    from backend.sidecar.services.guest_profile import parse_trip_window
+    from backend.sidecar.services.task_templates import move_with_trip
+
+    january = (date(2027, 1, 28), date(2027, 1, 31))
+    cohort = db.query(SanctuaryCohort).filter(SanctuaryCohort.slug.in_(slugs)).first()
+    if not cohort or not cohort.dates or parse_trip_window(cohort.dates) == january:
+        return 0
+    moved = 0
+    for trip in db.query(CRMTrip).filter(CRMTrip.sanctuary_slug.in_(slugs)):
+        if (trip.status or "").upper() in CANCELLED_STATUSES | {"COMPLETED"} or parse_trip_window(trip.dates) != january:
+            continue
+        old_dates, trip.dates = trip.dates, cohort.dates
+        move_with_trip(db, trip, old_dates, trip.sanctuary_slug)
+        moved += 1
+    db.commit()
+    if moved:
+        logger.info(f"Moved {moved} Marival Armony booking(s) to {cohort.dates}.")
+    return moved
+
+
 def _apply_schema(engine):
     SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     import backend.models as core_models  # noqa: F401
@@ -367,6 +396,32 @@ def _apply_schema(engine):
                 logger.info(f"Seeded {len(missing)} database-backed sanctuary cohort(s) from the retreats catalog.")
     except Exception as e:
         logger.warning(f"SanctuaryCohort auto-seed notice: {e}")
+
+    # 4b. Marival Armony moved from January 28 – 31 to fall 2027. Cohorts seeded with the old dates are
+    # corrected here; one that staff have already given other dates is left alone.
+    try:
+        from backend.models import SanctuaryCohort
+        from backend.services.retreats_service import RETREATS_CATALOG
+        marival = next(r for r in RETREATS_CATALOG if r["id"] == "puerto-vallarta-2027")
+        with SessionLocal() as db:
+            moved = db.query(SanctuaryCohort).filter(
+                SanctuaryCohort.slug.in_([marival["id"], marival["slug"]]),
+                SanctuaryCohort.dates == "January 28 – 31, 2027",
+            ).update(
+                {
+                    "dates": marival["dates"],
+                    "season": marival["season"],
+                    "tagline": marival["tagline"],
+                    "description": marival["description"],
+                },
+                synchronize_session=False,
+            )
+            db.commit()
+            if moved:
+                logger.info("Moved the Marival Armony cohort to fall 2027.")
+            _move_marival_bookings(db, [marival["id"], marival["slug"]])
+    except Exception as e:
+        logger.warning(f"Marival Armony date update notice: {e}")
 
     # 5. First operator account
     try:

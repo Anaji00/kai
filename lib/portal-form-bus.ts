@@ -251,3 +251,29 @@ export function triggerCopilotForGuest(guestName: string, query?: string, sanctu
     );
   }
 }
+
+/** What the assistant can ask the CRM page to show: a tab, a roster filter, a guest or a form. */
+export type CrmCommand = Record<string, unknown>;
+
+export const CRM_COMMAND_EVENT = "kai:crm:command";
+
+let pendingCrmCommand: CrmCommand | null = null;
+
+/** Shows something on the CRM page. When another page is open, the command waits until the CRM page has loaded. */
+export function dispatchCrmCommand(command: CrmCommand, openPage: (route: string) => void): void {
+  const route = typeof command.route === "string" && command.route ? command.route : "/portal/crm";
+  if (route !== "/portal/crm") {
+    openPage(route);
+  } else if (window.location.pathname === "/portal/crm") {
+    window.dispatchEvent(new CustomEvent(CRM_COMMAND_EVENT, { detail: command }));
+  } else {
+    pendingCrmCommand = command;
+    openPage(route);
+  }
+}
+
+export function takePendingCrmCommand(): CrmCommand | null {
+  const command = pendingCrmCommand;
+  pendingCrmCommand = null;
+  return command;
+}

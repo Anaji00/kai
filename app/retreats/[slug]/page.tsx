@@ -125,13 +125,14 @@ export default async function RetreatDetailPage({ params }: PageProps) {
     ],
   };
 
-  const eventJsonLd = {
+  // Search engines require a start date on events, so retreats without confirmed dates leave this out.
+  const eventJsonLd = retreat.startDate && retreat.endDate ? {
     "@context": "https://schema.org",
     "@type": "Event",
     name: retreat.title,
     description: retreat.description,
-    startDate: retreat.startDate ? `${retreat.startDate}T09:00:00` : "2027-01-28T09:00:00",
-    endDate: retreat.endDate ? `${retreat.endDate}T14:00:00` : "2027-01-31T14:00:00",
+    startDate: `${retreat.startDate}T09:00:00`,
+    endDate: `${retreat.endDate}T14:00:00`,
     eventStatus: "https://schema.org/EventScheduled",
     eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
     location: {
@@ -165,7 +166,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
       validFrom: "2026-01-01T00:00:00Z",
       url: `https://kaiwellnessretreats.com/book?retreat=${retreat.id}`,
     },
-  };
+  } : null;
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -210,10 +211,12 @@ export default async function RetreatDetailPage({ params }: PageProps) {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd).replace(/</g, "\\u003c") }}
       />
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(eventJsonLd).replace(/</g, "\\u003c") }}
-      />
+      {eventJsonLd && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(eventJsonLd).replace(/</g, "\\u003c") }}
+        />
+      )}
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}

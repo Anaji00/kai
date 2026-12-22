@@ -49,5 +49,7 @@ __pycache__/
 *.db
 *.db-shm
 *.db-wal
+# Guest documents uploaded while running locally: passports must never reach this public repository
+uploads/
 # Scratch test and verification scripts
 scratch/

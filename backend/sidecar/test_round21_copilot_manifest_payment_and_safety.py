@@ -150,9 +150,9 @@ def test_export_manifest_excludes_cancelled_and_survives_corrupted_smart_flight(
 
 def test_record_payment_never_overrides_medical_freeze_and_recovers_corrupted_history(db_session, admin):
     """
-    Recording a full payment on a MEDICAL_FREEZE trip must NEVER silently flip
-    its status to CONFIRMED (clinical freeze always dominates), and must safely
-    recover from a corrupted non-list payment_history without exploding a string into chars.
+    A payment on a MEDICAL_FREEZE trip is refused, as it is in Billing, so it cannot flip the
+    status to CONFIRMED. Once the trip is live again, a corrupted non-list payment_history is
+    replaced without exploding a string into chars.
     """
     _seed_cohort(db_session)
     client = CRMClient(
@@ -183,12 +183,22 @@ def test_record_payment_never_overrides_medical_freeze_and_recovers_corrupted_hi
         db=db_session,
         admin=admin,
     )
-    assert res["success"] is True, f"Payment failed: {res}"
-
+    assert res["success"] is False
     db_session.refresh(trip)
     assert trip.status == "MEDICAL_FREEZE", (
         f"CLINICAL SAFETY VIOLATION: payment silently overrode MEDICAL_FREEZE to {trip.status}!"
     )
+
+    trip.status = "PROPOSED_ITINERARY"  # lifted by a nurse
+    db_session.commit()
+    res = execute_universal_action(
+        "record_payment",
+        {"client_id": client.id, "trip_id": trip.id, "amount": 5000.0, "payment_method": "Wire"},
+        db=db_session,
+        admin=admin,
+    )
+    assert res["success"] is True, f"Payment failed: {res}"
+    db_session.refresh(trip)
     assert isinstance(trip.payment_history, list)
     assert len(trip.payment_history) == 1, f"Corrupted payment_history exploded into chars: {trip.payment_history}"
     assert isinstance(trip.payment_history[0], dict)

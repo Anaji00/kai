@@ -62,19 +62,17 @@ export const RETREATS: Retreat[] = [
     destination: "Puerto Vallarta, Jalisco",
     country: "Mexico",
     locationDetails: "Marival Armony Luxury Resort & Suites • Punta de Mita",
-    dates: "January 28 – 31, 2027",
-    startDate: "2027-01-28",
-    endDate: "2027-01-31",
+    dates: "Fall 2027",
     year: 2027,
-    season: "Winter",
+    season: "Fall",
     duration: "4 Days / 3 Nights",
     spotsTotal: 14,
     spotsRemaining: 14,
     investmentStarting: "$2,450",
-    tagline: "Four days on Banderas Bay, where the Sierra Madre runs down to the Pacific and humpback whales pass offshore in winter.",
-    description: "Marival Armony sits in Punta de Mita, on the north shore of Banderas Bay outside Puerto Vallarta. The mountains come right down to the water here, and late January is peak season for humpback whales in the bay. Expect sunrise yoga by the ocean, evening sound baths, Jalisco cooking, and plenty of quiet time, with Kareena and Armaan hosting throughout. Details are still coming together; join the waitlist to hear first.",
+    tagline: "Four days on Banderas Bay, where the Sierra Madre runs down to the Pacific.",
+    description: "Marival Armony sits in Punta de Mita, on the north shore of Banderas Bay outside Puerto Vallarta. The mountains come right down to the water here. Join us in fall 2027 for sunrise yoga by the ocean, evening sound baths, Jalisco cooking, and plenty of quiet time, with Kareena and Armaan hosting throughout. Exact dates are still coming together; join the waitlist to hear first.",
     clinicalFocus: [
-      "A winter break with morning sunshine and time by the Pacific",
+      "A fall break with morning sunshine and time by the Pacific",
       "Crystal singing bowls and ocean sounds that can help you unwind",
       "Recovery tips from Ironman finisher Armaan Islam and nurse Kareena Islam, BSN, RN"
     ],
@@ -88,37 +86,8 @@ export const RETREATS: Retreat[] = [
       "Huichol (Wixárika) beadwork with local artisans, and the stories behind the patterns",
       "A cacao ceremony drawing on coastal Jalisco traditions",
       "Jalisco and Nayarit cooking: heirloom corn, Pacific seafood, and regional herbs",
-      "A guided nature walk and whale watching on the bay"
+      "A guided nature walk along the bay"
     ],
-    weatherProfile: {
-      targetWindow: "January 28 – 31 (Peak Dry Winter Season)",
-      avgHighF: 81,
-      avgLowF: 63,
-      avgHighC: 27,
-      avgLowC: 17,
-      humidity: "64% (Comfortable Tropical Dry Season)",
-      oceanTempF: 75,
-      oceanTempC: 24,
-      rainDays: "0.8 days / month (3% daily rain probability)",
-      uvIndex: "8 (High midday solar index; gentle morning/late-afternoon rays)",
-      climateClassification: "Tropical Savanna (Aw) — Dry Winter Microclimate",
-      climateSummary: "Late January is one of the best times to visit Puerto Vallarta: clear skies, warm 81°F (27°C) afternoons with a sea breeze, almost no rain, and cool 63°F (17°C) evenings that are perfect for sound baths outside.",
-      historicalPattern: "Based on 30-year NOAA & SMN (Servicio Meteorológico Nacional) station norms for Licenciado Gustavo Díaz Ordaz (PVR) & Punta de Mita (1995–2025): Jan 28–31 averages 9.5 hours of daily sunshine, 8–12 mph afternoon WSW sea breezes, dew points near 59°F (low mugginess), and calm morning bay swells.",
-      weatherModelNote: "High pressure usually settles over western Mexico in late January, which means steady weather, calm mornings, and a reliable afternoon sea breeze.",
-      whatToWear: {
-        morningPractice: "Moisture-wicking yoga layers with a light breathable bamboo or linen wrap for the crisp 64°F (18°C) 7:00 AM sunrise breeze.",
-        daytimeExcursion: "Sun-protective UPF linen shirt, breathable resort shorts or flowy maxi dress, polarized sunglasses, and wide-brim hat for 81°F sunshine.",
-        eveningDining: "Resort casual: linen trousers or a light dress, plus a wrap for 65°F evenings by the water."
-      },
-      whatToPack: [
-        "2–3 breathable yoga outfits",
-        "1 light cardigan, kimono, or cashmere wrap for evening sound baths & coastal breezes",
-        "2 swimsuits for the pools, the spa, and the ocean",
-        "Reef-safe mineral sunscreen (SPF 30+), polarized sunglasses, and wide-brim sun hat",
-        "Supportive walking sandals and slip-on beach footwear",
-        "Valid passport (with 6+ months validity) and reusable insulated water bottle"
-      ]
-    },
     inclusions: [
       "3 nights all-inclusive at Marival Armony in an ocean view or garden suite",
       "All meals and drinks, including fresh juices and alcohol-free options",
@@ -137,7 +106,7 @@ export const RETREATS: Retreat[] = [
     ],
     schedule: [
       {
-        day: "Day 1 • Jan 28",
+        day: "Day 1",
         title: "Arrival & Unwinding",
         highlights: [
           "Private pickup at the airport and transfer to Marival Armony",
@@ -147,17 +116,17 @@ export const RETREATS: Retreat[] = [
         ]
       },
       {
-        day: "Day 2 • Jan 29",
+        day: "Day 2",
         title: "Movement & Culture",
         highlights: [
-          "Sunrise yoga and breathwork over the bay (whales are often spotted)",
+          "Sunrise yoga and breathwork over the bay",
           "Talk with Kareena & Armaan: what nursing and Ironman training taught them about rest",
           "Huichol artisan visit, then an afternoon at the spa",
           "Sound bath under the stars"
         ]
       },
       {
-        day: "Day 3 • Jan 30",
+        day: "Day 3",
         title: "Ocean & Mountains",
         highlights: [
           "Morning stretching and a guided ocean swim",
@@ -167,7 +136,7 @@ export const RETREATS: Retreat[] = [
         ]
       },
       {
-        day: "Day 4 • Jan 31",
+        day: "Day 4",
         title: "Renewal & Return",
         highlights: [
           "Sunrise gratitude meditation, plus a simple routine to take home",

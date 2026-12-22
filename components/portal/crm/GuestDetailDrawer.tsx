@@ -28,6 +28,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { triggerCopilotForGuest } from "@/lib/portal-form-bus";
+import TaskTemplatePicker from "./TaskTemplatePicker";
 import {
   CRMClientDetailResponse,
   CRMClientItem,
@@ -163,19 +164,26 @@ export function GuestDetailDrawer({
   // Advisor Follow-Up Tasks for this Guest
   const [guestTasks, setGuestTasks] = useState<CRMAdvisorTaskItem[]>([]);
   const [showAddTaskForm, setShowAddTaskForm] = useState(false);
+  const [showChecklist, setShowChecklist] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskDue, setNewTaskDue] = useState(officeToday);
   const [newTaskAssignee, setNewTaskAssignee] = useState("Kareena Islam");
   const [savingTask, setSavingTask] = useState(false);
 
+  const loadGuestTasks = React.useCallback(
+    () =>
+      fetchCrmTasks({ client_id: client.id })
+        .then((rows) => setGuestTasks(rows))
+        .catch(() => {
+          setGuestTasks([]);
+          setSaveError("Could not load this guest's tasks.");
+        }),
+    [client.id]
+  );
+
   React.useEffect(() => {
-    fetchCrmTasks({ client_id: client.id })
-      .then((rows) => setGuestTasks(rows))
-      .catch(() => {
-        setGuestTasks([]);
-        setSaveError("Could not load this guest's tasks.");
-      });
-  }, [client.id]);
+    void loadGuestTasks();
+  }, [loadGuestTasks]);
 
   const handleAddGuestTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -764,14 +772,42 @@ export function GuestDetailDrawer({
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B5E]">
                     Tasks ({guestTasks.filter((t) => t.status !== "DONE").length} open)
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowAddTaskForm((prev) => !prev)}
-                    className="text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 cursor-pointer"
-                  >
-                    {showAddTaskForm ? "Close" : "+ Task"}
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowChecklist((prev) => !prev);
+                        setShowAddTaskForm(false);
+                      }}
+                      className="text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 cursor-pointer"
+                    >
+                      {showChecklist ? "Close checklist" : "+ Checklist"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddTaskForm((prev) => !prev);
+                        setShowChecklist(false);
+                      }}
+                      className="text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 cursor-pointer"
+                    >
+                      {showAddTaskForm ? "Close" : "+ Task"}
+                    </button>
+                  </div>
                 </div>
+
+                {showChecklist && (
+                  <TaskTemplatePicker
+                    trips={trips}
+                    onError={setSaveError}
+                    onAdded={() => {
+                      setShowChecklist(false);
+                      setSaveError(null);
+                      void loadGuestTasks();
+                      onRefreshData?.();
+                    }}
+                  />
+                )}
 
                 {showAddTaskForm && (
                   <form

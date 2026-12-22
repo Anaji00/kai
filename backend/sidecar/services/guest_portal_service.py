@@ -251,7 +251,7 @@ SANCTUARY_GUEST_DATA = {
         "sanctuary_name": "Marival Armony: Banderas Bay Retreat",
         "destination": "Punta de Mita, Puerto Vallarta",
         "country": "Mexico",
-        "dates": "January 28 – 31, 2027",
+        "dates": "Fall 2027",
         "duration": "4 Days / 3 Nights",
         "gateway_airport": "PVR",
         "gateway_airport_name": "Puerto Vallarta International Airport",
@@ -264,10 +264,10 @@ SANCTUARY_GUEST_DATA = {
         "local_currency": "Mexican Peso (MXN) / USD widely accepted",
         "hero_image": "https://images.unsplash.com/photo-1512813195386-6cf811ad3542?auto=format&fit=crop&w=1600&q=85",
         "daily_schedule": [
-            {"time": "Jan 28", "activity": "Arrival, private transfer from PVR, sunset restorative Yin & cacao intention ceremony", "icon": "sunrise"},
-            {"time": "Jan 29", "activity": "Sunrise vinyasa over Banderas Bay, founders seminar, Wixárika cultural integration & starlight sound bath", "icon": "yoga"},
-            {"time": "Jan 30", "activity": "Coastal mobility & ocean immersion, culinary masterclass, 1-on-1 check-ins & farewell banquet", "icon": "waves"},
-            {"time": "Jan 31", "activity": "Sunrise gratitude meditation, farewell brunch & private transfer to PVR", "icon": "leaf"},
+            {"time": "Day 1", "activity": "Arrival, private transfer from PVR, sunset restorative Yin & cacao intention ceremony", "icon": "sunrise"},
+            {"time": "Day 2", "activity": "Sunrise vinyasa over Banderas Bay, founders seminar, Wixárika cultural integration & starlight sound bath", "icon": "yoga"},
+            {"time": "Day 3", "activity": "Coastal mobility & ocean immersion, culinary masterclass, 1-on-1 check-ins & farewell banquet", "icon": "waves"},
+            {"time": "Day 4", "activity": "Sunrise gratitude meditation, farewell brunch & private transfer to PVR", "icon": "leaf"},
         ],
         "packing_essentials": [
             "2–3 sets of breathable yoga & somatic movement attire",

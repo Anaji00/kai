@@ -369,7 +369,7 @@ def seed_default_routes_and_pois_if_empty(db: Session) -> None:
                 category="SUNSET_BLUFF",
                 lat=20.7310,
                 lon=-105.3920,
-                description="Quiet elevated coastal headland overlooking Banderas Bay with migrating humpback whale pods in late January.",
+                description="Quiet elevated coastal headland overlooking Banderas Bay where humpback whales pass offshore in winter.",
                 vagus_nerve_benefit="Vagus nerve stimulation: Expansive natural horizon viewing down-regulates visual stress and initiates pineal melatonin release at twilight.",
                 ideal_visiting_time="Twilight Golden Hour (5:15 PM – 6:15 PM)"
             ),

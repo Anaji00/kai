@@ -22,9 +22,9 @@ import DestinationDossierTab from "./travel/DestinationDossierTab";
 const SANCTUARIES = [
   {
     slug: "puerto-vallarta",
-    name: "Puerto Vallarta, Mexico (Jan 28–31, 2027)",
+    name: "Puerto Vallarta, Mexico (Fall 2027)",
     region: "Banderas Bay • Marival Harmony (Armony)",
-    badge: "First Retreat of 2027 • Flagship"
+    badge: "Coming Soon • Fall 2027"
   },
   {
     slug: "nosara",

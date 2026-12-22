@@ -296,7 +296,7 @@ def get_cohort_capacities(db: Session = Depends(get_db)):
     """
     sanctuaries = [
         {"slug": "cozumel-2027", "title": "Cozumel • Dreams Cape Cozumel (Next Retreat)", "dates": "Apr 1–5, 2027", "limit": 14},
-        {"slug": "puerto-vallarta-2027", "title": "Puerto Vallarta • Marival Armony (Coming Soon)", "dates": "Jan 28–31, 2027", "limit": 14},
+        {"slug": "puerto-vallarta-2027", "title": "Puerto Vallarta • Marival Armony (Coming Soon)", "dates": "Fall 2027", "limit": 14},
         {"slug": "nosara", "title": "Nosara Costa Rica Blue Zone Sanctuary", "dates": "Coming Soon • 2027", "limit": 14},
         {"slug": "amalfi", "title": "Amalfi Coast Cliffside Stillness Retreat", "dates": "Coming Soon • 2027", "limit": 12},
         {"slug": "bali", "title": "Bali Sacred Water & Jungle Sanctuary", "dates": "Coming Soon • 2027", "limit": 14},

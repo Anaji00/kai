@@ -54,7 +54,7 @@ import {
   sameSlug,
   usd,
 } from "@/lib/crm-display";
-import { onFormFill } from "@/lib/portal-form-bus";
+import { CRM_COMMAND_EVENT, onFormFill, takePendingCrmCommand } from "@/lib/portal-form-bus";
 
 const ClientFormModal = dynamic(() => import("@/components/portal/crm/ClientFormModal"), { ssr: false });
 const TripBuilderModal = dynamic(() => import("@/components/portal/crm/TripBuilderModal"), { ssr: false });
@@ -246,8 +246,16 @@ export default function NativeTravelCRMPage() {
         setAutomationFeedback(`KAI Assistant: ${cmd.title}`);
       }
     };
-    window.addEventListener("kai:crm:command", handleCrmCommand);
-    return () => window.removeEventListener("kai:crm:command", handleCrmCommand);
+    window.addEventListener(CRM_COMMAND_EVENT, handleCrmCommand);
+    // The roster listens too, so a command that came from another page waits until this page has mounted.
+    const timer = setTimeout(() => {
+      const pending = takePendingCrmCommand();
+      if (pending) window.dispatchEvent(new CustomEvent(CRM_COMMAND_EVENT, { detail: pending }));
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(CRM_COMMAND_EVENT, handleCrmCommand);
+    };
   }, []);
 
   // A failure stays until it is dismissed: four seconds is easy to miss.
@@ -704,6 +712,7 @@ export default function NativeTravelCRMPage() {
         <TodayTab
           revision={dataRevision}
           clients={clients}
+          trips={trips}
           onInspectGuest={handleOpenClientDetail}
           onInspectTrip={handleOpenTripDetail}
           onNotify={setAutomationFeedback}

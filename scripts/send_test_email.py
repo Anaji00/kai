@@ -158,7 +158,7 @@ def test_booking_pipeline(target_email: str) -> bool:
 
         test_retreat = {
             "title": "Puerto Vallarta • Sierra Madre Cliffside Sanctuary",
-            "dates": "January 28 – 31, 2027"
+            "dates": "Fall 2027"
         }
 
         result = send_booking_confirmation(test_booking, test_retreat)

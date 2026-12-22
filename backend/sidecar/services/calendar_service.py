@@ -7,60 +7,6 @@ from backend.sidecar.models import CalendarEvent
 
 logger = logging.getLogger("kai_calendar_service")
 
-STATIC_COHORTS = [
-    {
-        "id": "cohort_pv_2027",
-        "title": "Puerto Vallarta Oceanfront Somatic Restoration (Marival Armony)",
-        "sanctuary_slug": "puerto-vallarta-2027",
-        "category": "COHORT",
-        "start_time": "2027-01-28T15:00:00Z",
-        "end_time": "2027-01-31T11:00:00Z",
-        "location": "Marival Armony Luxury Resort & Suites, Punta de Mita, Puerto Vallarta",
-        "notes": "14 guests max. Flagship KAI Wellness Sanctuary cohort hosted via Grand Travel & Cruise."
-    },
-    {
-        "id": "cohort_nosara_2027",
-        "title": "Nosara Canopy & Ocean Somatic Alignment",
-        "sanctuary_slug": "nosara",
-        "category": "COHORT",
-        "start_time": "2027-02-18T14:00:00Z",
-        "end_time": "2027-02-24T11:00:00Z",
-        "location": "Playa Guiones & Sacred Jungle Canopy, Nosara, Costa Rica",
-        "notes": "14 guests max. Private villa buyout with Grand Travel & Cruise VIP tarmac transfer."
-    },
-    {
-        "id": "cohort_amalfi_2027",
-        "title": "Amalfi Cliffside Stillness & Coastal Restoration",
-        "sanctuary_slug": "amalfi",
-        "category": "COHORT",
-        "start_time": "2027-05-12T15:00:00Z",
-        "end_time": "2027-05-18T10:00:00Z",
-        "location": "Ravello & Positano Coastline, Italy",
-        "notes": "12 guests max. Historic clifftop villa, Mediterranean botanical apothecary."
-    },
-    {
-        "id": "cohort_bali_2027",
-        "title": "Bali Sacred Water & Cellular Healing Sanctuary",
-        "sanctuary_slug": "bali",
-        "category": "COHORT",
-        "start_time": "2027-09-08T14:00:00Z",
-        "end_time": "2027-09-14T11:00:00Z",
-        "location": "Ubud & Sidemen Valley, Bali",
-        "notes": "14 guests max. Tirta Empul purification & rainforest sound temple."
-    },
-    {
-        "id": "cohort_riviera_2026",
-        "title": "Riviera Maya Sacred Cenote & Somatic Grounding",
-        "sanctuary_slug": "riviera-maya",
-        "category": "COHORT",
-        "start_time": "2026-11-05T15:00:00Z",
-        "end_time": "2026-11-11T11:00:00Z",
-        "location": "Mayan Jungle & Private Cenote, Mexico",
-        "notes": "12 guests max. Ancestral copal ceremony & acoustic water healing."
-    }
-]
-
-
 _FLIGHT_FORMATS_WITH_YEAR = (
     "%Y-%m-%d %H:%M",
     "%Y-%m-%d %I:%M %p",
@@ -119,31 +65,27 @@ def get_all_calendar_events(
     events: List[Dict[str, Any]] = []
     cohort_years: Dict[str, int] = {}
 
-    # 1. Load live cohorts from DB (fall back to STATIC_COHORTS only if DB table is empty)
-    db_cohorts = db.query(SanctuaryCohort).all()
-    if db_cohorts:
-        for c in db_cohorts:
-            start_d = parse_cohort_start_date(c.dates)
-            if not start_d:
-                continue
-            cohort_years[(c.slug or "").lower()] = start_d.year
-            nights_match = re.search(r"(\d+)\s*Night", c.duration or "", re.IGNORECASE)
-            nights = int(nights_match.group(1)) if nights_match else 6
-            start_iso = f"{start_d.isoformat()}T15:00:00Z"
-            end_iso = f"{(start_d + timedelta(days=nights)).isoformat()}T11:00:00Z"
-            place = ", ".join(p for p in (c.resort_name or c.destination, c.country) if p)
-            events.append({
-                "id": f"cohort_{c.id}",
-                "title": c.title,
-                "sanctuary_slug": c.slug,
-                "category": "COHORT",
-                "start_time": start_iso,
-                "end_time": end_iso,
-                "location": place or "KAI Sanctuary",
-                "notes": f"{c.capacity_limit} guests max. {c.resort_name or ''}".strip(),
-            })
-    else:
-        events.extend(STATIC_COHORTS)
+    # 1. Load live cohorts from DB
+    for c in db.query(SanctuaryCohort).all():
+        start_d = parse_cohort_start_date(c.dates)
+        if not start_d:
+            continue
+        cohort_years[(c.slug or "").lower()] = start_d.year
+        nights_match = re.search(r"(\d+)\s*Night", c.duration or "", re.IGNORECASE)
+        nights = int(nights_match.group(1)) if nights_match else 6
+        start_iso = f"{start_d.isoformat()}T15:00:00Z"
+        end_iso = f"{(start_d + timedelta(days=nights)).isoformat()}T11:00:00Z"
+        place = ", ".join(p for p in (c.resort_name or c.destination, c.country) if p)
+        events.append({
+            "id": f"cohort_{c.id}",
+            "title": c.title,
+            "sanctuary_slug": c.slug,
+            "category": "COHORT",
+            "start_time": start_iso,
+            "end_time": end_iso,
+            "location": place or "KAI Sanctuary",
+            "notes": f"{c.capacity_limit} guests max. {c.resort_name or ''}".strip(),
+        })
 
     # 2. Fetch DB custom calendar events (consultations, blocks, calls)
     query = db.query(CalendarEvent)

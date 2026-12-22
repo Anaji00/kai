@@ -48,10 +48,10 @@ const PRESET_DATE_WINDOWS: Array<{
     {
       slug: "puerto-vallarta",
       label: "Puerto Vallarta (Marival Harmony / Armony)",
-      datesLabel: "Jan 28 – Jan 31, 2027",
-      startMd: "01-28",
-      endMd: "01-31",
-      badge: "First Retreat of 2027",
+      datesLabel: "Mid-October (dates to be confirmed)",
+      startMd: "10-15",
+      endMd: "10-18",
+      badge: "Fall 2027",
     },
     {
       slug: "nosara",
@@ -97,8 +97,8 @@ export default function MicroclimateWeatherTab({
   const [historical, setHistorical] = useState<HistoricalWeatherResponse | null>(null);
   const [selectedYear, setSelectedYear] = useState<number | "30YR">("30YR");
   const [selectedSlot, setSelectedSlot] = useState<DailySlotKey>("morning");
-  const [customStartMd, setCustomStartMd] = useState<string>("01-28");
-  const [customEndMd, setCustomEndMd] = useState<string>("01-31");
+  const [customStartMd, setCustomStartMd] = useState<string>("10-15");
+  const [customEndMd, setCustomEndMd] = useState<string>("10-18");
   const [loading, setLoading] = useState(true);
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
   const [customPackInput, setCustomPackInput] = useState("");
@@ -369,7 +369,7 @@ export default function MicroclimateWeatherTab({
                       <span>{preset.label}</span>
                       {preset.slug === "puerto-vallarta" && (
                         <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#C07D63] text-white font-bold">
-                          Jan 28–31, 2027
+                          Fall 2027
                         </span>
                       )}
                     </div>
@@ -392,8 +392,8 @@ export default function MicroclimateWeatherTab({
             <Calendar className="w-4 h-4 text-[#C07D63] shrink-0" />
             <span>
               <strong>Test Any Potential Retreat Dates:</strong> Enter a Month-Day window (e.g.{" "}
-              <code className="px-1 py-0.5 bg-white rounded border border-[#E5DDD0]">01-28</code> to{" "}
-              <code className="px-1 py-0.5 bg-white rounded border border-[#E5DDD0]">01-31</code>) to query 5-year historical ERA5 records:
+              <code className="px-1 py-0.5 bg-white rounded border border-[#E5DDD0]">10-15</code> to{" "}
+              <code className="px-1 py-0.5 bg-white rounded border border-[#E5DDD0]">10-18</code>) to query 5-year historical ERA5 records:
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -401,7 +401,7 @@ export default function MicroclimateWeatherTab({
               type="text"
               value={customStartMd}
               onChange={(e) => setCustomStartMd(e.target.value)}
-              placeholder="MM-DD (01-28)"
+              placeholder="MM-DD (10-15)"
               aria-label="Start Month-Day (MM-DD)"
               className="w-24 px-2.5 py-1.5 text-xs font-mono bg-white border border-[#E5DDD0] rounded-lg text-[#2D3E35]"
             />
@@ -410,7 +410,7 @@ export default function MicroclimateWeatherTab({
               type="text"
               value={customEndMd}
               onChange={(e) => setCustomEndMd(e.target.value)}
-              placeholder="MM-DD (01-31)"
+              placeholder="MM-DD (10-18)"
               aria-label="End Month-Day (MM-DD)"
               className="w-24 px-2.5 py-1.5 text-xs font-mono bg-white border border-[#E5DDD0] rounded-lg text-[#2D3E35]"
             />

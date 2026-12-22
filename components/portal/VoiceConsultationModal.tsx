@@ -27,8 +27,8 @@ interface VoiceConsultationModalProps {
 
 const SAMPLE_MEMOS = [
   {
-    title: 'Elena Vance (Puerto Vallarta • Marival Harmony Jan 28–31)',
-    text: "Hey copilot, just finished a consultation call with Elena Vance for our First Retreat of 2027 at Marival Harmony in Puerto Vallarta, January 28th through 31st. She's flying out of IAH Houston, wants the Marival Harmony Oceanfront Suite. Her main intention is deep executive burnout recovery, 432Hz sound baths, and Armaan's Ironman endurance recovery workshop. She eats gluten-free and plant-forward coastal food."
+    title: 'Elena Vance (Puerto Vallarta • Marival Harmony, Fall 2027)',
+    text: "Hey copilot, just finished a consultation call with Elena Vance for our fall 2027 retreat at Marival Harmony in Puerto Vallarta. She's flying out of IAH Houston, wants the Marival Harmony Oceanfront Suite. Her main intention is deep executive burnout recovery, 432Hz sound baths, and Armaan's Ironman endurance recovery workshop. She eats gluten-free and plant-forward coastal food."
   },
   {
     title: 'Victoria Sterling (Nosara Restorative Villa)',
@@ -285,7 +285,7 @@ export default function VoiceConsultationModal({
             <textarea
               value={transcript}
               onChange={(e) => setTranscript(e.target.value)}
-              placeholder="e.g. Spoke with Elena Vance for 25 minutes about Puerto Vallarta at Marival Harmony (Jan 28–31). She wants the Oceanfront Suite, loves sunrise yoga, eats gluten-free, flying from IAH..."
+              placeholder="e.g. Spoke with Elena Vance for 25 minutes about Puerto Vallarta at Marival Harmony (Fall 2027). She wants the Oceanfront Suite, loves sunrise yoga, eats gluten-free, flying from IAH..."
               rows={4}
               className="w-full bg-neutral-950 border border-neutral-800 rounded-xl p-3.5 text-sm text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-amber-500/50 transition-colors"
             />
@@ -411,7 +411,7 @@ export default function VoiceConsultationModal({
                       client_name: result.extracted_data.client_name,
                       sanctuary_slug: result.extracted_data.sanctuary_slug,
                       room_tier: result.extracted_data.room_tier,
-                      email: result.extracted_data.email || `${result.extracted_data.client_name.toLowerCase().replace(/\s+/g, ".")}@example.com`,
+                      email: result.extracted_data.email || "",
                       clinical_profile: result.extracted_data.clinical_profile || {},
                       wellness_profile: result.extracted_data.wellness_profile || {},
                       flight_request: result.extracted_data.flight_request || {},

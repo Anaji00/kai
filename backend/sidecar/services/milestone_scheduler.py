@@ -162,7 +162,9 @@ def run_milestone_sweep(
     ref_date = today or datetime.now(timezone.utc).date()
     cohorts = db.query(SanctuaryCohort).all()
     if target_slug:
-        cohorts = [c for c in cohorts if _slug_matches(c.slug, target_slug)]
+        wanted = "-".join(target_slug.lower().replace("_", " ").replace("-", " ").split())
+        # "Puerto Vallarta" covers each year it runs; the full slug covers one.
+        cohorts = [c for c in cohorts if (c.slug or "").lower() == wanted or (c.slug or "").lower().startswith(f"{wanted}-")]
 
     all_trips = db.query(CRMTrip).all()
     clients_by_id = {c.id: c for c in db.query(CRMClient).all()}

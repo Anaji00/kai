@@ -292,7 +292,8 @@ def test_copilot_universal_actions_end_to_end():
             tasks = db.query(CRMAdvisorTask).filter(CRMAdvisorTask.client_id == "cli_elena").all()
             assert el.waiver_status == "SIGNED"
             assert tr.created_by == "Armaan Islam"
-            assert any("call" in t.title.lower() for t in tasks)
+            call = next(t for t in tasks if t.title.lower() == "call her")
+            assert date.fromisoformat(call.due_date).weekday() == 4
 
         # 5. Compliance Medical Clearance Toggle
         res_med = _chat(client, "Mark Elena Rostova medical cleared")
@@ -332,7 +333,7 @@ def test_copilot_universal_actions_end_to_end():
 
         # 10. Cancellation Policy Calculation (Tier A instant read)
         res_cancel = _chat(client, "Run cancellation policy calculation for Elena Rostova")
-        assert "Refundable:" in res_cancel["response_text"]
+        assert "refund" in res_cancel["response_text"].lower()
 
         # 11. Low-risk Activity Log with auto_run_low_risk=True
         res_act = _chat(client, "Log call with Elena Rostova confirmed spa time", auto_run_low_risk=True)
@@ -349,7 +350,7 @@ def test_copilot_universal_actions_end_to_end():
             assert mp.referred_by == "Elena Rostova"
 
         # 13. Dynamic Cohort Creation via Copilot
-        res_coh = _chat(client, "Create cohort Tulum Spring 2027 with 12 spots")
+        res_coh = _chat(client, "Create cohort Tulum Spring 2027 with 12 spots from 2027-04-10 to 2027-04-15")
         _approve(client, res_coh["form_fill_proposal"])
         with SessionLocal() as db:
             assert db.query(SanctuaryCohort).filter(SanctuaryCohort.slug == "tulum-spring-2027").first() is not None
@@ -378,12 +379,19 @@ def test_copilot_universal_actions_end_to_end():
         res_rm_find = _chat(client, "Find roommate matches in Puerto Vallarta")
         assert "solo" in res_rm_find["response_text"].lower()
         res_rm_pair = _chat(client, "Pair Elena Rostova and Maya Lin-Vance as roommates with 50/50 split in Puerto Vallarta")
+        # Elena settled $6,000 in step 9, which is more than half of the shared bill, so the split is refused.
+        pair = res_rm_pair["form_fill_proposal"]
+        refused = client.post("/api/v1/sidecar/copilot/execute-action", json={
+            "form_type": pair["form_type"], "action_type": pair["action_type"], "fields": pair["fields"], "steps": pair["steps"],
+        }).json()
+        assert refused["success"] is False and "more than a half share" in str(refused)
+        res_rm_pair = _chat(client, "Pair Elena Rostova and Maya Lin-Vance as roommates in Puerto Vallarta")
         _approve(client, res_rm_pair["form_fill_proposal"])
         with SessionLocal() as db:
             t1 = db.query(CRMTrip).filter(CRMTrip.id == "trp_elena").first()
             t2 = db.query(CRMTrip).filter(CRMTrip.id == "trp_maya1").first()
             assert t1.companion_trip_id == t2.id
-            assert t1.total_investment == 5500.0  # (6000 + 5000) / 2
+            assert t1.total_investment == 6000.0
 
         # 18. Commission Create & Transition EXPECTED -> INVOICED -> PAID
         res_c1 = _chat(client, "Log Funjet commission of $720 for Elena Rostova VAX 84920174")
@@ -403,13 +411,15 @@ def test_copilot_universal_actions_end_to_end():
         # 20. Overdue Advisor Tasks Query & Complete Task
         res_ov = _chat(client, "Show overdue tasks")
         assert "Confirm airport SUV pickup" in res_ov["response_text"]
-        res_done = _chat(client, "Complete task for Elena Rostova", auto_run_low_risk=True)
-        assert res_done["form_fill_proposal"]["executed"] is True
+        # She has two open tasks, so the assistant asks which one instead of closing either.
+        assert "Which task" in _chat(client, "Complete task for Elena Rostova", auto_run_low_risk=True)["response_text"]
+        res_done = _chat(client, "Complete the airport SUV pickup task for Elena Rostova", auto_run_low_risk=True)
+        assert (res_done["form_fill_proposal"] or {}).get("executed") is True, res_done
 
         # 21. Bulk Assign Host & Bulk Stage Broadcast (Tier C — never sends!)
         res_bulk_host = _chat(client, "Bulk assign Armaan as host for everyone in Puerto Vallarta")
         _approve(client, res_bulk_host["form_fill_proposal"])
-        res_bulk_bc = _chat(client, "Bulk stage group broadcast for Puerto Vallarta reminder to bring yoga mat")
+        res_bulk_bc = _chat(client, "Bulk stage group broadcast for Puerto Vallarta: remember to bring a yoga mat")
         assert res_bulk_bc["form_fill_proposal"]["safety_tier"] == "tier_c"
         with SessionLocal() as db:
             bc_drafts = db.query(ActionDraft).filter(ActionDraft.type == "bulk_cohort_update").all()

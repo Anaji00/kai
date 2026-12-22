@@ -11,46 +11,46 @@ CACHE_TTL_SECONDS = 900  # 15 minutes
 # Default Sanctuary Coordinates & Historical Target Date Windows
 SANCTUARY_COORDS = {
     "puerto-vallarta": {
-        "name": "KAI Marival Harmony Sanctuary, Puerto Vallarta (Jan 28–31, 2027)",
+        "name": "KAI Marival Harmony Sanctuary, Puerto Vallarta (Fall 2027)",
         "lat": 20.7356,
         "lon": -105.3887,
-        "baseline_temp": 27.2,
-        "baseline_low": 18.9,
-        "baseline_hum": 64,
+        "baseline_temp": 32.0,
+        "baseline_low": 23.0,
+        "baseline_hum": 75,
         "uv": 8.0,
-        "ocean_temp_c": 24.4,
-        "start_md": "01-28",
-        "end_md": "01-31",
-        "target_window": "January 28 – January 31, 2027",
-        "climate_model": "ECMWF & NOAA 30-Year Banderas Bay Dry-Season Climatology",
+        "ocean_temp_c": 29.0,
+        "start_md": "10-15",
+        "end_md": "10-18",
+        "target_window": "Fall 2027 (dates to be confirmed; weather shown for mid-October)",
+        "climate_model": "Approximate Banderas Bay mid-October averages",
     },
     "puerto_vallarta": {
-        "name": "KAI Marival Harmony Sanctuary, Puerto Vallarta (Jan 28–31, 2027)",
+        "name": "KAI Marival Harmony Sanctuary, Puerto Vallarta (Fall 2027)",
         "lat": 20.7356,
         "lon": -105.3887,
-        "baseline_temp": 27.2,
-        "baseline_low": 18.9,
-        "baseline_hum": 64,
+        "baseline_temp": 32.0,
+        "baseline_low": 23.0,
+        "baseline_hum": 75,
         "uv": 8.0,
-        "ocean_temp_c": 24.4,
-        "start_md": "01-28",
-        "end_md": "01-31",
-        "target_window": "January 28 – January 31, 2027",
-        "climate_model": "ECMWF & NOAA 30-Year Banderas Bay Dry-Season Climatology",
+        "ocean_temp_c": 29.0,
+        "start_md": "10-15",
+        "end_md": "10-18",
+        "target_window": "Fall 2027 (dates to be confirmed; weather shown for mid-October)",
+        "climate_model": "Approximate Banderas Bay mid-October averages",
     },
     "puerto-vallarta-2027": {
-        "name": "KAI Marival Harmony Sanctuary, Puerto Vallarta (Jan 28–31, 2027)",
+        "name": "KAI Marival Harmony Sanctuary, Puerto Vallarta (Fall 2027)",
         "lat": 20.7356,
         "lon": -105.3887,
-        "baseline_temp": 27.2,
-        "baseline_low": 18.9,
-        "baseline_hum": 64,
+        "baseline_temp": 32.0,
+        "baseline_low": 23.0,
+        "baseline_hum": 75,
         "uv": 8.0,
-        "ocean_temp_c": 24.4,
-        "start_md": "01-28",
-        "end_md": "01-31",
-        "target_window": "January 28 – January 31, 2027",
-        "climate_model": "ECMWF & NOAA 30-Year Banderas Bay Dry-Season Climatology",
+        "ocean_temp_c": 29.0,
+        "start_md": "10-15",
+        "end_md": "10-18",
+        "target_window": "Fall 2027 (dates to be confirmed; weather shown for mid-October)",
+        "climate_model": "Approximate Banderas Bay mid-October averages",
     },
     "nosara": {
         "name": "KAI Nosara Ocean Sanctuary, Costa Rica",
@@ -447,8 +447,8 @@ async def fetch_historical_weather_patterns(
     """
     loc = resolve_sanctuary_coords(sanctuary_slug)
     slug = sanctuary_slug.lower() if sanctuary_slug else "puerto-vallarta"
-    s_md = start_md or loc.get("start_md", "01-28")
-    e_md = end_md or loc.get("end_md", "01-31")
+    s_md = start_md or loc.get("start_md", "10-15")
+    e_md = end_md or loc.get("end_md", "10-18")
 
     cache_key = f"{slug}:{s_md}:{e_md}"
     now = time.time()

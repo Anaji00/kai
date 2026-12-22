@@ -802,7 +802,7 @@ def get_guest_proposal(
             "final_balance": balance,
             "final_balance_status": trip.final_balance_status,
             "currency": trip.currency or "USD",
-            "payment_terms": trip.payment_terms or "30% non-refundable deposit upon proposal approval to secure suite. 70% remaining balance charged 45 days prior to arrival.",
+            "payment_terms": trip.payment_terms or "30% non-refundable deposit upon proposal approval to secure suite. The remaining 70% is due 60 days before the retreat.",
             "itinerary_blocks": trip.itinerary_blocks or [],
             "smart_flight": {k: v for k, v in (trip.smart_flight or {}).items() if k in _GUEST_FLIGHT_FIELDS},
             "ground_transfer": trip.ground_transfer or {},

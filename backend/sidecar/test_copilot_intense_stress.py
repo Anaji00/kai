@@ -528,7 +528,7 @@ def test_copilot_chat_and_stream_llm_outage_resilience_and_concurrency(copilot_e
             json={"message": "Give me a general hospitality briefing", "mode": "omniscient"},
         )
     assert r_outage.status_code == 200, r_outage.text
-    assert "KAI Sanctuary Briefing" in r_outage.json()["response_text"]
+    assert "Nothing was changed" in r_outage.json()["response_text"]
     # Conversation log recorded cleanly without UnboundLocalError
     assert db.query(AICopilotConversationLog).count() >= 1
 

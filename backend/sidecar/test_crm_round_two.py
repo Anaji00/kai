@@ -187,7 +187,7 @@ def test_a_paid_guest_is_cancelled_only_through_the_refund_policy(admin_client):
 
 def test_reopening_a_commission_clears_the_payment(admin_client):
     entry = admin_client.post(f"{CRM}/commissions", json={"client_name": "Ana", "gross_booking_amount": 1000, "status": "PAID"}).json()["entry"]
-    assert entry["received_commission"] == 120
+    assert entry["received_commission"] == 145  # 14.5%, the rate the CRM shows for package bookings
     reopened = admin_client.patch(f"{CRM}/commissions/{entry['id']}", json={"status": "INVOICED"}).json()["entry"]
     assert reopened["received_commission"] == 0
 
