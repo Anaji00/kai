@@ -2358,22 +2358,120 @@ def _build_disambiguation(original_clause: str, candidates: List[Dict[str, Any]]
 
 
 _NEGATION = (
-    r"\b(?:not|never|no longer|cannot|without|refused|refuses|declined|denied|yet to|still (?:needs?|has|have) to|"
-    r"(?:is|are|was|were|has|have|had|did|does|do|wo|ca|ai)n'?t)\b"
+    r"\b(?:not|never|no longer|cannot|neither|nor|refused|refuses|declined|denied|failed to|forgot to|yet to|"
+    r"still (?:needs?|has|have) to|(?:is|are|was|were|has|have|had|did|does|do|wo|ca|ai)n'?t)\b"
 )
+# "Don't forget to record it" and "not only signed it but" ask for or state the thing; they do not deny it.
+_REMINDER = r"\b(?:(?:do not|don'?t|never) forget\b(?: to| that)?|not only\b)"
+_UNSETTLED = r"\b(?:will|would|should|must|may|might|could|needs? to|has to|have to|to be|if|whether|until|unless|once|when|expects?|promised|tomorrow)\b"
+_PAYMENT_WORDS = r"pay|paid|payment|deposit|received?|record|log|settled?"
 
 
 def _denies(lo: str, words: str) -> bool:
-    """True when a message says something did not happen: "hasn't paid", "did not sign", "clearance denied"."""
+    """
+    True when a message says something did not happen: "hasn't paid", "did not sign", "clearance denied".
+    The denial has to be about these words: "has not paid but signed the waiver" does not deny the waiver.
+    """
+    lo = re.sub(_REMINDER, " ", lo)
     said = rf"(?:{words})"
-    return bool(re.search(rf"{_NEGATION}[^.;,:]{{0,40}}\b{said}|\b{said}\w*[^.;,:]{{0,25}}\b(?:refused|declined|denied|bounced)\b", lo))
+    between = r"(?:\W+(?!(?:pay|paid|payment|deposit|balance|passport|flight|sign|signed|clear|cleared|received)\b)[\w']+){0,3}?\W+"
+    return bool(re.search(rf"{_NEGATION}{between}{said}|\b{said}\w*[^.;,:]{{0,25}}\b(?:refused|declined|denied|bounced|failed|reversed)\b", lo))
 
 
 def _compliance_state(lo: str, done: str, undone: str) -> Optional[bool]:
-    """Whether a message says a waiver or clearance is done. None when it says neither, so nobody is marked by a guess."""
-    if _denies(lo, rf"{done}|{undone}|waiver|clear") or re.search(rf"\b(?:uncheck|unmark|pending|missing|incomplete|{undone})\b", lo):
+    """
+    Whether a message says a waiver or clearance is done. None when that is not plain ("will be signed Friday",
+    "signed the pending waiver"), so that nobody is marked by a guess.
+    """
+    lo = re.sub(_REMINDER, " ", lo)
+    if re.search(r"\b(?:do not|don'?t) (?:mark|record|set|check|tick)\b", lo):
+        return None  # an instruction to leave it alone, not news about the guest
+    if _denies(lo, rf"{done}|{undone}|sign|return|complete|receive|waiver|clear"):
         return False
-    return True if re.search(rf"\b(?:{done})\b|^(?:please\s+)?(?:mark|check|tick)\b", lo) else None
+    said_done = bool(re.search(rf"\b(?:{done})\b", lo))
+    said_undone = bool(re.search(rf"\b(?:uncheck|unmark|pending|missing|incomplete|{undone})\b", lo))
+    if re.search(rf"{_NEGATION}|{_UNSETTLED}", lo) or (said_done and said_undone):
+        return None
+    if said_undone:
+        return False
+    return True if said_done or re.search(r"^\W*(?:please\s+)?(?:mark|tick|check off)\b", lo) else None
+
+
+_FACT_TOOLS = {"toggle_client_compliance", "record_payment"}
+_SMALL_TALK = {"please", "thanks", "thank", "you", "hi", "hey", "hello", "ok", "okay", "fyi", "also", "and", "but", "so", "just", "update", "kai"}
+
+
+def _split_facts(clause: str) -> List[str]:
+    """Splits "paid $500 but hasn't signed the waiver" into the separate things it says."""
+    parts = re.split(
+        r"\s*(?:;|\n|,(?=\s)|(?<!\bDr)(?<!\bMr)(?<!\bMs)(?<!\bMrs)(?<!\bSt)[.!](?=\s))\s*(?:(?:and|but)\s+)?|"
+        r"\s+(?:but|though|although|however|while|whereas)\s+|"
+        r"\s+and\s+(?=(?:(?:also|then|she|he|they|we|her|his|their|the|still)\s+)*"
+        r"(?:has|have|had|hasn'?t|haven'?t|did|didn'?t|is|isn'?t|was|wasn'?t|never|not|paid|signed|needs?|owes?|waiver|medical|medically|passport)\b)",
+        clause,
+        flags=re.IGNORECASE,
+    )
+    return [p.strip(" ,.;") for p in parts if p and p.strip(" ,.;")]
+
+
+def _parse_facts(
+    clause: str,
+    whole: Dict[str, Any],
+    db: Session,
+    shared_guest: Optional[Dict[str, Any]],
+    shared_slug: Optional[str],
+    guest_context: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """
+    Reads a waiver, clearance or payment message one fact at a time, so that a "not" about one thing never decides another.
+    Returns the steps, what was understood as nothing to record, and what was not understood. None when there is only one fact.
+    """
+    facts = _split_facts(clause)
+    if len(facts) < 2:
+        return None
+    guest = resolve_guest_candidates(clause, db, guest_context=guest_context)
+    if guest["status"] == "ambiguous":
+        named = [resolve_guest_candidates(f, db) for f in facts]
+        if any(n["status"] == "ambiguous" for n in named) or not any(n["status"] == "matched" for n in named):
+            return None
+    elif guest["status"] == "matched":
+        shared_guest = {"client": guest["client"], "trip": guest["trip"], "candidates": []}
+
+    steps: List[Dict[str, Any]] = []
+    nothing_to_record: List[str] = []
+    unread: List[str] = []
+    for fact in facts:
+        parsed = _parse_single_clause(fact, db, shared_guest, shared_slug, guest_context)
+        question = (parsed or {}).get("disambiguation")
+        if question and question.get("reason") == "missing_field" and not parsed.get("compliance_question") and not re.search(r"\b(?:pay|paid|payment|deposit)\b", fact.lower()):
+            unread.append(fact)  # a side remark, such as "flight not booked yet"
+        elif question:
+            return {"disambiguation": {**question, "prompt": f"{question['prompt']} Nothing from your message is recorded yet, so send the rest again afterwards."}}
+        elif parsed and parsed.get("denied_payment"):
+            nothing_to_record.append(fact)
+        elif parsed and parsed["tool_name"] in _FACT_TOOLS:
+            steps.append(parsed)
+            named_guest = _find_client_and_trip({"client_id": parsed["fields"]["client_id"]}, db)
+            shared_guest = {"client": named_guest[0], "trip": named_guest[1], "candidates": []}
+        elif _denies(fact.lower(), "pay|paid|payment|deposit"):
+            nothing_to_record.append(fact)
+        else:
+            words = set(re.findall(r"[a-z']+", fact.lower())) - _SMALL_TALK
+            if shared_guest:
+                words -= set(re.findall(r"[a-z']+", (shared_guest["client"].full_name or "").lower()))
+            if words:
+                unread.append(fact)
+    if any(
+        re.search(_NEGATION, f.lower()) and re.search(r"\b(?:sign\w*|clear\w*|receiv\w*|it|that|by)\b", f.lower())
+        and not re.search(r"\b(?:passport|flight|form|contract|roommate)\b", f.lower())
+        for f in unread
+    ):
+        # "Waiver signed, but not by her" takes back what the first half says.
+        name = steps[0]["fields"]["client_name"] if steps else None
+        return _ask_for(f"I'm not sure what to record{f' for **{name}**' if name else ''}. Please send it as one fact, such as \"waiver signed\" or \"waiver not signed\". Nothing is recorded yet.")
+    if not steps:
+        return None if not nothing_to_record or whole.get("denied_payment") else {"steps": [], "nothing_to_record": nothing_to_record, "unread": unread}
+    return {"steps": steps, "nothing_to_record": nothing_to_record, "unread": unread}
 
 
 def _iso_today_as_word(text: str) -> str:
@@ -2962,8 +3060,8 @@ def _parse_single_clause(
                 fields["medical_cleared"] = _compliance_state(lo, "cleared?|clearance (?:granted|approved|received|given|done)", "uncleared")
             states = {k: fields[k] for k in ("waiver_signed", "medical_cleared") if k in fields}
             name = g["client"].full_name
-            if None in states.values() or (len(states) == 2 and False in states.values()):
-                return _ask_for(
+            if None in states.values() or (len(states) == 2 and False in states.values()):  # one "not", two topics: which one?
+                return {"compliance_question": True, **_ask_for(
                     f"What should I record for **{name}**?",
                     [
                         option
@@ -2974,7 +3072,7 @@ def _parse_single_clause(
                         if key in states
                         for option in ({"label": label, "reply_text": reply} for label, reply in options)
                     ],
-                )
+                )}
             labels = {
                 ("waiver_signed", True): "waiver signed", ("waiver_signed", False): "waiver NOT signed",
                 ("medical_cleared", True): "medically cleared", ("medical_cleared", False): "NOT medically cleared",
@@ -3014,12 +3112,18 @@ def _parse_single_clause(
             return _ask_for("I can't find that guest in the CRM, so nothing was recorded. Which guest is this payment for?")
         if g["status"] == "ambiguous":
             return {"disambiguation": _build_disambiguation(cl, g["candidates"])}
-        if g["status"] == "matched" and _denies(lo, "pay|paid|payment|deposit|received?|record|log|settled?"):
+        not_received = not re.match(r"\W*(?:please\s+)?(?:record|log|enter|add|settle)\b", re.sub(_REMINDER, " ", lo)) and re.search(
+            r"\b(?:will|would|should|must|needs? to|has to|have to|if|until|unless|promised to|to be)\b[^.;,]{0,20}\b(?:pay|paid|received)\b", lo
+        )
+        if g["status"] == "matched" and (
+            _denies(lo, _PAYMENT_WORDS) or not_received or re.search(r"\breceived\b.*\bback\b|\brefund(?:ed)?\b", lo)
+        ):
             # "Hasn't paid $500" reports a debt. Recording it as money received would hide what the guest owes.
             return {
                 "tool_name": "query_guest_summary",
                 "tier": ToolTier.TIER_A_READ_NAV,
                 "low_risk": True,
+                "denied_payment": True,
                 "title": f"Summary — {g['client'].full_name}",
                 "fields": {
                     "client_id": g["client"].id,
@@ -3030,6 +3134,8 @@ def _parse_single_clause(
         if g["status"] == "matched":
             settle = any(k in lo for k in ["settle", "remaining balance", "paid in full", "full balance"])
             amt, cur = _extract_money_and_currency(cl)
+            if amt is not None and re.search(_NEGATION, lo):
+                settle = False  # "$500, not the full balance"
             method = None
             for m_kw, m_label in [
                 ("zelle", "Zelle"),
@@ -3255,6 +3361,7 @@ def plan_universal_actions(
         return None
 
     normalized = normalize_voice_transcript(message, today=today)
+    normalized = re.sub(rf"^\W*(?:please\s+)?{_REMINDER}\s*", "", normalized, flags=re.IGNORECASE) or normalized
     clauses = _split_compound_clauses(normalized)
     if not clauses:
         return None
@@ -3263,47 +3370,58 @@ def plan_universal_actions(
     shared_guest: Optional[Dict[str, Any]] = None
     planned_steps: List[Dict[str, Any]] = []
     not_understood: List[str] = []
+    nothing_to_record: List[str] = []
 
     for clause in clauses:
         parsed = _parse_single_clause(clause, db, shared_guest, shared_slug, guest_context)
-        if not parsed:
-            not_understood.append(clause)
-            continue
-        if "disambiguation" in parsed:
-            return {
-                "handled": True,
-                "normalized_message": normalized,
-                "safety_tier": ToolTier.TIER_A_READ_NAV.value,
-                "disambiguation": parsed["disambiguation"],
-                "response_text": parsed["disambiguation"]["prompt"],
-                "form_fill_proposal": {
-                    "form_type": "disambiguation",
-                    "action_type": "disambiguation",
-                    "form_title": "Clarify Before Running",
-                    "action_title": "Clarify Before Running",
-                    "fields": parsed["disambiguation"],
-                    "summary": parsed["disambiguation"]["prompt"],
-                    "requires_approval": False,
-                    "executed": False,
+        about_facts = parsed and (parsed.get("tool_name") in _FACT_TOOLS or parsed.get("denied_payment") or parsed.get("compliance_question"))
+        facts = _parse_facts(clause, parsed, db, shared_guest, shared_slug, guest_context) if about_facts else None
+        if facts and "steps" in facts:
+            nothing_to_record += facts["nothing_to_record"]
+            not_understood += facts["unread"]
+            parsed_clauses = [(clause, step) for step in facts["steps"]]
+        else:
+            parsed_clauses = [(clause, facts or parsed)]
+        for clause, parsed in parsed_clauses:
+            if not parsed:
+                not_understood.append(clause)
+                continue
+            if "disambiguation" in parsed:
+                return {
+                    "handled": True,
+                    "normalized_message": normalized,
                     "safety_tier": ToolTier.TIER_A_READ_NAV.value,
                     "disambiguation": parsed["disambiguation"],
-                },
-            }
+                    "response_text": parsed["disambiguation"]["prompt"],
+                    "form_fill_proposal": {
+                        "form_type": "disambiguation",
+                        "action_type": "disambiguation",
+                        "form_title": "Clarify Before Running",
+                        "action_title": "Clarify Before Running",
+                        "fields": parsed["disambiguation"],
+                        "summary": parsed["disambiguation"]["prompt"],
+                        "requires_approval": False,
+                        "executed": False,
+                        "safety_tier": ToolTier.TIER_A_READ_NAV.value,
+                        "disambiguation": parsed["disambiguation"],
+                    },
+                }
 
-        f = parsed["fields"]
-        if not shared_guest and f.get("client_id"):
-            cl_obj, tr_obj = _find_client_and_trip({"client_id": f["client_id"]}, db)
-            if cl_obj:
-                shared_guest = {"client": cl_obj, "trip": tr_obj, "candidates": []}
-        if f.get("sanctuary_slug"):
-            shared_slug = f["sanctuary_slug"]
-        planned_steps.append(parsed)
+            f = parsed["fields"]
+            if not shared_guest and f.get("client_id"):
+                cl_obj, tr_obj = _find_client_and_trip({"client_id": f["client_id"]}, db)
+                if cl_obj:
+                    shared_guest = {"client": cl_obj, "trip": tr_obj, "candidates": []}
+            if f.get("sanctuary_slug"):
+                shared_slug = f["sanctuary_slug"]
+            planned_steps.append(parsed)
 
     if not planned_steps:
         return None
 
     # A part of the request that no tool handles is named, so it is not taken as done.
-    skipped = "".join(f"\n\nNot done, because I did not understand it: \"{c}\"" for c in not_understood)
+    skipped = "".join(f"\n\nNo payment to record for: \"{c}\"" for c in nothing_to_record)
+    skipped += "".join(f"\n\nNot done, because I did not understand it: \"{c}\"" for c in not_understood)
 
     tiers = {s["tier"] for s in planned_steps}
     all_tier_a = tiers == {ToolTier.TIER_A_READ_NAV}
@@ -3436,7 +3554,7 @@ def plan_universal_actions(
             "target_url": "/portal/drafts" if ToolTier.TIER_C_EXTERNAL_DRAFT in tiers else "/portal/crm",
             "target_tab": "attendees",
             "fields": serialized_steps[0]["fields"],
-            "summary": summary_text,
+            "summary": summary_text + skipped,
             "requires_approval": True,
             "approval_required": True,
             "executed": False,

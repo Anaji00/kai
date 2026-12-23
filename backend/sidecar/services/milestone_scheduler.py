@@ -8,6 +8,7 @@ to review and approve in /portal/drafts.
 STRICT GOVERNANCE: Never dispatches external guest messages autonomously.
 Every reminder is staged as status='pending_review'.
 """
+import json
 import logging
 import re
 from datetime import date, datetime, timezone
@@ -97,6 +98,48 @@ def resolve_milestone_for_days(days_until: int) -> Optional[str]:
     for label, low, high in MILESTONE_WINDOWS:
         if low <= days_until <= high:
             return label
+    return None
+
+
+def letter_dates(dates: Optional[str], source: str) -> str:
+    """Kept with a reminder, so it can be told later whether the dates in it still hold. source: "retreat" or "booking"."""
+    return json.dumps({"dates": dates or "", "dates_from": source})
+
+
+def _dates_key(dates: Optional[str]) -> str:
+    start = parse_cohort_start_date(dates)
+    return start.isoformat() if start else " ".join((dates or "").lower().split())
+
+
+def _written_for(draft: ActionDraft) -> Tuple[Optional[str], str]:
+    """The dates a reminder was written for, and whose dates they were."""
+    try:
+        kept = json.loads(draft.staged_patch_json or "{}")
+    except ValueError:
+        kept = {}
+    if isinstance(kept, dict) and "dates" in kept:
+        return kept["dates"], kept.get("dates_from") or "retreat"
+    # Reminders staged before the dates were kept name them in brackets.
+    named = re.search(r"\(([^()\n]*\b20\d\d)\)", draft.content or "")
+    return (named[1] if named else None), ("retreat" if re.match(r"\[T-\d+\]", draft.content or "") else "booking")
+
+
+def reminder_is_for(draft: ActionDraft, dates: Optional[str]) -> bool:
+    """False when the reminder was written for other dates than these."""
+    written, _ = _written_for(draft)
+    return written is None or _dates_key(written) == _dates_key(dates)
+
+
+def reminder_block_reason(db: Session, draft: ActionDraft, trip: CRMTrip) -> Optional[str]:
+    """Why a waiting pre-departure reminder must not go out any more."""
+    if (trip.status or "").upper() in INACTIVE_TRIP_STATUSES:
+        return f"{trip.client_name}'s booking is now {trip.status.replace('_', ' ').lower()}"
+    current = trip.dates
+    if _written_for(draft)[1] == "retreat":
+        cohort = next((c for c in db.query(SanctuaryCohort) if _slug_matches(trip.sanctuary_slug, c.slug)), None)
+        current = cohort.dates if cohort else trip.dates
+    if not reminder_is_for(draft, current):
+        return f"The dates have changed to {current} since this reminder was written"
     return None
 
 
@@ -215,6 +258,7 @@ def run_milestone_sweep(
             already_staged = any(
                 d.target_entity_id == str(trip.id)
                 and marker in (d.content or "")
+                and reminder_is_for(d, cohort.dates)
                 and (d.status or "") not in ("discarded", "rejected")
                 for d in existing_chasers
             )
@@ -256,6 +300,7 @@ def run_milestone_sweep(
                     target_entity_type="crm_trips",
                     target_entity_id=str(trip.id),
                     content=draft_body,
+                    staged_patch_json=letter_dates(cohort.dates, "retreat"),
                     status="pending_review",
                 )
                 db.add(draft)

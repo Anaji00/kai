@@ -13,6 +13,7 @@ from backend.services.auth_service import AdminPrincipal, record_audit
 from backend.models import ActionDraft, Booking, FlightConciergeRequest, NewsletterSubscriber
 from backend.sidecar.models import (
     CRMClient,
+    CRMTrip,
     StagingIntake,
     StagedLead,
     SmsDispatch,
@@ -632,6 +633,23 @@ DISPATCHING_STATUS = "dispatching"
 DISPATCH_CLAIM_EXPIRY_MINUTES = 5
 
 
+def _booking_block_reason(db: Session, draft: ActionDraft) -> Optional[str]:
+    """Why a letter about a booking must not go out any more: the booking is gone, cancelled, or has other dates."""
+    if draft.target_entity_type != "crm_trips" or not draft.target_entity_id:
+        return None
+    from backend.sidecar.services.crm_ledger import CANCELLED_STATUSES
+    from backend.sidecar.services.milestone_scheduler import reminder_block_reason
+
+    trip = db.query(CRMTrip).filter(or_(CRMTrip.id == draft.target_entity_id, CRMTrip.crm_trip_id == draft.target_entity_id)).first()
+    if not trip:
+        return f"{draft.guest_name}'s booking has been deleted"
+    if (trip.status or "").upper() in CANCELLED_STATUSES:
+        return f"{trip.client_name}'s booking has been cancelled"
+    if draft.type == "pre_departure_chaser":
+        return reminder_block_reason(db, draft, trip)
+    return None
+
+
 def _approve_and_dispatch(db: Session, draft: ActionDraft, operator: AdminPrincipal, force_override: bool = False) -> Dict[str, Any]:
     """
     Single approval path for every endpoint: enforces the status guard, dispatches once,
@@ -653,6 +671,10 @@ def _approve_and_dispatch(db: Session, draft: ActionDraft, operator: AdminPrinci
         hold = active_clinical_hold(hold_intake.consultation_thesis) if hold_intake else None
         if hold:
             raise HTTPException(status_code=409, detail=clinical_hold_conflict(hold))
+
+    blocked = _booking_block_reason(db, draft)
+    if blocked:
+        raise HTTPException(status_code=409, detail=f"{blocked}. Nothing was sent. Discard this letter.")
 
     # Cryptographic OCC Drift Verification
     if draft.target_entity_version_hash and draft.target_entity_type and draft.target_entity_id:

@@ -52,7 +52,7 @@ from backend.sidecar.services.guest_profile import (
     refresh_passport_validity,
     trim_activity_log,
 )
-from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
+from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES, letter_dates, reminder_is_for
 from backend.sidecar.services import task_templates
 from backend.sidecar.models import (
     CRMAdvisorTask,
@@ -458,13 +458,15 @@ def stage_cohort_chaser_batch(
         target_trips = [t for t in target_trips if t.id in wanted or t.crm_trip_id in wanted]
 
     # A second click must not put a second copy of the same reminder in the review queue.
+    dates_by_trip = {t.id: t.dates for t in target_trips}
     awaiting_review = {
         row.target_entity_id
-        for row in db.query(ActionDraft.target_entity_id).filter(
+        for row in db.query(ActionDraft).filter(
             ActionDraft.type == "pre_departure_chaser",
             ActionDraft.status == "pending_review",
             ActionDraft.content.contains(f"[{milestone}", autoescape=True),
         )
+        if reminder_is_for(row, dates_by_trip.get(row.target_entity_id))
     }
 
     clients_by_id = _clients_by_id(db, target_trips)
@@ -504,6 +506,7 @@ def stage_cohort_chaser_batch(
 
         draft = ActionDraft(
             type="pre_departure_chaser",
+            staged_patch_json=letter_dates(trip.dates, "booking"),
             guest_name=trip.client_name,
             recipient_email=trip.client_email,
             recipient_phone=client.phone if client else None,

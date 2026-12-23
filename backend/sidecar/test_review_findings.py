@@ -60,7 +60,7 @@ def test_a_denial_is_never_saved_as_done_and_the_card_says_which(admin_client, m
     assert ((waiver == "SIGNED") if field == "waiver_signed" else (clearance == "CLEARED")) is value
 
 
-@pytest.mark.parametrize("message", ["{name} waiver", "{name} waiver signed but not medically cleared"])
+@pytest.mark.parametrize("message", ["{name} waiver", "{name} waiver and medical not done"])
 def test_an_unclear_waiver_message_is_asked_about(admin_client, message):
     name = unique_name()
     trip = make_trip(admin_client, name=name)
