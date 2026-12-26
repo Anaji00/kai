@@ -258,7 +258,9 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
         dates: draft.dates.trim(),
         room_tier: draft.roomTier.trim() || "To be assigned",
         total_investment: total,
-        ...(paid > 0 ? { deposit_amount: paid, deposit_paid: true } : {}),
+        ...(paid > 0
+          ? { initial_amount_paid: paid, transaction_reference: reservationNumber ? `VAX #${reservationNumber}` : undefined }
+          : {}),
         currency: "USD",
         smart_flight: flight,
         itinerary_blocks: [],

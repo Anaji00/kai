@@ -129,11 +129,12 @@ def force_sync_vendor_to_crm(
         preferred_tier=vendor.preferred_tier,
         service_description=vendor.service_description,
         clinical_relevance=vendor.clinical_relevance,
-        operator_name="Kareena Islam"
+        operator_name="Kareena Islam",
+        db=db,
     )
 
-    vendor.supplier_code = sync_res.get("supplier_code")
-    vendor.dossier_url = sync_res.get("dossier_url")
+    vendor.supplier_code = vendor.supplier_code or sync_res["supplier_code"]
+    vendor.dossier_url = vendor.dossier_url or sync_res["dossier_url"]
     vendor.status = "ACTIVE"
     vendor.last_synced_at = datetime.now(timezone.utc)
     vendor.updated_at = datetime.now(timezone.utc)

@@ -32,7 +32,7 @@ const WORKSPACE = [
 
 // Only same-site portal paths are accepted, so a crafted link can't send an operator elsewhere after sign-in.
 function safeNextPath(next: string | null): string {
-  return next && next.startsWith("/portal") && !next.startsWith("/portal/login") ? next : "/portal";
+  return next && /^\/portal(?:[/?#]|$)/.test(next) && !/^\/portal\/(?:login|reset-password)(?:[/?#]|$)/.test(next) ? next : "/portal";
 }
 
 // Browser storage can be blocked, and the form must still work when it is.

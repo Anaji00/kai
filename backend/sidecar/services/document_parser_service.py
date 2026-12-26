@@ -1,12 +1,35 @@
 import os
 import re
-from typing import Dict, Any
+import zlib
+from typing import Any, Dict, Iterator
 from sqlalchemy.orm import Session
 from backend.sidecar.models import UploadedDocumentRecord, generate_uuid_str
 from backend.models import ActionDraft
 
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB limit
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".csv", ".json", ".png", ".jpg", ".jpeg"}
+
+
+# A small PDF can unpack to gigabytes, so the amount read from each one is capped.
+MAX_PDF_PAGES = 100
+MAX_PDF_TEXT_CHARS = 500_000
+MAX_PDF_STREAMS = 200
+MAX_STREAM_OUTPUT_BYTES = 256 * 1024
+
+
+def _pdf_streams(raw_bytes: bytes) -> Iterator[bytes]:
+    """The packed streams of a PDF, found in one pass over the file."""
+    position = 0
+    for _ in range(MAX_PDF_STREAMS):
+        start = raw_bytes.find(b"stream", position)
+        if start == -1:
+            return
+        start += len(b"stream")
+        end = raw_bytes.find(b"endstream", start)
+        if end == -1:
+            return
+        yield raw_bytes[start:end].strip(b"\r\n")
+        position = end + len(b"endstream")
 
 
 def sanitize_filename(filename: str) -> str:
@@ -49,7 +72,9 @@ def parse_document_content(
             from pypdf import PdfReader
             reader = PdfReader(io.BytesIO(raw_bytes))
             pages_text = []
-            for page in reader.pages:
+            for number, page in enumerate(reader.pages):
+                if number >= MAX_PDF_PAGES or sum(map(len, pages_text)) >= MAX_PDF_TEXT_CHARS:
+                    break
                 extracted = page.extract_text()
                 if extracted:
                     pages_text.append(extracted)
@@ -61,13 +86,11 @@ def parse_document_content(
         # Fallback to zlib & ascii extraction if pypdf produced empty output
         if not text_content:
             extracted_chunks = []
-            import zlib
-            for stream_match in re.finditer(rb"stream[\r\n]+(.*?)[\r\n]+endstream", raw_bytes, re.DOTALL):
-                stream_data = stream_match.group(1)
+            for stream_data in _pdf_streams(raw_bytes):
                 try:
-                    decompressed = zlib.decompress(stream_data)
+                    decompressed = zlib.decompressobj().decompress(stream_data, MAX_STREAM_OUTPUT_BYTES)
                     text_matches = re.findall(rb"\(([^\)]+)\)", decompressed)
-                    if text_matches:
+                    if text_matches and len(extracted_chunks) < 600:
                         extracted_chunks.extend([t.decode("latin1", errors="ignore") for t in text_matches[:100]])
                 except Exception:
                     pass

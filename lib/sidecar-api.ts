@@ -441,9 +441,10 @@ export async function parseVoucher(
   parsed_data: {
     voucher_ref: string;
     sanctuary_slug: string;
-    check_in: string;
-    check_out: string;
-    total_amount: number;
+    check_in: string | null;
+    check_out: string | null;
+    total_amount: number | null;
+    currency: string | null;
     identified_room_codes: string[];
     raw_text_snippet: string;
   };
@@ -3127,6 +3128,8 @@ export interface CRMTripItem {
   vax_reservation_number?: string;
   flight_details?: string;
   dietary_notes?: string;
+  /** The allergy sentences of the guest's health notes, safe to give to a kitchen or hotel. */
+  allergy_notes?: string | null;
   clinical_flags?: string[];
   deep_link?: string;
   created_by?: string;
@@ -3186,6 +3189,8 @@ export interface CRMTripDetailResponse {
     deposit_amount: number;
     deposit_status: string;
     final_balance: number;
+    paid_amount: number;
+    balance_due: number;
     final_balance_status: string;
     currency: string;
     payment_terms: string;
@@ -3195,6 +3200,7 @@ export interface CRMTripDetailResponse {
     suggested_plan?: Record<string, any>;
     itinerary_blocks: Array<Record<string, any>>;
     payment_history?: CRMPaymentRecord[];
+    activity_timeline?: CRMTripItem["activity_timeline"];
     deep_link?: string;
     proposal_url?: string;
     created_by?: string;
@@ -3266,6 +3272,9 @@ export interface CRMTripCreatePayload {
   total_investment: number;
   deposit_amount?: number;
   deposit_paid?: boolean;
+  /** Money already received. The deposit stays the contractual 30%. */
+  initial_amount_paid?: number;
+  transaction_reference?: string;
   currency?: string;
   smart_flight?: Record<string, any>;
   ground_transfer?: Record<string, any>;
@@ -4409,6 +4418,8 @@ export interface CRMCohortItem {
   capacity_limit: number;
   confirmed_count: number;
   waitlist_count: number;
+  /** Live trips, plus open website bookings whose guest has no trip here yet. */
+  places_taken: number;
   spots_remaining: number;
   investment_starting: string;
   room_tiers: Array<{ name: string; price: number; occupancy?: string }>;

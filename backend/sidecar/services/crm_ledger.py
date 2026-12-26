@@ -3,11 +3,13 @@ Shared CRM money rules: what a guest has paid, what they still owe, and what the
 
 Every number is derived from `CRMTrip.payment_history`, the ledger, so two code paths can never disagree.
 """
-from contextlib import contextmanager
-from typing import Any, Dict, Iterable, Iterator, Optional
+from contextlib import contextmanager, nullcontext
+from datetime import datetime, timezone
+from typing import Any, Dict, Iterable, Iterator, List, Optional
 import hashlib
 import math
 import threading
+import uuid
 
 from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
@@ -17,11 +19,16 @@ from backend.sidecar.models import CRMClient, CRMTrip
 CANCELLED_STATUSES = frozenset({"CANCELLED", "CANCELLED_WITH_REFUND", "CANCELLED_FORFEITED"})
 SETTLED_BALANCE_STATUSES = frozenset({"PAID", "PAID_IN_FULL", "SETTLED_IN_FULL"})
 PAID_DEPOSIT_STATUSES = frozenset({"PAID", "DEPOSIT_PAID", "PARTIALLY_PAID"})
+# No price change, payment or receipt while a trip is in one of these.
+FROZEN_TRIP_STATUSES = CANCELLED_STATUSES | {"MEDICAL_FREEZE", "FORCE_MAJEURE_POSTPONED"}
 PRE_DEPOSIT_TRIP_STATUSES = frozenset({"INQUIRY", "PROPOSED_ITINERARY", "PROPOSAL_SIGNED"})
 
 # The same two rates as lib/crm-display.ts.
 EXPECTED_COMMISSION_PCT = 14.5
 ADVISOR_SPLIT_PCT = 90.0
+
+
+MAX_AMOUNT = 1_000_000.0
 
 
 # ──── Amounts ────
@@ -58,11 +65,48 @@ def compute_trip_paid(trip: CRMTrip) -> float:
     return 0.0
 
 
+def ledger_history(trip: CRMTrip) -> List[Any]:
+    """
+    A copy of the trip's payment lines, ready to append to. A trip paid before the ledger existed starts with one
+    opening line, because once there is any line only the lines count and the earlier money would vanish.
+    """
+    history = list(trip.payment_history) if isinstance(trip.payment_history, list) else []
+    paid = compute_trip_paid(trip)
+    if not history and paid > 0:
+        history.append({
+            "payment_id": str(uuid.uuid4()),
+            "amount": paid,
+            "currency": "USD",
+            "payment_method": "Balance Brought Forward",
+            "transaction_reference": f"OPENING-{trip.crm_trip_id}",
+            "notes": "Paid before payments were itemised.",
+            "processed_by": "KAI CRM",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        })
+    return history
+
+
+def balance_due(trip: CRMTrip) -> float:
+    """What the guest still owes. Nothing is due on a cancelled, frozen or postponed trip."""
+    if (trip.status or "").strip().upper() in FROZEN_TRIP_STATUSES:
+        return 0.0
+    return round(max(0.0, float(trip.total_investment or 0.0) - compute_trip_paid(trip)), 2)
+
+
 def refunded_to_date(trip: CRMTrip) -> float:
     record = trip.cancellation_record if isinstance(trip.cancellation_record, dict) else {}
     raw = record.get("refunded_to_date")
     if raw is None:
         raw = record.get("cash_refund")
+    return round(payment_entry_amount({"amount": raw}), 2)
+
+
+def credited_to_date(trip: CRMTrip) -> float:
+    """Paid money already turned into concierge credit by an earlier cancellation of this trip."""
+    record = trip.cancellation_record if isinstance(trip.cancellation_record, dict) else {}
+    raw = record.get("credited_to_date")
+    if raw is None:
+        raw = record.get("concierge_credit")
     return round(payment_entry_amount({"amount": raw}), 2)
 
 
@@ -127,14 +171,10 @@ def set_trip_total(trip: CRMTrip, total: float) -> float:
     The 30% deposit follows the new price only while the guest has paid nothing.
     """
     paid = compute_trip_paid(trip)
+    trip.payment_history = ledger_history(trip)  # rows without lines derive "paid" from the total, which is about to change
     trip.total_investment = round(total, 2)
     if paid <= 0:
         trip.deposit_amount = round(trip.total_investment * 0.30, 2)
-    elif not trip.payment_history:
-        # Rows from before the ledger derive "paid" from the total and balance, so both move together.
-        trip.deposit_status = "PAID"
-        trip.final_balance = round(max(0.0, trip.total_investment - paid), 2)
-        trip.final_balance_status = "PARTIALLY_PAID" if trip.final_balance else "SETTLED_IN_FULL"
     return refresh_trip_balance(trip)
 
 
@@ -207,7 +247,16 @@ def slug_equals(column, slug: Optional[str]):
 
 # ──── Concurrency ────
 
-_process_lock = threading.RLock()
+_sqlite_lock = threading.RLock()
+
+
+def take_lock(db: Session, key: str) -> None:
+    """Holds `key` until the transaction ends. SQLite has one write lock for the whole file, so `key` is not used there."""
+    if db.get_bind().dialect.name == "postgresql":
+        lock_id = int.from_bytes(hashlib.sha256(key.encode("utf-8")).digest()[:8], "big", signed=True)
+        db.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": lock_id})
+    else:
+        db.execute(text("UPDATE crm_trips SET id = id WHERE 1 = 0"))
 
 
 @contextmanager
@@ -219,13 +268,10 @@ def serialized(db: Session, key: str) -> Iterator[None]:
     Both are released by commit or rollback, so the block must commit before it ends. Re-read rows inside
     the block: whatever was loaded earlier may be stale by the time the lock is granted.
     """
-    with _process_lock:
+    # On PostgreSQL the database does the waiting, so work on one guest never holds up unrelated work in this process.
+    with nullcontext() if db.get_bind().dialect.name == "postgresql" else _sqlite_lock:
         try:
-            if db.get_bind().dialect.name == "postgresql":
-                lock_id = int.from_bytes(hashlib.sha256(key.encode("utf-8")).digest()[:8], "big", signed=True)
-                db.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": lock_id})
-            else:
-                db.execute(text("UPDATE crm_trips SET id = id WHERE 1 = 0"))
+            take_lock(db, key)
             yield
         except Exception:
             db.rollback()

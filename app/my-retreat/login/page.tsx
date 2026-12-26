@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Loader2, Mail } from "lucide-react";
 
 function safeNextPath(next: string | null): string {
-  return next && next.startsWith("/my-retreat") && !next.startsWith("/my-retreat/login") ? next : "/my-retreat";
+  return next && /^\/my-retreat(?:[/?#]|$)/.test(next) && !/^\/my-retreat\/login(?:[/?#]|$)/.test(next) ? next : "/my-retreat";
 }
 
 const inputClass =

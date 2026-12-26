@@ -1,8 +1,12 @@
-import uuid
 import logging
-from typing import Dict, Any, List
+import uuid
 from datetime import datetime, timezone
+from typing import Any, Dict, Optional
+
+from sqlalchemy.orm import Session
+
 from backend.config import settings
+from backend.sidecar.services.guest_safety import kitchen_notes
 
 logger = logging.getLogger("kai_crm_client")
 
@@ -30,23 +34,8 @@ class KaiTravelCRMClient:
         clinical_profile: Dict[str, Any],
         consultation_thesis: Dict[str, Any] | None,
         flight_request: Dict[str, Any] | None = None,
-        operator_name: str = "Kareena Islam"
-    ) -> Dict[str, Any]:
-        """Primary native CRM intake synchronization method."""
-        return self._sync_intake_impl(intake_id, client_name, email, phone, sanctuary_slug, room_tier, clinical_profile, consultation_thesis, flight_request, operator_name)
-
-    def _sync_intake_impl(
-        self,
-        intake_id: str,
-        client_name: str,
-        email: str,
-        phone: str | None,
-        sanctuary_slug: str | None,
-        room_tier: str | None,
-        clinical_profile: Dict[str, Any],
-        consultation_thesis: Dict[str, Any] | None,
-        flight_request: Dict[str, Any] | None = None,
-        operator_name: str = "Kareena Islam"
+        operator_name: str = "Kareena Islam",
+        db: Optional[Session] = None,
     ) -> Dict[str, Any]:
         """
         Synchronizes an approved intake natively into the local Travel CRM database:
@@ -54,9 +43,27 @@ class KaiTravelCRMClient:
         2. Creates or updates the native CRMTrip itinerary and financial record.
         3. Applies operational tags only; clinical flags stay on the intake and never become CRM tags.
         4. Generates native portal deep-links for instant advisor access.
+
+        With `db`, the guest and the trip join the caller's transaction, so both are saved with the intake or not at all.
+        A failure is raised: an intake must never be marked as synced to a record that does not exist.
         """
-        from backend.database import SessionLocal
+        if db is None:
+            from backend.database import SessionLocal
+
+            with SessionLocal() as own:
+                result = self.sync_intake_to_crm(
+                    intake_id, client_name, email, phone, sanctuary_slug, room_tier, clinical_profile,
+                    consultation_thesis, flight_request, operator_name, db=own,
+                )
+                own.commit()
+                return result
         from backend.sidecar.models import CRMClient, CRMTrip
+        from backend.sidecar.services.cohort_capacity import lock_cohort, refresh_spots, require_place
+        from backend.sidecar.services.crm_ledger import refresh_client_totals
+
+        clinical_profile = clinical_profile or {}
+        thesis = consultation_thesis or {}
+        slug = sanctuary_slug or "puerto-vallarta-2027"
 
         logger.info(f"Operator '{operator_name}' authorized native Travel CRM sync for intake: {intake_id} ({client_name})")
 
@@ -68,120 +75,109 @@ class KaiTravelCRMClient:
 
         tags = sorted(list(set(tags)))
 
+        # Kitchens and hotels see the diet field, so only food and allergy details may go in it.
+        diet = (clinical_profile.get("dietary_notes") or "").strip() or kitchen_notes(clinical_profile.get("health_notes"))
+
         clean_email = email.strip().lower()
-        db = SessionLocal()
-        crm_client = None
-        crm_trip = None
-        contact_id = None
-        trip_id = None
+        lock_cohort(db, slug)
+        require_place(db, slug, clean_email, guest=client_name)
 
-        try:
-            # 1. UPSERT CRMClient in native database
-            crm_client = db.query(CRMClient).filter(CRMClient.email == clean_email).first()
-            if not crm_client:
-                contact_id = f"kai_cnt_{uuid.uuid4().hex[:12]}"
-                contact_matching_status = "CREATED_NEW_CONTACT"
-                crm_client = CRMClient(
-                    crm_contact_id=contact_id,
-                    full_name=client_name,
-                    email=clean_email,
-                    phone=phone,
-                    dietary_requirements=clinical_profile.get("health_notes") or clinical_profile.get("dietary_notes"),
-                    health_notes=clinical_profile.get("health_notes"),
-                    movement_experience=clinical_profile.get("movement_experience", "all-levels"),
-                    intentions=clinical_profile.get("intentions"),
-                    tags=tags,
-                    passport_valid_6mo=True if "yes" in str(clinical_profile.get("passport_valid", "yes")).lower() else False,
-                    total_lifetime_spend=0.0,
-                    total_trips_count=1,
-                    source="WEBSITE_INTAKE"
-                )
-                db.add(crm_client)
-            else:
-                contact_id = crm_client.crm_contact_id
-                contact_matching_status = "MATCHED_EXISTING_CONTACT"
-                crm_client.full_name = client_name
-                crm_client.phone = phone or crm_client.phone
-                existing_tags = set(crm_client.tags or [])
-                existing_tags.update(tags)
-                crm_client.tags = sorted(list(existing_tags))
-                if clinical_profile.get("health_notes"):
-                    crm_client.health_notes = clinical_profile.get("health_notes")
-                if clinical_profile.get("movement_experience"):
-                    crm_client.movement_experience = clinical_profile.get("movement_experience")
-                if clinical_profile.get("intentions"):
-                    crm_client.intentions = clinical_profile.get("intentions")
-                crm_client.total_trips_count += 1
-
-            db.commit()
-            db.refresh(crm_client)
-
-            # 2. Smart Flight block
-            flight_block = None
-            activities = list(consultation_thesis.get("itinerary_draft", [])) if consultation_thesis else []
-            if flight_request and flight_request.get("departure_airport"):
-                dep_code = flight_request.get("departure_airport", "MIA").upper()
-                arr_code = "PVR" if "puerto" in (sanctuary_slug or "") else "LIR"
-                flight_block = {
-                    "type": "FLIGHT",
-                    "airline": flight_request.get("preferred_airline") or "",
-                    "flight_number": flight_request.get("flight_number") or "",
-                    "departure_airport": dep_code,
-                    "arrival_airport": arr_code,
-                    "cabin_class": flight_request.get("cabin_class", "Business"),
-                    "smart_tracking": "PENDING_TICKET_NUMBER",
-                    "live_status": "AWAITING_FLIGHT_DETAILS",
-                    "meet_and_greet": "Chilled adaptogenic welcome at arrivals"
-                }
-                activities.insert(0, {
-                    "type": "FLIGHT",
-                    "day": 1,
-                    "title": f"Smart Flight: {flight_block['airline']} ({flight_block['departure_airport']} -> {flight_block['arrival_airport']})",
-                    "description": f"Cabin Class: {flight_block['cabin_class']} | VIP Ground Transfer Synced"
-                })
-
-            # 3. UPSERT CRMTrip in native database
-            sanctuary_title = (sanctuary_slug or "puerto-vallarta-2027").replace("-", " ").title()
-            trip_id = f"kai_trp_{uuid.uuid4().hex[:12]}"
-            dates_label = "Fall 2027" if "puerto" in (sanctuary_slug or "") else "2027 Cohort Window"
-
-            crm_trip = CRMTrip(
-                crm_trip_id=trip_id,
-                client_id=crm_client.id,
-                client_name=client_name,
-                client_email=clean_email,
-                sanctuary_slug=sanctuary_slug or "puerto-vallarta-2027",
-                title=f"KAI Wellness Sanctuary - {sanctuary_title}",
-                dates=dates_label,
-                room_tier=room_tier or "Private Luxury Suite",
-                status="PROPOSED_ITINERARY",
-                total_investment=4850.0,
-                deposit_amount=1455.0,
-                deposit_status="PENDING_CLIENT_AUTHORIZATION",
-                final_balance=3395.0,
-                final_balance_status="SCHEDULED",
-                smart_flight=flight_block,
-                clinical_thesis=consultation_thesis,
-                suggested_plan=consultation_thesis.get("llm_suggested_plan") if consultation_thesis else None,
-                itinerary_blocks=activities,
-                proposal_url=f"/my-retreat?ref={trip_id}",
-                deep_link=f"/portal?tab=crm&trip_id={trip_id}",
-                created_by=operator_name
-            )
-            db.add(crm_trip)
-            db.commit()
-            db.refresh(crm_trip)
-
-        except Exception as e:
-            db.rollback()
-            logger.error(f"Error persisting to native Travel CRM database: {e}")
-            if not contact_id:
-                contact_id = f"kai_cnt_{uuid.uuid4().hex[:12]}"
-            if not trip_id:
-                trip_id = f"kai_trp_{uuid.uuid4().hex[:12]}"
+        # 1. UPSERT CRMClient in native database
+        crm_client = db.query(CRMClient).filter(CRMClient.email == clean_email).first()
+        if not crm_client:
+            contact_id = f"kai_cnt_{uuid.uuid4().hex[:12]}"
             contact_matching_status = "CREATED_NEW_CONTACT"
-        finally:
-            db.close()
+            crm_client = CRMClient(
+                crm_contact_id=contact_id,
+                full_name=client_name,
+                email=clean_email,
+                phone=phone,
+                dietary_requirements=diet or None,
+                health_notes=clinical_profile.get("health_notes"),
+                movement_experience=clinical_profile.get("movement_experience", "all-levels"),
+                intentions=clinical_profile.get("intentions"),
+                tags=tags,
+                passport_valid_6mo=True if "yes" in str(clinical_profile.get("passport_valid", "yes")).lower() else False,
+                total_lifetime_spend=0.0,
+                total_trips_count=0,
+                source="WEBSITE_INTAKE"
+            )
+            db.add(crm_client)
+        else:
+            contact_id = crm_client.crm_contact_id
+            contact_matching_status = "MATCHED_EXISTING_CONTACT"
+            crm_client.full_name = client_name
+            crm_client.phone = phone or crm_client.phone
+            existing_tags = set(crm_client.tags or [])
+            existing_tags.update(tags)
+            crm_client.tags = sorted(list(existing_tags))
+            if clinical_profile.get("health_notes"):
+                crm_client.health_notes = clinical_profile.get("health_notes")
+            if diet:
+                crm_client.dietary_requirements = diet
+            if clinical_profile.get("movement_experience"):
+                crm_client.movement_experience = clinical_profile.get("movement_experience")
+            if clinical_profile.get("intentions"):
+                crm_client.intentions = clinical_profile.get("intentions")
+
+        db.flush()
+
+        # 2. Smart Flight block
+        flight_block = None
+        activities = list(thesis.get("itinerary_draft") or [])
+        if flight_request and flight_request.get("departure_airport"):
+            dep_code = flight_request.get("departure_airport", "MIA").upper()
+            arr_code = "PVR" if "puerto" in (sanctuary_slug or "") else "LIR"
+            flight_block = {
+                "type": "FLIGHT",
+                "airline": flight_request.get("preferred_airline") or "",
+                "flight_number": flight_request.get("flight_number") or "",
+                "departure_airport": dep_code,
+                "arrival_airport": arr_code,
+                "cabin_class": flight_request.get("cabin_class", "Business"),
+                "smart_tracking": "PENDING_TICKET_NUMBER",
+                "live_status": "AWAITING_FLIGHT_DETAILS",
+                "meet_and_greet": "Chilled adaptogenic welcome at arrivals"
+            }
+            activities.insert(0, {
+                "type": "FLIGHT",
+                "day": 1,
+                "title": f"Smart Flight: {flight_block['airline']} ({flight_block['departure_airport']} -> {flight_block['arrival_airport']})",
+                "description": f"Cabin Class: {flight_block['cabin_class']} | VIP Ground Transfer Synced"
+            })
+
+        # 3. UPSERT CRMTrip in native database
+        sanctuary_title = (sanctuary_slug or "puerto-vallarta-2027").replace("-", " ").title()
+        trip_id = f"kai_trp_{uuid.uuid4().hex[:12]}"
+        dates_label = "Fall 2027" if "puerto" in (sanctuary_slug or "") else "2027 Cohort Window"
+
+        crm_trip = CRMTrip(
+            crm_trip_id=trip_id,
+            client_id=crm_client.id,
+            client_name=client_name,
+            client_email=clean_email,
+            sanctuary_slug=sanctuary_slug or "puerto-vallarta-2027",
+            title=f"KAI Wellness Sanctuary - {sanctuary_title}",
+            dates=dates_label,
+            room_tier=room_tier or "Private Luxury Suite",
+            status="PROPOSED_ITINERARY",
+            total_investment=4850.0,
+            deposit_amount=1455.0,
+            deposit_status="PENDING_CLIENT_AUTHORIZATION",
+            final_balance=3395.0,
+            final_balance_status="SCHEDULED",
+            smart_flight=flight_block,
+            clinical_thesis=consultation_thesis,
+            suggested_plan=thesis.get("llm_suggested_plan"),
+            itinerary_blocks=activities,
+            proposal_url=f"/my-retreat?ref={trip_id}",
+            deep_link=f"/portal?tab=crm&trip_id={trip_id}",
+            created_by=operator_name
+        )
+        db.add(crm_trip)
+        refresh_client_totals(db, crm_client)
+        refresh_spots(db, slug)
+        db.flush()
 
         # Build payload responses compatible with both frontend and downstream automations
         contact_payload = {
@@ -267,54 +263,46 @@ class KaiTravelCRMClient:
         preferred_tier: str = "PREFERRED_PARTNER",
         service_description: str = "",
         clinical_relevance: str | None = None,
-        operator_name: str = "Kareena Islam"
+        operator_name: str = "Kareena Islam",
+        *,
+        db: Session,
     ) -> Dict[str, Any]:
         """
-        Synchronizes an approved supplier into native Travel CRM Supplier Registry.
+        Creates or updates one supplier in the caller's transaction, and returns it as `record`.
+        A supplier already in the registry keeps its code and link.
         """
-        from backend.database import SessionLocal
         from backend.sidecar.models import VendorSupplierRecord
 
         logger.info(f"Operator '{operator_name}' authorized native Supplier Registry sync for: {name} ({category})")
-        kai_sup_id = f"kai_sup_{uuid.uuid4().hex[:12]}"
-        deep_link = f"/portal/vendors?supplier_id={kai_sup_id}"
-
-        db = SessionLocal()
-        try:
-            supplier_rec = db.query(VendorSupplierRecord).filter(VendorSupplierRecord.name == name).first()
-            if not supplier_rec:
-                supplier_rec = VendorSupplierRecord(
-                    supplier_code=kai_sup_id,
-                    name=name,
-                    category=category,
-                    sanctuary_slug=sanctuary_slug,
-                    contact_name=contact_name,
-                    email=email,
-                    phone=phone,
-                    website=website,
-                    commission_rate=commission_rate,
-                    commission_type=commission_type,
-                    payment_terms=payment_terms,
-                    lead_time_days=lead_time_days,
-                    preferred_tier=preferred_tier,
-                    service_description=service_description,
-                    clinical_relevance=clinical_relevance,
-                    dossier_url=deep_link,
-                    status="ACTIVE"
-                )
-                db.add(supplier_rec)
-            else:
-                supplier_rec.category = category
-                supplier_rec.commission_rate = commission_rate
-                supplier_rec.payment_terms = payment_terms
-                supplier_rec.status = "ACTIVE"
-
-            db.commit()
-        except Exception as e:
-            db.rollback()
-            logger.error(f"Error persisting supplier to native DB: {e}")
-        finally:
-            db.close()
+        values = {
+            "category": category,
+            "sanctuary_slug": sanctuary_slug,
+            "contact_name": contact_name,
+            "email": email,
+            "phone": phone,
+            "website": website,
+            "commission_rate": commission_rate,
+            "commission_type": commission_type,
+            "payment_terms": payment_terms,
+            "lead_time_days": lead_time_days,
+            "preferred_tier": preferred_tier,
+            "service_description": service_description,
+            "clinical_relevance": clinical_relevance,
+            "status": "ACTIVE",
+        }
+        record = db.query(VendorSupplierRecord).filter(VendorSupplierRecord.name == name).order_by(VendorSupplierRecord.created_at).first()
+        if record is None:
+            record = VendorSupplierRecord(name=name, **values)
+            db.add(record)
+        else:
+            for field, value in values.items():
+                if value is not None:  # a detail left out of this sync is not a request to erase it
+                    setattr(record, field, value)
+        record.supplier_code = record.supplier_code or f"kai_sup_{uuid.uuid4().hex[:12]}"
+        record.dossier_url = record.dossier_url or f"/portal/vendors?supplier_id={record.supplier_code}"
+        record.last_synced_at = datetime.now(timezone.utc)
+        db.flush()
+        kai_sup_id, deep_link = record.supplier_code, record.dossier_url
 
         supplier_payload = {
             "id": kai_sup_id,
@@ -346,6 +334,7 @@ class KaiTravelCRMClient:
 
         return {
             "success": True,
+            "record": record,
             "supplier_code": kai_sup_id,
             "dossier_url": deep_link,
             "supplier_payload": supplier_payload,

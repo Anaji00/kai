@@ -290,14 +290,14 @@ export default function PortalDashboard() {
     try {
       const res = await generateGuestPortalToken(intake.id);
       if (res.portal_url) {
-        if (navigator.clipboard) {
-          try {
-            await navigator.clipboard.writeText(res.portal_url);
-          } catch {
-            // clipboard access may be restricted
-          }
+        // The link signs in the first person who opens it, so it is copied for the guest and never opened here.
+        const note = "It works once and expires in 24 hours. After that, the guest signs in with their email and booking reference.";
+        try {
+          await navigator.clipboard.writeText(res.portal_url);
+          alert(`${intake.client_name}'s private link is copied. ${note}`);
+        } catch {
+          window.prompt(`Copy ${intake.client_name}'s private link. ${note}`, res.portal_url);
         }
-        window.open(res.portal_url, "_blank");
       }
     } catch (e: unknown) {
       alert(`Guest Companion Hub generation error: ${(e as Error).message || "Failed"}`);

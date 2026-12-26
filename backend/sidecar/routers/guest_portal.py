@@ -24,6 +24,13 @@ import uuid
 import secrets
 from datetime import datetime, timedelta, timezone
 from backend.sidecar.services.guest_profile import trim_activity_log
+from backend.sidecar.services.crm_ledger import (
+    FROZEN_TRIP_STATUSES,
+    compute_trip_paid,
+    ledger_history,
+    load_trip_for_update,
+    refresh_trip_balance,
+)
 from backend.sidecar.services.guest_portal_service import (
     get_guest_portal_data,
     validate_guest_token,
@@ -34,11 +41,14 @@ from backend.sidecar.services.guest_portal_service import (
     submit_guest_flight_update,
     submit_guest_dietary_update,
     revoke_guest_token,
+    consume_guest_token,
     create_verified_guest_session,
 )
 from backend.sidecar.services.automation_generators import generate_guest_companion_invitation_draft
+from backend.routers.auth import secure_cookies
 from backend.dependencies.auth import (
     GuestPrincipal,
+    bearer_token,
     client_ip,
     enforce_csrf,
     get_current_admin,
@@ -149,19 +159,19 @@ class GuestVerifyRequest(BaseModel):
 
 # ──── Guest Authentication ────
 
-def _guest_cookie_secure() -> bool:
-    return settings.ENVIRONMENT == "production"
+def _guest_cookie_secure(request: Request) -> bool:
+    return secure_cookies(request)
 
 
-def _set_guest_cookies(response: Response, guest_id: str, email: str, session_id: str, slug: str, expires_at: datetime) -> None:
+def _set_guest_cookies(request: Request, response: Response, guest_id: str, email: str, session_id: str, slug: str, expires_at: datetime) -> None:
     max_age = max(int((expires_at - datetime.now(timezone.utc)).total_seconds()), 0)
     response.set_cookie(
         GUEST_COOKIE, create_guest_token(guest_id, email, session_id, [slug], expires_at),
-        max_age=max_age, httponly=True, secure=_guest_cookie_secure(), samesite="lax", path="/",
+        max_age=max_age, httponly=True, secure=_guest_cookie_secure(request), samesite="lax", path="/",
     )
     response.set_cookie(
         GUEST_CSRF_COOKIE, generate_csrf_token(session_id),
-        max_age=max_age, httponly=False, secure=_guest_cookie_secure(), samesite="lax", path="/",
+        max_age=max_age, httponly=False, secure=_guest_cookie_secure(request), samesite="lax", path="/",
     )
 
 
@@ -217,16 +227,24 @@ def request_guest_access(payload: GuestAccessRequest, request: Request, db: Sess
 
 
 @auth_router.post("/verify")
-def verify_guest_access(payload: GuestVerifyRequest, response: Response, db: Session = Depends(get_db)):
+def verify_guest_access(payload: GuestVerifyRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     """Exchanges a one-time code, or an operator-issued magic link, for a guest session cookie."""
+    ip_key = f"guest-verify-ip:{client_ip(request)}"
+    if attempts_exceeded(db, ip_key, 20):
+        raise HTTPException(status_code=429, detail="Too many attempts. Please wait a few minutes and try again.")
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=settings.GUEST_SESSION_EXPIRE_HOURS)
+
     if payload.magic_token:
-        session = validate_guest_token(payload.magic_token, db=db)
-        if not session or not session.get("id"):
-            raise HTTPException(status_code=401, detail="This link has expired. Please request a new access code.")
-        expires_at = datetime.fromisoformat(session["expires_at"])
-        expires_at = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
+        session = consume_guest_token(payload.magic_token, db)
+        if not session:
+            record_attempt(db, ip_key)
+            raise HTTPException(status_code=401, detail="This link has expired or was already used. Please request a new access code.")
         guest_id = session.get("intake_id") or session["id"]
-        _set_guest_cookies(response, guest_id, session["email"], session["id"], session["sanctuary_slug"], expires_at)
+        rec = create_verified_guest_session(
+            db, guest_id, session["client_name"], session["email"], session["sanctuary_slug"], session["room_tier"], expires_at,
+            flight_request=session["flight_request"], wellness_profile=session["wellness_profile"],
+        )
+        _set_guest_cookies(request, response, guest_id, session["email"], rec.id, session["sanctuary_slug"], expires_at)
         return {"success": True, "guest_id": guest_id, "guest_name": session["client_name"]}
 
     if not (payload.email and payload.booking_reference and payload.otp):
@@ -235,6 +253,7 @@ def verify_guest_access(payload: GuestVerifyRequest, response: Response, db: Ses
     email = normalize_email(payload.email)
     reference = payload.booking_reference.strip().upper()
     if not verify_guest_otp(db, email, reference, payload.otp):
+        record_attempt(db, ip_key)
         raise HTTPException(status_code=401, detail="That code is incorrect or has expired.")
     booking, intake, crm_trip = _find_guest_booking(db, email, payload.booking_reference)
     if not booking and not intake and not crm_trip:
@@ -255,30 +274,35 @@ def verify_guest_access(payload: GuestVerifyRequest, response: Response, db: Ses
         slug = booking.retreat_id or "general"
         name = booking.full_name
         room = booking.room_preference
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=settings.GUEST_SESSION_EXPIRE_HOURS)
-    rec = create_verified_guest_session(db, guest_id, name, email, slug, room, expires_at)
-    _set_guest_cookies(response, guest_id, email, rec.id, slug, expires_at)
+    rec = create_verified_guest_session(
+        db, guest_id, name, email, slug, room, expires_at,
+        flight_request=intake.flight_request if intake else crm_trip.smart_flight if crm_trip else None,
+        wellness_profile=intake.wellness_profile if intake else None,
+    )
+    _set_guest_cookies(request, response, guest_id, email, rec.id, slug, expires_at)
     return {"success": True, "guest_id": guest_id, "guest_name": name}
 
 
 @auth_router.post("/logout")
 def guest_logout(request: Request, response: Response, db: Session = Depends(get_db)):
     """Ends the guest session on the server and clears its cookies."""
-    token = request.cookies.get(GUEST_COOKIE)
+    bearer = bearer_token(request)
+    token = bearer or request.cookies.get(GUEST_COOKIE)
     if token:
         try:
             claims = decode_token(token, "guest")
         except AuthError:
             claims = None
         if claims:
-            enforce_csrf(request, claims["sid"], GUEST_CSRF_COOKIE)
+            if not bearer:
+                enforce_csrf(request, claims["sid"], GUEST_CSRF_COOKIE)
             from backend.sidecar.models import GuestPortalSession
             rec = db.query(GuestPortalSession).filter(GuestPortalSession.id == claims["sid"]).first()
             if rec:
                 rec.is_revoked = True
                 db.commit()
-    response.delete_cookie(GUEST_COOKIE, path="/")
-    response.delete_cookie(GUEST_CSRF_COOKIE, path="/")
+    for name in (GUEST_COOKIE, GUEST_CSRF_COOKIE):
+        response.delete_cookie(name, path="/", secure=_guest_cookie_secure(request), httponly=name == GUEST_COOKIE, samesite="lax")
     return {"success": True}
 
 
@@ -305,7 +329,7 @@ def generate_portal_token(
         sanctuary_slug=intake.sanctuary_slug or "nosara",
         room_tier=intake.room_tier or "Private Villa Sanctuary",
         flight_request=intake.flight_request,
-        wellness_profile=getattr(intake, "wellness_profile", None) or intake.clinical_profile or {},
+        wellness_profile=intake.wellness_profile,
         db=db,
     )
 
@@ -392,7 +416,7 @@ def create_demo_token(db: Session = Depends(get_db)):
     Creates a demo guest magic-link token for development and preview.
     In production, tokens are generated from the operator portal after CRM confirmation.
     """
-    if settings.ENVIRONMENT == "production":
+    if settings.is_public_deployment:
         raise HTTPException(status_code=404, detail="Demo tokens are disabled in production.")
     result = create_demo_guest_token(db=db)
     return {
@@ -839,10 +863,7 @@ def approve_guest_proposal(
             detail="A valid legal e-signature is required to approve your proposal."
         )
 
-    clean_ref = payload.ref.strip()
-    trip = db.query(CRMTrip).filter(
-        or_(CRMTrip.id == clean_ref, CRMTrip.crm_trip_id == clean_ref)
-    ).first()
+    trip = load_trip_for_update(db, payload.ref.strip())
 
     if not trip:
         raise HTTPException(status_code=404, detail="Sanctuary trip proposal not found.")
@@ -859,7 +880,7 @@ def approve_guest_proposal(
         )
 
     trip_status_upper = (trip.status or "").upper()
-    if trip_status_upper in ("CANCELLED", "MEDICAL_FREEZE"):
+    if trip_status_upper in FROZEN_TRIP_STATUSES | {"COMPLETED"}:
         raise HTTPException(
             status_code=409,
             detail="This sanctuary proposal is no longer active. Please contact concierge@kaiwellnessretreats.com for assistance.",
@@ -917,9 +938,14 @@ def approve_guest_proposal(
                 status_code=400,
                 detail="Total investment cannot be reduced below the curated proposal baseline.",
             )
+        part_paid = compute_trip_paid(trip) > 0
+        trip.payment_history = ledger_history(trip)
         trip.total_investment = proposed_total
         trip.deposit_amount = round(trip.total_investment * 0.3, 2)
-        trip.final_balance = round(trip.total_investment - trip.deposit_amount, 2)
+        if part_paid:
+            refresh_trip_balance(trip)
+        else:
+            trip.final_balance = round(trip.total_investment - trip.deposit_amount, 2)
 
     agreement_ref = f"AGR-KAI-{secrets.token_hex(4).upper()}"
     signed_timestamp = datetime.now(timezone.utc).isoformat()
@@ -1013,17 +1039,6 @@ def approve_guest_proposal(
     )
     db.add(draft)
 
-    token_result = generate_guest_magic_token(
-        intake_id=trip.id,
-        client_name=trip.client_name,
-        email=trip.client_email,
-        sanctuary_slug=trip.sanctuary_slug,
-        room_tier=trip.room_tier,
-        flight_request=trip.smart_flight or {},
-        wellness_profile={},
-        db=db,
-    )
-
     db.commit()
     db.refresh(trip)
 
@@ -1045,8 +1060,8 @@ def approve_guest_proposal(
             "deposit_amount": trip.deposit_amount,
             "final_balance": trip.final_balance,
         },
-        "token": token_result.get("token"),
-        "portal_url": f"/my-retreat?token={token_result.get('token')}",
+        # No sign-in link here: knowing a guest's reference and email is not proof of being the guest.
+        "portal_url": "/my-retreat/login",
     }
 
 

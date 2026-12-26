@@ -19,6 +19,7 @@ import {
   Sun,
 } from "lucide-react";
 import { RETREATS, getRetreatBySlug } from "@/lib/retreats";
+import { GuestsMax, PlacesLeft, ReserveLabel } from "@/components/LivePlaces";
 
 interface PageProps {
   params: Promise<{ slug: string }>;
@@ -298,7 +299,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
               <span>Group Capacity</span>
             </div>
             <p className="font-serif text-lg text-sage font-normal">
-              {retreat.spotsTotal} Guests Max
+              <GuestsMax retreat={retreat} /> Guests Max
             </p>
           </div>
 
@@ -541,7 +542,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                     ? "This retreat has already taken place"
                     : isComingSoon
                     ? "Dates and details coming soon"
-                    : `${retreat.spotsRemaining} of ${retreat.spotsTotal} spots left`}
+                    : <PlacesLeft retreat={retreat} />}
                 </p>
               </div>
 
@@ -566,7 +567,7 @@ export default async function RetreatDetailPage({ params }: PageProps) {
                 href={reserveHref}
                 className="w-full flex items-center justify-center gap-2 rounded-full bg-sage px-6 py-4 text-xs font-semibold uppercase tracking-widest text-linen hover:bg-sage-dark transition-all shadow-md hover:shadow-lg"
               >
-                <span>{isCompleted ? "See the Next Retreat" : isComingSoon ? "Join Priority Waitlist" : "Reserve Your Place"}</span>
+                <span>{isCompleted ? "See the Next Retreat" : isComingSoon ? "Join Priority Waitlist" : <ReserveLabel retreat={retreat} />}</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
 

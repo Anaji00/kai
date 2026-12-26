@@ -211,7 +211,7 @@ export function BillingFolioTab({
   const remainingBal = Math.max(0, Math.round((totalInv - paidAmt) * 100) / 100);
   const depositTarget = activeTrip ? Number(activeTrip.deposit_amount) || roundCents(totalInv * 0.3) : 0;
   const depositStillDue = roundCents(Math.min(remainingBal, Math.max(0, depositTarget - paidAmt)));
-  const isClosed = isCancelledTrip(activeTrip?.status) || activeTrip?.status === "MEDICAL_FREEZE";
+  const isClosed = isCancelledTrip(activeTrip?.status) || ["MEDICAL_FREEZE", "FORCE_MAJEURE_POSTPONED"].includes(activeTrip?.status || "");
   const percentPaid = totalInv > 0 ? Math.min(100, Math.round((paidAmt / totalInv) * 100)) : 0;
 
   const handleSelectTrip = (newTripId: string) => {
@@ -362,9 +362,10 @@ export function BillingFolioTab({
         guest_name: trip.client_name,
         destination: trip.title,
         currency: "USD",
-        total_investment: totalInv,
-        total_paid: paidAmt,
-        remaining_balance: isClosed ? 0 : remainingBal,
+        trip_status: trip.status,
+        total_investment: trip.total_investment,
+        total_paid: trip.paid_amount,
+        remaining_balance: trip.balance_due,
         deposit_status: tripStatusLabel(trip.deposit_status),
         final_balance_status: tripStatusLabel(trip.final_balance_status),
         transactions: (trip.payment_history || []).map((payment) => ({
@@ -387,7 +388,7 @@ export function BillingFolioTab({
     setBusy("dispute");
     try {
       const { trip } = await fetchCrmTripDetail(activeTrip.id);
-      const signed = [...(activeTrip.activity_timeline || [])].reverse().find((event) => event.event === "PROPOSAL_SIGNED");
+      const signed = [...(trip.activity_timeline || [])].reverse().find((event) => event.event === "PROPOSAL_SIGNED");
       printPaymentDisputeRecord({
         trip_reference: trip.crm_trip_id,
         client_name: trip.client_name,
@@ -395,8 +396,8 @@ export function BillingFolioTab({
         retreat: trip.title,
         dates: trip.dates,
         room_tier: trip.room_tier,
-        total_investment: totalInv,
-        total_paid: paidAmt,
+        total_investment: trip.total_investment,
+        total_paid: trip.paid_amount,
         payments: trip.payment_history || [],
         itinerary: trip.itinerary_blocks.map((block) => `Day ${block.day}: ${block.title}`),
         signature: signed ? { signed_at: signed.timestamp, description: signed.description } : null,

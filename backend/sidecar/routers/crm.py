@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from sqlalchemy.orm import Session
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
 import logging
@@ -15,12 +16,30 @@ from backend.dependencies.auth import get_current_admin
 from backend.sidecar.models import CRMClient, CRMTrip, StagingIntake, GuestSomaticPulse, DestinationReview
 from backend.models import Booking, FlightConciergeRequest, ActionDraft, SanctuaryCohort
 from backend.services.auth_service import AdminPrincipal, record_audit
+from backend.sidecar.services.cohort_capacity import (
+    CLOSED_COHORT_STATUSES,
+    DEFAULT_CAPACITY,
+    OPEN_BOOKING_STATUSES,
+    WAITLIST_STATUSES,
+    close_waitlist_entry,
+    find_cohort,
+    holds_place,
+    lock_cohort,
+    occupied_places,
+    refresh_spots,
+    require_place,
+)
 from backend.sidecar.services.crm_ledger import (
     CANCELLED_STATUSES,
+    FROZEN_TRIP_STATUSES,
+    MAX_AMOUNT,
+    balance_due,
     cancellation_terms,
     client_lifetime_spend,
     compute_trip_net_paid,
     compute_trip_paid,
+    credited_to_date,
+    ledger_history,
     load_trip_for_update,
     payment_entry_amount,
     refresh_client_totals,
@@ -42,9 +61,12 @@ from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
 from backend.sidecar.services.task_templates import move_with_trip
 from backend.sidecar.services.guest_safety import (
     CONFIRM_ALLERGY,
+    MEDICAL_CLEARANCE_STATUSES,
     RED_ALERT,
     allergy_level,
+    allergy_words,
     discloses_nothing,
+    names_a_medical_condition,
     triage_flags,
 )
 
@@ -52,6 +74,21 @@ logger = logging.getLogger("kai_crm_router")
 
 
 _DUPLICATE_PAYMENT_WINDOW_SECONDS = 600
+
+
+def _amount(raw: Any, label: str) -> float:
+    """A positive dollar amount from an untyped request body, to the cent."""
+    try:
+        value = round(float(raw), 2)
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(status_code=422, detail=f"{label} must be a number.")
+    if not math.isfinite(value) or not 0 < value <= MAX_AMOUNT:
+        raise HTTPException(status_code=422, detail=f"{label} must be more than $0 and at most ${MAX_AMOUNT:,.0f}.")
+    return value
+
+
+def _same_slug(a: Optional[str], b: Optional[str]) -> bool:
+    return (a or "").strip().lower() == (b or "").strip().lower()
 
 
 def _operator(admin: Any, fallback: Optional[str] = None) -> str:
@@ -192,8 +229,7 @@ def get_crm_client_detail(client_id: str, db: Session = Depends(get_db)):
     total_balance_due_all = 0.0
     for t in trips:
         t_paid = compute_trip_paid(t)
-        is_inactive = (t.status or "").upper() in (*CANCELLED_STATUSES, "MEDICAL_FREEZE")
-        t_bal = 0.0 if is_inactive else round(max(0.0, float(t.total_investment or 0.0) - t_paid), 2)
+        t_bal = balance_due(t)
         total_paid_all = round(total_paid_all + t_paid, 2)
         total_balance_due_all = round(total_balance_due_all + t_bal, 2)
         starts_on, ends_on = parse_trip_window(t.dates)
@@ -286,9 +322,10 @@ def log_crm_client_activity(
     or clinical directive to the client's dossier and linked trip timeline.
     """
     payload.operator_name = _operator(admin, payload.operator_name)
+    # Locked, so two people adding a note at once both keep theirs.
     client = db.query(CRMClient).filter(
         or_(CRMClient.id == client_id, CRMClient.crm_contact_id == client_id, CRMClient.email == client_id.lower())
-    ).first()
+    ).populate_existing().with_for_update().first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found in native CRM")
 
@@ -331,21 +368,22 @@ def log_crm_client_activity(
 
 
 class CRMClientCreateUpdateRequest(BaseModel):
-    full_name: str
-    email: str
-    phone: Optional[str] = None
-    date_of_birth: Optional[str] = None
-    passport_number: Optional[str] = None
-    passport_issuing_country: Optional[str] = "United States"
-    passport_expiry: Optional[str] = None
+    # Lengths match the columns: PostgreSQL refuses longer values.
+    full_name: str = Field(..., max_length=128)
+    email: str = Field(..., max_length=128)
+    phone: Optional[str] = Field(None, max_length=32)
+    date_of_birth: Optional[str] = Field(None, max_length=32)
+    passport_number: Optional[str] = Field(None, max_length=64)
+    passport_issuing_country: Optional[str] = Field("United States", max_length=64)
+    passport_expiry: Optional[str] = Field(None, max_length=32)
     passport_valid_6mo: Optional[bool] = None
     dietary_requirements: Optional[str] = None
     health_notes: Optional[str] = None
-    movement_experience: Optional[str] = "all-levels"
+    movement_experience: Optional[str] = Field("all-levels", max_length=64)
     intentions: Optional[str] = None
     tags: Optional[List[str]] = None
     notes: Optional[str] = None
-    source: Optional[str] = "ADVISOR_DIRECT_ENTRY"
+    source: Optional[str] = Field("ADVISOR_DIRECT_ENTRY", max_length=64)
     referred_by: Optional[str] = None
     seeking_roommate: Optional[bool] = None
     roommate_preferences: Optional[str] = None
@@ -456,7 +494,11 @@ def create_or_upsert_crm_client(
         if payload.emergency_contact is not None:
             client.emergency_contact = payload.emergency_contact
 
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:  # someone else saved the same email a moment ago
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"A profile with {clean_email} was just created. Open that guest to edit it.")
     _audit(db, admin, "CREATE_CLIENT" if is_new else "UPDATE_CLIENT", "crm_clients", client.id, {"fields": sorted(payload.model_dump(exclude_unset=True))})
     db.commit()
     db.refresh(client)
@@ -482,10 +524,6 @@ def create_or_upsert_crm_client(
     }
 
 
-MEDICAL_CLEARANCE_STATUSES = frozenset({
-    "PENDING_REVIEW", "CLEARED", "ACTION_REQUIRED", "CONTRAINDICATED", "MEDICAL_HOLD", "MEDICAL_FREEZE",
-    "ATTENTION_NEEDED", "NEEDS_PHYSICIAN_CLEARANCE", "BLOCKED",
-})
 WAIVER_STATUSES = frozenset({"PENDING", "SIGNED", "EXEMPT"})
 
 
@@ -599,10 +637,14 @@ class CRMTripCreateRequest(BaseModel):
     title: Optional[str] = None
     dates: str = "Oct 10–15, 2027"
     room_tier: str = "Oceanfront King Suite"
-    total_investment: float = Field(..., gt=0.0)
+    total_investment: float = Field(..., ge=0.01, le=MAX_AMOUNT)
     deposit_amount: Optional[float] = None
     currency: str = "USD"
-    deposit_paid: bool = False
+    deposit_paid: bool = False  # the whole deposit has arrived
+    # Money already received, when it is not exactly the deposit. The deposit stays what the contract says.
+    initial_amount_paid: Optional[float] = Field(None, ge=0.0, le=MAX_AMOUNT, allow_inf_nan=False)
+    transaction_reference: Optional[str] = Field(None, max_length=128)
+    waitlist: bool = False
     smart_flight: Optional[Dict[str, Any]] = None
     ground_transfer: Optional[Dict[str, Any]] = None
     itinerary_blocks: Optional[List[Dict[str, Any]]] = None
@@ -630,7 +672,7 @@ class CRMTripCreateRequest(BaseModel):
     def validate_total_investment(cls, v: float) -> float:
         if math.isnan(v) or math.isinf(v) or v <= 0.0:
             raise ValueError("Total investment must be a positive finite number")
-        return v
+        return round(v, 2)
 
     @field_validator("deposit_amount")
     @classmethod
@@ -685,20 +727,25 @@ def create_crm_trip_record(
             detail=f"Deposit amount (${payload.deposit_amount:,.2f}) cannot exceed total investment (${payload.total_investment:,.2f}).",
         )
     deposit = round(payload.deposit_amount if payload.deposit_amount is not None else (payload.total_investment * 0.30), 2)
-    has_paid_deposit = bool(payload.deposit_paid and deposit > 0)
+    received = round(payload.initial_amount_paid if payload.initial_amount_paid is not None else deposit if payload.deposit_paid else 0.0, 2)
+    if received > payload.total_investment + 0.005:
+        raise HTTPException(status_code=422, detail=f"${received:,.2f} paid is more than the ${payload.total_investment:,.2f} price.")
+    if payload.waitlist and received > 0:
+        raise HTTPException(status_code=422, detail="A waitlisted guest cannot have paid yet. Book them, or leave the payment out.")
+    has_paid_deposit = received > 0
     # Scheduled proposal shows 70% balance due after deposit, while actual payment_history tracks collected cash
     scheduled_balance = round(max(0.0, payload.total_investment - deposit), 2)
     initial_payment_history = (
         [
             {
                 "payment_id": str(uuid.uuid4()),
-                "amount": deposit,
+                "amount": received,
                 "currency": payload.currency or "USD",
                 "fx_rate": 1.0,
-                "fx_amount": deposit,
+                "fx_amount": received,
                 "payment_method": "INITIAL_VAX_OR_WIRE_DEPOSIT",
-                "transaction_reference": f"INIT-DEP-{secrets.token_hex(4).upper()}",
-                "notes": "Initial deposit recorded at booking import / creation.",
+                "transaction_reference": (payload.transaction_reference or "").strip() or f"INIT-DEP-{secrets.token_hex(4).upper()}",
+                "notes": "Payment recorded at booking import / creation.",
                 "processed_by": payload.operator_name,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
@@ -733,12 +780,12 @@ def create_crm_trip_record(
         title=trip_title,
         dates=payload.dates,
         room_tier=payload.room_tier,
-        status=("CONFIRMED" if scheduled_balance <= 0 else "DEPOSIT_PAID") if has_paid_deposit else "PROPOSED_ITINERARY",
+        status="WAITLIST" if payload.waitlist else "PROPOSED_ITINERARY",
         total_investment=payload.total_investment,
         deposit_amount=deposit,
-        deposit_status="PAID" if has_paid_deposit else "PENDING_CLIENT_AUTHORIZATION",
+        deposit_status="PENDING_CLIENT_AUTHORIZATION",
         final_balance=scheduled_balance,
-        final_balance_status="PAID_IN_FULL" if (has_paid_deposit and scheduled_balance <= 0) else "SCHEDULED",
+        final_balance_status="SCHEDULED",
         currency=payload.currency,
         payment_history=initial_payment_history,
         smart_flight=payload.smart_flight or {},
@@ -747,11 +794,17 @@ def create_crm_trip_record(
         activity_timeline=initial_timeline,
         created_by=payload.operator_name,
     )
+    if received > 0:
+        refresh_trip_balance(trip)
+    lock_cohort(db, trip.sanctuary_slug)
+    if holds_place(trip.status):
+        require_place(db, trip.sanctuary_slug, trip.client_email, guest=trip.client_name)
     db.add(trip)
 
     refresh_client_totals(db, client)
+    refresh_spots(db, trip.sanctuary_slug)
     db.flush()
-    _audit(db, admin, "CREATE_TRIP", "crm_trips", trip.id, {"client_name": trip.client_name, "sanctuary_slug": trip.sanctuary_slug, "total_investment": trip.total_investment, "deposit_recorded": deposit if has_paid_deposit else 0.0})
+    _audit(db, admin, "CREATE_TRIP", "crm_trips", trip.id, {"client_name": trip.client_name, "sanctuary_slug": trip.sanctuary_slug, "total_investment": trip.total_investment, "payment_recorded": received})
     db.commit()
     db.refresh(trip)
 
@@ -795,80 +848,92 @@ def update_crm_trip_itinerary_blocks(
     Allows staff to add, edit, reorder, or remove day-by-day itinerary blocks,
     update trip status, dates, room_tier, or smart_flight details on any CRMTrip.
     """
-    trip = db.query(CRMTrip).filter(
-        or_(CRMTrip.id == trip_id, CRMTrip.crm_trip_id == trip_id)
-    ).first()
-    if not trip:
-        raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+    with serialized(db, "crm-ledger"):
+        trip = load_trip_for_update(db, trip_id)
+        if not trip:
+            raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
 
-    if "itinerary_blocks" in payload:
-        if not isinstance(payload["itinerary_blocks"], list):
-            raise HTTPException(status_code=422, detail="itinerary_blocks must be a list of block objects")
-        trip.itinerary_blocks = payload["itinerary_blocks"]
-    if "append_block" in payload and isinstance(payload["append_block"], dict):
-        blocks = list(trip.itinerary_blocks or [])
-        blocks.append(payload["append_block"])
-        trip.itinerary_blocks = blocks
-    if "status" in payload and payload["status"]:
-        allowed_statuses = [
-            "INQUIRY",
-            "PROPOSED_ITINERARY",
-            "PROPOSAL_SIGNED",
-            "DEPOSIT_PAID",
-            "CONFIRMED",
-            "WAITLIST",
-            "WAITLIST_PRIORITY",
-            "IN_PROGRESS",
-            "IN_RETREAT",
-            "COMPLETED",
-            "CANCELLED",
-            "MEDICAL_FREEZE",
-            "FORCE_MAJEURE_POSTPONED",
-        ]
-        val = str(payload["status"]).strip().upper()
-        if val not in allowed_statuses:
-            raise HTTPException(status_code=422, detail=f"Invalid trip status: '{val}'. Allowed: {allowed_statuses}")
-        if val == "CANCELLED" and (trip.status or "").upper() not in CANCELLED_STATUSES and compute_trip_net_paid(trip) > 0:
-            raise HTTPException(
-                status_code=409,
-                detail=f"{trip.client_name} has paid ${compute_trip_net_paid(trip):,.2f}. Cancel from Billing so the refund policy is applied.",
-            )
-        newly_cancelled = val == "CANCELLED" and (trip.status or "").upper() not in CANCELLED_STATUSES
-        trip.status = "IN_PROGRESS" if val == "IN_RETREAT" else val
-        if newly_cancelled:
-            _release_cohort_place(db, trip)
-    old_dates, old_slug = trip.dates, trip.sanctuary_slug
-    if "dates" in payload and payload["dates"]:
-        trip.dates = str(payload["dates"])
-    if "title" in payload and payload["title"]:
-        trip.title = str(payload["title"])
-    if "sanctuary_slug" in payload and payload["sanctuary_slug"]:
-        trip.sanctuary_slug = str(payload["sanctuary_slug"])
-    if "room_tier" in payload and payload["room_tier"]:
-        trip.room_tier = str(payload["room_tier"])
-    if "total_investment" in payload and payload["total_investment"] is not None:
-        new_total = float(payload["total_investment"])
-        if new_total > 0 and round(new_total, 2) != round(float(trip.total_investment or 0.0), 2):
-            set_trip_total(trip, new_total)
-    if "smart_flight" in payload and isinstance(payload["smart_flight"], dict):
-        trip.smart_flight = payload["smart_flight"]
-    tasks_moved = move_with_trip(db, trip, old_dates, old_slug)
+        old_dates, old_slug, had_place = trip.dates, trip.sanctuary_slug, holds_place(trip.status)
+        for slug in sorted({str(s).strip().lower() for s in (old_slug, payload.get("sanctuary_slug")) if s}):
+            lock_cohort(db, slug)
 
-    _audit(db, admin, "UPDATE_TRIP", "crm_trips", trip.id, {"fields": sorted(payload), "status": trip.status, "total_investment": trip.total_investment})
-    db.commit()
-    db.refresh(trip)
+        if "itinerary_blocks" in payload:
+            if not isinstance(payload["itinerary_blocks"], list):
+                raise HTTPException(status_code=422, detail="itinerary_blocks must be a list of block objects")
+            trip.itinerary_blocks = payload["itinerary_blocks"]
+        if "append_block" in payload and isinstance(payload["append_block"], dict):
+            blocks = list(trip.itinerary_blocks or [])
+            blocks.append(payload["append_block"])
+            trip.itinerary_blocks = blocks
+        if "status" in payload and payload["status"]:
+            allowed_statuses = [
+                "INQUIRY",
+                "PROPOSED_ITINERARY",
+                "PROPOSAL_SIGNED",
+                "DEPOSIT_PAID",
+                "CONFIRMED",
+                "WAITLIST",
+                "WAITLIST_PRIORITY",
+                "IN_PROGRESS",
+                "IN_RETREAT",
+                "COMPLETED",
+                "CANCELLED",
+                "MEDICAL_FREEZE",
+                "FORCE_MAJEURE_POSTPONED",
+            ]
+            val = str(payload["status"]).strip().upper()
+            if val not in allowed_statuses:
+                raise HTTPException(status_code=422, detail=f"Invalid trip status: '{val}'. Allowed: {allowed_statuses}")
+            if val == "CANCELLED" and (trip.status or "").upper() not in CANCELLED_STATUSES and compute_trip_net_paid(trip) > 0:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"{trip.client_name} has paid ${compute_trip_net_paid(trip):,.2f}. Cancel from Billing so the refund policy is applied.",
+                )
+            newly_cancelled = val == "CANCELLED" and (trip.status or "").upper() not in CANCELLED_STATUSES
+            trip.status = "IN_PROGRESS" if val == "IN_RETREAT" else val
+            if newly_cancelled:
+                _release_cohort_place(db, trip)
+        if "dates" in payload and payload["dates"]:
+            trip.dates = str(payload["dates"])
+        if "title" in payload and payload["title"]:
+            trip.title = str(payload["title"])
+        if "sanctuary_slug" in payload and payload["sanctuary_slug"]:
+            trip.sanctuary_slug = str(payload["sanctuary_slug"])
+        if "room_tier" in payload and payload["room_tier"]:
+            trip.room_tier = str(payload["room_tier"])
+        if "total_investment" in payload and payload["total_investment"] is not None:
+            new_total = _amount(payload["total_investment"], "Total investment")
+            paid = compute_trip_paid(trip)
+            if new_total < paid - 0.005:
+                raise HTTPException(status_code=422, detail=f"{trip.client_name} has already paid ${paid:,.2f}, more than ${new_total:,.2f}.")
+            if round(new_total, 2) != round(float(trip.total_investment or 0.0), 2):
+                set_trip_total(trip, new_total)
+        if "smart_flight" in payload and isinstance(payload["smart_flight"], dict):
+            trip.smart_flight = payload["smart_flight"]
+        moved = not _same_slug(old_slug, trip.sanctuary_slug)
+        if holds_place(trip.status) and (moved or not had_place):
+            _require_place_for(db, trip, trip.status)
+            close_waitlist_entry(db, trip)
+        if moved:
+            refresh_spots(db, old_slug)
+        refresh_spots(db, trip.sanctuary_slug)
+        tasks_moved = move_with_trip(db, trip, old_dates, old_slug)
 
-    return {
-        "success": True,
-        "trip_id": trip.id,
-        "crm_trip_id": trip.crm_trip_id,
-        "status": trip.status,
-        "room_tier": trip.room_tier,
-        "dates": trip.dates,
-        "activities_count": len(trip.itinerary_blocks or []),
-        "itinerary_blocks": trip.itinerary_blocks or [],
-        "tasks_moved": tasks_moved,
-    }
+        _audit(db, admin, "UPDATE_TRIP", "crm_trips", trip.id, {"fields": sorted(payload), "status": trip.status, "total_investment": trip.total_investment})
+        db.commit()
+        db.refresh(trip)
+
+        return {
+            "success": True,
+            "trip_id": trip.id,
+            "crm_trip_id": trip.crm_trip_id,
+            "status": trip.status,
+            "room_tier": trip.room_tier,
+            "dates": trip.dates,
+            "activities_count": len(trip.itinerary_blocks or []),
+            "itinerary_blocks": trip.itinerary_blocks or [],
+            "tasks_moved": tasks_moved,
+        }
 
 
 @router.get("/trips")
@@ -900,7 +965,7 @@ def list_crm_trips(
 
     query = db.query(CRMTrip)
     if sanctuary:
-        query = query.filter(CRMTrip.sanctuary_slug == sanctuary)
+        query = query.filter(slug_equals(CRMTrip.sanctuary_slug, sanctuary))
     if status:
         query = query.filter(CRMTrip.status == status)
 
@@ -940,7 +1005,7 @@ def list_crm_trips(
             "deposit_amount": t.deposit_amount,
             "deposit_status": t.deposit_status,
             "paid_amount": paid_amt,
-            "final_balance": round(max(0.0, float(t.total_investment or 0.0) - paid_amt), 2),
+            "final_balance": balance_due(t),
             "final_balance_status": t.final_balance_status,
             "currency": t.currency or "USD",
             "activities_count": len(t.itinerary_blocks or []),
@@ -952,6 +1017,7 @@ def list_crm_trips(
             "created_by": t.created_by,
             # Printed on rooming and kitchen lists, where a blank reads as "no restrictions".
             "dietary_notes": guest.dietary_requirements if guest else None,
+            "allergy_notes": allergy_words(guest.health_notes) or None if guest else None,
             "clinical_flags": ([allergy] if allergy else []) + ([] if clearance == "CLEARED" else [f"MEDICAL_{clearance.removeprefix('MEDICAL_')}"]),
             "readiness_score": readiness["readiness_score"],
             "missing_items": readiness["missing_items"],
@@ -991,6 +1057,8 @@ def get_crm_trip_detail(trip_id: str, db: Session = Depends(get_db)):
             "deposit_amount": trip.deposit_amount,
             "deposit_status": trip.deposit_status,
             "final_balance": trip.final_balance,
+            "paid_amount": compute_trip_paid(trip),
+            "balance_due": balance_due(trip),
             "final_balance_status": trip.final_balance_status,
             "currency": trip.currency,
             "payment_terms": trip.payment_terms,
@@ -1151,7 +1219,10 @@ def update_trip_flight_delay(
     operator_name = _operator(admin, operator_name)
     if payload and isinstance(payload, dict):
         if "delay_minutes" in payload and payload["delay_minutes"] is not None:
-            delay_minutes = int(payload["delay_minutes"])
+            try:
+                delay_minutes = int(payload["delay_minutes"])
+            except (TypeError, ValueError, OverflowError):
+                raise HTTPException(status_code=422, detail="delay_minutes must be a whole number")
         if "new_arrival_time" in payload and not new_eta:
             new_eta = str(payload["new_arrival_time"])
         if "notes" in payload:
@@ -1246,98 +1317,91 @@ def upgrade_trip_suite_tier(
     if not math.isfinite(new_total_investment) or new_total_investment > 1_000_000:
         raise HTTPException(status_code=422, detail="Updated total investment must be a valid finite amount up to $1,000,000.")
 
-    trip = db.query(CRMTrip).filter(
-        or_(CRMTrip.id == trip_id, CRMTrip.crm_trip_id == trip_id)
-    ).first()
-    if not trip:
-        raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+    with serialized(db, "crm-ledger"):
+        trip = load_trip_for_update(db, trip_id)
+        if not trip:
+            raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
 
-    if (trip.status or "").upper() in ("CANCELLED", "MEDICAL_FREEZE"):
-        raise HTTPException(
-            status_code=409,
-            detail=f"Cannot upgrade suite on a trip in '{trip.status}' status. Re-activate the reservation first.",
-        )
+        if (trip.status or "").upper() in FROZEN_TRIP_STATUSES | {"COMPLETED"}:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cannot upgrade suite on a trip in '{trip.status}' status. Re-activate the reservation first.",
+            )
 
-    total_paid = sum_payment_history(trip.payment_history)
-    rounded_new_total = round(float(new_total_investment), 2)
-    if rounded_new_total < total_paid - 0.005:
-        raise HTTPException(
-            status_code=400,
-            detail=f"New total investment (${rounded_new_total:,.2f}) cannot be less than payments already collected (${total_paid:,.2f})"
-        )
+        total_paid = compute_trip_paid(trip)
+        rounded_new_total = round(float(new_total_investment), 2)
+        if rounded_new_total < total_paid - 0.005:
+            raise HTTPException(
+                status_code=400,
+                detail=f"New total investment (${rounded_new_total:,.2f}) cannot be less than payments already collected (${total_paid:,.2f})"
+            )
 
-    old_tier = trip.room_tier
-    old_investment = trip.total_investment
+        old_tier = trip.room_tier
+        old_investment = trip.total_investment
 
-    new_deposit = round(rounded_new_total * 0.3, 2)
-    actual_remaining = max(0.0, round(rounded_new_total - total_paid, 2))
-    # Preserve settled cash on paid bookings; show 70% scheduled balance on unpaid proposals
-    new_balance = actual_remaining if total_paid > 0 else round(rounded_new_total - new_deposit, 2)
+        new_deposit = round(rounded_new_total * 0.3, 2)
+        actual_remaining = max(0.0, round(rounded_new_total - total_paid, 2))
+        # Preserve settled cash on paid bookings; show 70% scheduled balance on unpaid proposals
+        new_balance = actual_remaining if total_paid > 0 else round(rounded_new_total - new_deposit, 2)
 
-    trip.room_tier = clean_tier
-    trip.total_investment = rounded_new_total
-    trip.deposit_amount = new_deposit
-    trip.final_balance = new_balance
-
-    if total_paid > 0:
-        trip.deposit_status = "PAID" if total_paid >= new_deposit - 0.005 else "PARTIALLY_PAID"
-        if actual_remaining == 0.0:
-            trip.final_balance_status = "SETTLED_IN_FULL"
-            trip.status = "CONFIRMED"
+        trip.room_tier = clean_tier
+        trip.payment_history = ledger_history(trip)
+        trip.total_investment = rounded_new_total
+        trip.deposit_amount = new_deposit
+        if total_paid > 0:
+            refresh_trip_balance(trip)
         else:
-            trip.final_balance_status = "PARTIALLY_PAID"
-            if (trip.status or "").upper() == "CONFIRMED":
-                trip.status = "DEPOSIT_PAID"
+            trip.final_balance = new_balance
 
-    _record_trip_timeline_event(
-        trip,
-        "SUITE_UPGRADE",
-        f"Suite Upgraded to {clean_tier}",
-        f"Investment adjusted from ${old_investment:,.2f} to ${rounded_new_total:,.2f}. Paid to date: ${total_paid:,.2f}. Remaining: ${actual_remaining:,.2f}.",
-        operator_name,
-    )
+        _record_trip_timeline_event(
+            trip,
+            "SUITE_UPGRADE",
+            f"Suite Upgraded to {clean_tier}",
+            f"Investment adjusted from ${old_investment:,.2f} to ${rounded_new_total:,.2f}. Paid to date: ${total_paid:,.2f}. Remaining: ${actual_remaining:,.2f}.",
+            operator_name,
+        )
 
-    content = (
-        f"Suite Upgrade & Revised Payment Schedule for {trip.client_name}\n"
-        f"Sanctuary: {trip.title} ({trip.dates})\n"
-        f"Suite Upgraded: {old_tier} -> {clean_tier}\n"
-        f"Total Investment: ${rounded_new_total:,.2f} USD\n"
-        f"30% Sanctuary Deposit Requirement: ${new_deposit:,.2f} USD\n"
-        f"Collected via VAX / Wire to Date: ${total_paid:,.2f} USD\n"
-        f"Remaining Balance Due: ${actual_remaining:,.2f} USD\n\n"
-        f"Dear {trip.client_name},\n"
-        f"Your sanctuary suite has been upgraded to the {clean_tier}. "
-        f"Your updated payment schedule is reflected in your private sanctuary portal link."
-    )
+        content = (
+            f"Suite Upgrade & Revised Payment Schedule for {trip.client_name}\n"
+            f"Sanctuary: {trip.title} ({trip.dates})\n"
+            f"Suite Upgraded: {old_tier} -> {clean_tier}\n"
+            f"Total Investment: ${rounded_new_total:,.2f} USD\n"
+            f"30% Sanctuary Deposit Requirement: ${new_deposit:,.2f} USD\n"
+            f"Collected via VAX / Wire to Date: ${total_paid:,.2f} USD\n"
+            f"Remaining Balance Due: ${actual_remaining:,.2f} USD\n\n"
+            f"Dear {trip.client_name},\n"
+            f"Your sanctuary suite has been upgraded to the {clean_tier}. "
+            f"Your updated payment schedule is reflected in your private sanctuary portal link."
+        )
 
-    draft = ActionDraft(
-        type="guest_email_confirmation",
-        guest_name=trip.client_name,
-        recipient_email=trip.client_email,
-        content=content,
-        status="pending_review",
-    )
-    db.add(draft)
-    _audit(db, admin, "UPGRADE_SUITE", "crm_trips", trip.id, {"from": old_tier, "to": clean_tier, "old_total": old_investment, "new_total": rounded_new_total})
-    db.commit()
-    db.refresh(draft)
+        draft = ActionDraft(
+            type="guest_email_confirmation",
+            guest_name=trip.client_name,
+            recipient_email=trip.client_email,
+            content=content,
+            status="pending_review",
+        )
+        db.add(draft)
+        _audit(db, admin, "UPGRADE_SUITE", "crm_trips", trip.id, {"from": old_tier, "to": clean_tier, "old_total": old_investment, "new_total": rounded_new_total})
+        db.commit()
+        db.refresh(draft)
 
-    logger.info(f"Upgraded trip {trip.id} to {clean_tier} (${rounded_new_total}) [Draft #{draft.id}]")
+        logger.info(f"Upgraded trip {trip.id} to {clean_tier} (${rounded_new_total}) [Draft #{draft.id}]")
 
-    return {
-        "success": True,
-        "message": f"Successfully upgraded to {clean_tier}.",
-        "draft_id": draft.id,
-        "room_tier": clean_tier,
-        "total_investment": rounded_new_total,
-        "deposit_amount": new_deposit,
-        "total_paid": total_paid,
-        "remaining_balance": actual_remaining,
-        "final_balance": new_balance,
-        "deposit_status": trip.deposit_status,
-        "final_balance_status": trip.final_balance_status,
-        "trip_status": trip.status,
-    }
+        return {
+            "success": True,
+            "message": f"Successfully upgraded to {clean_tier}.",
+            "draft_id": draft.id,
+            "room_tier": clean_tier,
+            "total_investment": rounded_new_total,
+            "deposit_amount": new_deposit,
+            "total_paid": total_paid,
+            "remaining_balance": actual_remaining,
+            "final_balance": new_balance,
+            "deposit_status": trip.deposit_status,
+            "final_balance_status": trip.final_balance_status,
+            "trip_status": trip.status,
+        }
 
 
 # Flag -> (directive for staff, activities to withhold until a nurse has reviewed the guest).
@@ -1424,7 +1488,7 @@ def triage_client_clinical_profile(
     # Software can find a risk, but it cannot rule one out. Notes it does not recognise go to a nurse.
     if flagged:
         safety_status = "HIGH_PRIORITY_REVIEW"
-    elif discloses_nothing(health_text):
+    elif discloses_nothing(health_text) and not names_a_medical_condition(f"{client.dietary_requirements or ''}\n{client.intentions or ''}"):
         flagged.append("STANDARD_SOMATIC_CLEARANCE")
         safety_status = "CLEARED"
     else:
@@ -1435,6 +1499,13 @@ def triage_client_clinical_profile(
     # Keep every earlier flag except a clearance or review marker that this result replaces.
     superseded = {"STANDARD_SOMATIC_CLEARANCE", "NURSE_REVIEW_REQUIRED"}
     client.tags = sorted((set(client.tags or []) - superseded) | set(flagged))
+
+    disclosure = str((payload or {}).get("health_disclosure") or "").strip() if isinstance(payload, dict) else ""
+    if disclosure and disclosure.lower() not in (client.health_notes or "").lower():
+        client.health_notes = f"{client.health_notes}\n{disclosure}".strip() if client.health_notes else disclosure
+    # An earlier clearance did not cover what was just found. Holds are left as they are.
+    if safety_status != "CLEARED" and (client.medical_clearance_status or "").upper() == "CLEARED":
+        client.medical_clearance_status = "PENDING_REVIEW"
 
     # Stage ActionDraft for Nurse-Led human review
     draft = ActionDraft(
@@ -1485,84 +1556,111 @@ def freeze_trip_medical_emergency(
     - Assembles immediate clinical handover dossier with nearest hospital pre-clearance
     - Stages urgent emergency_medical_liaison ActionDraft for next-of-kin and ER physicians
     """
-    trip = db.query(CRMTrip).filter(
-        or_(CRMTrip.id == trip_id, CRMTrip.crm_trip_id == trip_id)
-    ).first()
-    if not trip:
-        raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+    with serialized(db, "crm-ledger"):
+        trip = load_trip_for_update(db, trip_id)
+        if not trip:
+            raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
 
-    client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
+        status = (trip.status or "").upper()
+        if status in CANCELLED_STATUSES | {"COMPLETED", "FORCE_MAJEURE_POSTPONED"}:
+            raise HTTPException(status_code=409, detail=f"This trip is {status.replace('_', ' ').lower()}, so there is nothing to freeze.")
 
-    event_desc = clinical_event
-    if payload and isinstance(payload, dict):
-        event_desc = payload.get("reason") or payload.get("physician_note") or event_desc or "Acute clinical medical event"
-    if not event_desc:
-        event_desc = "Acute medical escalation requiring itinerary freeze"
+        client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
 
-    slug = (trip.sanctuary_slug or "").lower()
-    if not local_facility:
-        if "puerto-vallarta" in slug or "marival" in slug:
-            local_facility = "Hospital Joya Marina Puerto Vallarta (Level 3 Trauma & Cardiac Care, +52 322 226 1010)"
-        elif "nosara" in slug:
-            local_facility = "Hospital Metropolitano & Nosara Red Cross Emergency Base (+506 2682 0405)"
-        else:
-            local_facility = "Regional Accredited Trauma Center & Global Air Ambulance Liaison"
+        event_desc = clinical_event
+        if payload and isinstance(payload, dict):
+            event_desc = payload.get("reason") or payload.get("physician_note") or event_desc or "Acute clinical medical event"
+        if not event_desc:
+            event_desc = "Acute medical escalation requiring itinerary freeze"
 
-    trip.status = "MEDICAL_FREEZE"
-    voucher_code = f"KAI-VOUCHER-{secrets.token_hex(4).upper()}"
+        slug = (trip.sanctuary_slug or "").lower()
+        if not local_facility:
+            if "puerto-vallarta" in slug or "marival" in slug:
+                local_facility = "Hospital Joya Marina Puerto Vallarta (Level 3 Trauma & Cardiac Care, +52 322 226 1010)"
+            elif "nosara" in slug:
+                local_facility = "Hospital Metropolitano & Nosara Red Cross Emergency Base (+506 2682 0405)"
+            else:
+                local_facility = "Regional Accredited Trauma Center & Global Air Ambulance Liaison"
 
-    _record_trip_timeline_event(
-        trip,
-        "MEDICAL_FREEZE",
-        "Emergency Medical Freeze & Handover",
-        f"Clinician: {attending_clinician}. Reason: {event_desc}. Local facility: {local_facility}",
-        attending_clinician,
-    )
+        trip.status = "MEDICAL_FREEZE"
+        record = trip.cancellation_record if isinstance(trip.cancellation_record, dict) else {}
+        # Freezing twice keeps the first voucher. It is stored so that a later cancellation can void it.
+        voucher_code = (record.get("voucher_code") if status == "MEDICAL_FREEZE" else None) or f"KAI-VOUCHER-{secrets.token_hex(4).upper()}"
+        trip.cancellation_record = {
+            "type": "MEDICAL_FREEZE",
+            "reason": event_desc,
+            "voucher_code": voucher_code,
+            "refunded_to_date": refunded_to_date(trip),
+            "credited_to_date": credited_to_date(trip),
+            "processed_by": attending_clinician,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
 
-    emergency_contact = client.emergency_contact if client and client.emergency_contact else {}
-    contact_name = emergency_contact.get("name", "Emergency Contact On File")
-    contact_phone = emergency_contact.get("phone", client.phone if client else "N/A")
+        _record_trip_timeline_event(
+            trip,
+            "MEDICAL_FREEZE",
+            "Emergency Medical Freeze & Handover",
+            f"Clinician: {attending_clinician}. Reason: {event_desc}. Local facility: {local_facility}",
+            attending_clinician,
+        )
 
-    content = (
-        f"CRITICAL MEDICAL ESCALATION & CLINICAL FREEZE\n"
-        f"Sanctuary: {trip.title} ({trip.dates})\n"
-        f"Guest: {trip.client_name} (DOB: {client.date_of_birth if client else 'On File'})\n"
-        f"Attending Nurse / Clinician: {attending_clinician}\n"
-        f"Clinical Event Trigger: {event_desc}\n"
-        f"Designated Emergency Center: {local_facility}\n"
-        f"Sanctuary Credit Voucher Code: {voucher_code}\n"
-        f"Next of Kin / Emergency Contact: {contact_name} ({contact_phone})\n\n"
-        f"Clinical Handover Notes:\n"
-        f"- Known Health Flags: {client.tags if client else 'None'}\n"
-        f"- Known Allergies / Diet: {client.dietary_requirements if client else 'None'}\n"
-        f"- Baseline Somatic Notes: {client.health_notes if client else 'None'}\n\n"
-        f"Action Dispatched: MedEvac transport pre-notified. Retreat activities for guest frozen with 100% financial credit protection."
-    )
+        lock_cohort(db, trip.sanctuary_slug)
+        refresh_spots(db, trip.sanctuary_slug)
 
-    draft = ActionDraft(
-        type="emergency_medical_liaison",
-        guest_name=trip.client_name,
-        recipient_email=trip.client_email,
-        content=content,
-        status="pending_review",
-    )
-    db.add(draft)
-    _audit(db, admin, "MEDICAL_FREEZE", "crm_trips", trip.id, {"voucher_code": voucher_code, "local_facility": local_facility})
-    db.commit()
-    db.refresh(draft)
+        emergency_contact = client.emergency_contact if client and client.emergency_contact else {}
+        contact_name = emergency_contact.get("name", "Emergency Contact On File")
+        contact_phone = emergency_contact.get("phone", client.phone if client else "N/A")
 
-    return {
-        "success": True,
-        "trip_id": trip.id,
-        "status": "MEDICAL_FREEZE",
-        "credit_voucher_code": voucher_code,
-        "guest_name": trip.client_name,
-        "clinical_event": event_desc,
-        "attending_clinician": attending_clinician,
-        "local_facility": local_facility,
-        "draft_id": draft.id,
-        "message": f"Clinical freeze enacted for {trip.client_name}. Hospital liaison staged [Draft #{draft.id}]."
-    }
+        content = (
+            f"CRITICAL MEDICAL ESCALATION & CLINICAL FREEZE\n"
+            f"Sanctuary: {trip.title} ({trip.dates})\n"
+            f"Guest: {trip.client_name} (DOB: {client.date_of_birth if client else 'On File'})\n"
+            f"Attending Nurse / Clinician: {attending_clinician}\n"
+            f"Clinical Event Trigger: {event_desc}\n"
+            f"Designated Emergency Center: {local_facility}\n"
+            f"Sanctuary Credit Voucher Code: {voucher_code}\n"
+            f"Next of Kin / Emergency Contact: {contact_name} ({contact_phone})\n\n"
+            f"Clinical Handover Notes:\n"
+            f"- Known Health Flags: {client.tags if client else 'None'}\n"
+            f"- Known Allergies / Diet: {client.dietary_requirements if client else 'None'}\n"
+            f"- Baseline Somatic Notes: {client.health_notes if client else 'None'}\n\n"
+            f"Action Dispatched: MedEvac transport pre-notified. Retreat activities for guest frozen with 100% financial credit protection."
+        )
+
+        draft = ActionDraft(
+            type="emergency_medical_liaison",
+            guest_name=trip.client_name,
+            recipient_email=trip.client_email,
+            content=content,
+            status="pending_review",
+        )
+        db.add(draft)
+        _audit(db, admin, "MEDICAL_FREEZE", "crm_trips", trip.id, {"voucher_code": voucher_code, "local_facility": local_facility})
+        db.commit()
+        db.refresh(draft)
+
+        return {
+            "success": True,
+            "trip_id": trip.id,
+            "status": "MEDICAL_FREEZE",
+            "credit_voucher_code": voucher_code,
+            "guest_name": trip.client_name,
+            "clinical_event": event_desc,
+            "attending_clinician": attending_clinician,
+            "local_facility": local_facility,
+            "draft_id": draft.id,
+            "message": f"Clinical freeze enacted for {trip.client_name}. Hospital liaison staged [Draft #{draft.id}]."
+        }
+
+
+def _require_place_for(db: Session, trip: CRMTrip, status: str) -> None:
+    """Checks for a free place for a trip that is about to become live or change retreat, without counting itself."""
+    trip.status = "WAITLIST"
+    db.flush()
+    try:
+        require_place(db, trip.sanctuary_slug, trip.client_email, guest=trip.client_name)
+    finally:
+        trip.status = status
 
 
 def _release_cohort_place(db: Session, trip: CRMTrip) -> List[str]:
@@ -1571,14 +1669,16 @@ def _release_cohort_place(db: Session, trip: CRMTrip) -> List[str]:
     holds another live trip in the same cohort. The cohort stays on WAITLIST if it has one: waiting guests go first.
     """
     email = (trip.client_email or "").strip().lower()
+    lock_cohort(db, trip.sanctuary_slug)
     db.flush()
     still_booked = db.query(CRMTrip.id).filter(
         CRMTrip.id != trip.id,
         func.lower(CRMTrip.client_email) == email,
         slug_equals(CRMTrip.sanctuary_slug, trip.sanctuary_slug),
-        CRMTrip.status.notin_([*CANCELLED_STATUSES, "COMPLETED"]),
+        CRMTrip.status.notin_(INACTIVE_TRIP_STATUSES),
     ).first()
     if still_booked:
+        refresh_spots(db, trip.sanctuary_slug)
         return []
 
     bookings = db.query(Booking).filter(
@@ -1588,10 +1688,7 @@ def _release_cohort_place(db: Session, trip: CRMTrip) -> List[str]:
     ).all()
     for booking in bookings:
         booking.status = "cancelled"
-    if bookings:
-        cohort = db.query(SanctuaryCohort).filter(slug_equals(SanctuaryCohort.slug, trip.sanctuary_slug)).first()
-        if cohort:
-            cohort.spots_remaining = min(int(cohort.capacity_limit or 14), int(cohort.spots_remaining or 0) + len(bookings))
+    refresh_spots(db, trip.sanctuary_slug)
     return [b.reference_code for b in bookings]
 
 
@@ -1624,15 +1721,17 @@ def cancel_trip_with_refund_policy(
                 detail=f"This trip is already {previous_status.replace('_', ' ').lower()}. No refund or credit was issued.",
             )
 
+        lock_cohort(db, trip.sanctuary_slug)
         client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
 
         total = float(trip.total_investment or 0.0)
         deposit = float(trip.deposit_amount or 0.0)
-        # Net of earlier refunds, so a trip that was cancelled, reactivated and cancelled again is not refunded twice.
+        # Net of earlier refunds and credits, so a trip cancelled, reactivated and cancelled again is not paid out twice.
         prior_refunds = refunded_to_date(trip)
-        paid_to_date = compute_trip_net_paid(trip)
+        prior_credits = credited_to_date(trip)
+        paid_to_date = round(max(0.0, compute_trip_net_paid(trip) - prior_credits), 2)
         prior_record = trip.cancellation_record if isinstance(trip.cancellation_record, dict) else {}
-        voided_voucher = prior_record.get("voucher_code") if previous_status == "FORCE_MAJEURE_POSTPONED" else None
+        voided_voucher = prior_record.get("voucher_code")
 
         terms = cancellation_terms(paid_to_date, deposit, days_prior_to_departure, medical_certificate_provided)
         cash_refund = terms["cash_refund"]
@@ -1642,7 +1741,7 @@ def cancel_trip_with_refund_policy(
         policy_note = terms["policy_note"]
 
         if voided_voucher:
-            policy_note += f" Postponement voucher {voided_voucher} is void; this settlement replaces it."
+            policy_note += f" Earlier voucher {voided_voucher} is void; this settlement replaces it."
 
         trip.status = "CANCELLED"
         trip.cancellation_record = {
@@ -1655,6 +1754,7 @@ def cancel_trip_with_refund_policy(
             "cash_refund": cash_refund,
             "refunded_to_date": round(prior_refunds + cash_refund, 2),
             "concierge_credit": credit_amount,
+            "credited_to_date": round(prior_credits + credit_amount, 2),
             "forfeiture_penalty": forfeiture,
             "policy_note": policy_note,
             "voided_voucher_code": voided_voucher,
@@ -1675,7 +1775,7 @@ def cancel_trip_with_refund_policy(
             f"- Processed Cash Refund: ${cash_refund:,.2f} USD (Issued to original payment method)\n"
             f"- Retained Sanctuary Concierge Credit: ${credit_amount:,.2f} USD (Valid 18 months)\n"
             f"- Non-Refundable Retained Cancellation Fee: ${forfeiture:,.2f} USD\n\n"
-            + (f"Postponement voucher {voided_voucher} is void and replaced by this settlement.\n\n" if voided_voucher else "")
+            + (f"Earlier voucher {voided_voucher} is void and replaced by this settlement.\n\n" if voided_voucher else "")
             + f"INSURANCE CLAIMS MEMORANDUM:\n"
             f"This document serves as the formal carrier & host agency itemized loss statement "
             f"for filing with credit card benefit providers (Chase Sapphire Reserve, Amex Centurion) "
@@ -1783,6 +1883,8 @@ def record_trip_split_payment(
     norm_currency = currency.strip().upper() or "USD"
     if norm_currency == "USD":
         fx_rate = fx_rate if fx_rate is not None else 1.0
+        if abs(fx_rate - 1.0) > 1e-9:
+            raise HTTPException(status_code=422, detail="A US dollar payment has an exchange rate of 1. Choose the currency the guest paid in.")
     elif fx_rate is None:
         raise HTTPException(
             status_code=422,
@@ -1803,7 +1905,7 @@ def record_trip_split_payment(
         if not trip:
             raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
 
-        if (trip.status or "").upper() in (*CANCELLED_STATUSES, "MEDICAL_FREEZE"):
+        if (trip.status or "").upper() in FROZEN_TRIP_STATUSES:
             raise HTTPException(
                 status_code=409,
                 detail=f"Cannot record payment against trip in '{trip.status}' status. Re-activate the reservation first.",
@@ -1821,11 +1923,14 @@ def record_trip_split_payment(
             usd_amount = round(amount, 2)
             orig_amount = round(amount, 2)
 
-        history = list(trip.payment_history) if isinstance(trip.payment_history, list) else []
+        if not 0.01 <= usd_amount <= MAX_AMOUNT:
+            raise HTTPException(status_code=422, detail=f"The payment comes to ${usd_amount:,.2f}. It must be between $0.01 and ${MAX_AMOUNT:,.0f}.")
+
+        history = ledger_history(trip)
 
         clean_ref = (transaction_reference or "").strip() or "REF-DEFAULT"
         if clean_ref and clean_ref != "REF-DEFAULT":
-            if any(p.get("transaction_reference") == clean_ref for p in history):
+            if any(isinstance(p, dict) and p.get("transaction_reference") == clean_ref for p in history):
                 raise HTTPException(
                     status_code=409,
                     detail=f"Transaction reference '{clean_ref}' has already been recorded."
@@ -1849,7 +1954,7 @@ def record_trip_split_payment(
             "payment_id": str(uuid.uuid4()),
             "amount": usd_amount,
             "currency": norm_currency,
-            "fx_rate": round(fx_rate, 4),
+            "fx_rate": round(fx_rate, 8),
             "fx_amount": orig_amount,
             "payment_method": payment_method.upper(),
             "transaction_reference": clean_ref,
@@ -1874,7 +1979,7 @@ def record_trip_split_payment(
 
         fx_line = ""
         if norm_currency != "USD":
-            fx_line = f"Original FX: {orig_amount:,.2f} {norm_currency} @ FX Rate {fx_rate:.4f}\n"
+            fx_line = f"Original FX: {orig_amount:,.2f} {norm_currency} @ FX Rate {fx_rate:.8g}\n"
 
         content = (
             f"KAI WELLNESS RETREATS - PAYMENT RECEIPT & MULTI-CURRENCY LEDGER\n"
@@ -2009,7 +2114,7 @@ def get_sanctuary_dietary_manifest(
             "room_tier": trip.room_tier,
             "dietary_notes": raw_diet or "Not provided: ask guest",
             # The guest's own words, since an allergy is often written in the health notes instead.
-            "allergy_source_notes": raw_health if allergy and allergy_level(None, raw_health) else None,
+            "allergy_source_notes": allergy_words(raw_health) or None,
             "clinical_flags": flags,
             "chef_kitchen_protocol": protocols,
         })
@@ -2093,6 +2198,50 @@ def handle_aviation_divert(
     }
 
 
+def _reservation_client(
+    db: Session, name: str, email: str, phone: str, health_notes: Optional[str], movement_experience: str, tag: str
+) -> CRMClient:
+    client = db.query(CRMClient).filter(CRMClient.email == email).first()
+    if not client:
+        client = CRMClient(
+            crm_contact_id=f"kai_cnt_{secrets.token_hex(6)}",
+            full_name=name,
+            email=email,
+            phone=phone,
+            health_notes=health_notes,
+            movement_experience=movement_experience,
+            tags=["KAI_GUEST", tag],
+            total_lifetime_spend=0.0,
+            total_trips_count=0,
+            source="DIRECT_WEBSITE",
+        )
+        db.add(client)
+        db.flush()
+    return client
+
+
+def _reservation_trip(
+    client: CRMClient, name: str, slug: str, cohort: Optional[SanctuaryCohort], room: str, status: str
+) -> CRMTrip:
+    return CRMTrip(
+        crm_trip_id=f"kai_trp_{secrets.token_hex(6)}",
+        client_id=client.id,
+        client_name=name,
+        client_email=client.email,
+        sanctuary_slug=cohort.slug if cohort else slug.strip().lower(),
+        title=f"KAI Sanctuary - {slug.title()}",
+        dates="Upcoming Cohort 2027",
+        room_tier=room,
+        status=status,
+        total_investment=4850.0,
+        deposit_amount=1455.0,
+        deposit_status="PENDING_CLIENT_AUTHORIZATION",
+        final_balance=3395.0,
+        final_balance_status="SCHEDULED",
+        created_by="KAI Concierge Engine",
+    )
+
+
 @router.post("/cohorts/{sanctuary_slug}/atomic-reserve")
 def atomic_reserve_cohort(
     sanctuary_slug: str,
@@ -2123,49 +2272,56 @@ def atomic_reserve_cohort(
 
     with serialized(db, f"cohort:{sanctuary_slug.strip().lower()}"):
         existing_booking = db.query(Booking).filter(
-            Booking.retreat_id == sanctuary_slug,
-            Booking.email == clean_email,
-            Booking.status != "cancelled"
+            slug_equals(Booking.retreat_id, sanctuary_slug),
+            func.lower(Booking.email) == clean_email,
+            Booking.status.in_(OPEN_BOOKING_STATUSES),
         ).first()
+        guest_trips = db.query(CRMTrip).filter(
+            slug_equals(CRMTrip.sanctuary_slug, sanctuary_slug), func.lower(CRMTrip.client_email) == clean_email
+        ).all()
+        live_trip = next((t for t in guest_trips if holds_place(t.status)), None)
+        waiting_trip = next((t for t in guest_trips if (t.status or "").upper() in WAITLIST_STATUSES), None)
 
-        active_count = db.query(Booking).filter(
-            Booking.retreat_id == sanctuary_slug,
-            Booking.status != "cancelled"
-        ).count()
+        cohort = find_cohort(db, sanctuary_slug)
+        cohort_capacity = int(cohort.capacity_limit or DEFAULT_CAPACITY) if cohort else DEFAULT_CAPACITY
+        active_count = occupied_places(db, sanctuary_slug)
 
-        if existing_booking:
+        if live_trip or (existing_booking and not waiting_trip):
+            reference = existing_booking.reference_code if existing_booking else live_trip.crm_trip_id
+            db.rollback()  # nothing was changed: let the next caller in
             return {
                 "allocated": True,
                 "status": "ALREADY_RESERVED",
-                "booking_reference": existing_booking.reference_code,
-                "message": f"Guest {clean_name} already holds an active reservation ({existing_booking.reference_code}) for {sanctuary_slug}.",
+                "booking_reference": reference,
+                "message": f"Guest {clean_name} already holds an active reservation ({reference}) for {sanctuary_slug}.",
                 "cohort_count": active_count,
                 "waitlist_position": None,
                 "intake_id": None,
                 "draft_id": None,
             }
 
-        cohort = db.query(SanctuaryCohort).filter(SanctuaryCohort.slug == sanctuary_slug).first()
-        cohort_capacity = cohort.capacity_limit if cohort else 14
+        cohort_status = (cohort.status or "").strip().upper() if cohort else ""
+        if cohort_status in CLOSED_COHORT_STATUSES:
+            raise HTTPException(status_code=409, detail=f"{cohort.title} is {cohort_status.replace('_', ' ').lower()} and takes no reservations.")
 
-        if active_count >= cohort_capacity:
-            existing_waitlist = db.query(StagingIntake).filter(
-                StagingIntake.sanctuary_slug == sanctuary_slug,
-                StagingIntake.email == clean_email,
+        if waiting_trip or active_count >= cohort_capacity:
+            waitlisted = db.query(StagingIntake).filter(
+                slug_equals(StagingIntake.sanctuary_slug, sanctuary_slug),
                 StagingIntake.status == "WAITLIST",
-            ).first()
-            existing_waitlist_count = db.query(StagingIntake).filter(
-                StagingIntake.sanctuary_slug == sanctuary_slug,
-                StagingIntake.status == "WAITLIST",
-            ).count()
-            if existing_waitlist:
+            ).order_by(StagingIntake.created_at, StagingIntake.id).all()
+            existing_waitlist_count = len(waitlisted)
+            position = next((i for i, w in enumerate(waitlisted, 1) if (w.email or "").strip().lower() == clean_email), None)
+            existing_waitlist = waitlisted[position - 1] if position else None
+            if existing_waitlist or waiting_trip:
+                intake_id = existing_waitlist.id if existing_waitlist else None
+                db.rollback()
                 return {
                     "allocated": False,
                     "status": "WAITLIST",
                     "message": f"{clean_name} is already registered on the VIP Waitlist for {sanctuary_slug}.",
                     "cohort_count": active_count,
-                    "waitlist_position": max(1, existing_waitlist_count),
-                    "intake_id": existing_waitlist.id,
+                    "waitlist_position": position or max(1, existing_waitlist_count),
+                    "intake_id": intake_id,
                     "draft_id": None,
                 }
             waitlist_position = existing_waitlist_count + 1
@@ -2191,14 +2347,21 @@ def atomic_reserve_cohort(
                 }
             )
             db.add(intake)
+            # The waitlist staff promote from is made of trips, so the guest needs one to ever be offered a place.
+            client = _reservation_client(db, clean_name, clean_email, clean_phone, health_notes, movement_experience, "WAITLISTED")
+            waitlist_trip = _reservation_trip(client, clean_name, sanctuary_slug, cohort, room_preference, "WAITLIST")
+            db.add(waitlist_trip)
+            db.flush()
+            intake.crm_contact_id, intake.crm_trip_id = client.crm_contact_id, waitlist_trip.crm_trip_id
+            refresh_client_totals(db, client)
 
             content = (
                 f"KAI SANCTUARY WAITLIST CONFIRMATION\n"
-                f"Sanctuary: {sanctuary_slug.upper()} (Capacity: 14/14 SATURATED)\n"
+                f"Sanctuary: {sanctuary_slug.upper()} (Capacity: {active_count}/{cohort_capacity})\n"
                 f"Guest: {full_name} ({email})\n"
                 f"VIP Waitlist Priority Position: #{waitlist_position}\n\n"
                 f"Dear {full_name},\n"
-                f"The sanctuary cohort is currently at full capacity (14 reserved guests). "
+                f"The sanctuary cohort is currently at full capacity ({cohort_capacity} guests). "
                 f"You have been granted VIP Waitlist status. In the event of a suite upgrade, "
                 f"rescheduling, or cancellation, your priority placement will automatically activate."
             )
@@ -2245,42 +2408,9 @@ def atomic_reserve_cohort(
         )
         db.add(booking)
 
-        clean_email = email.strip().lower()
-        client = db.query(CRMClient).filter(CRMClient.email == clean_email).first()
-        if not client:
-            client = CRMClient(
-                crm_contact_id=f"kai_cnt_{secrets.token_hex(6)}",
-                full_name=full_name.strip(),
-                email=clean_email,
-                phone=phone.strip(),
-                health_notes=health_notes,
-                movement_experience=movement_experience,
-                tags=["KAI_GUEST", "COHORT_RESERVED"],
-                total_lifetime_spend=0.0,
-                total_trips_count=0,
-                source="DIRECT_WEBSITE",
-            )
-            db.add(client)
-            db.flush()
-
-        trip = CRMTrip(
-            crm_trip_id=f"kai_trp_{secrets.token_hex(6)}",
-            client_id=client.id,
-            client_name=full_name.strip(),
-            client_email=clean_email,
-            sanctuary_slug=sanctuary_slug,
-            title=f"KAI Sanctuary - {sanctuary_slug.title()}",
-            dates="Upcoming Cohort 2027",
-            room_tier=room_preference,
-            # The place is held, but nothing has been paid: the deposit is recorded when it arrives.
-            status="PROPOSED_ITINERARY",
-            total_investment=4850.0,
-            deposit_amount=1455.0,
-            deposit_status="PENDING_CLIENT_AUTHORIZATION",
-            final_balance=3395.0,
-            final_balance_status="SCHEDULED",
-            created_by="KAI Concierge Engine",
-        )
+        client = _reservation_client(db, clean_name, clean_email, clean_phone, health_notes, movement_experience, "COHORT_RESERVED")
+        # The place is held, but nothing has been paid: the deposit is recorded when it arrives.
+        trip = _reservation_trip(client, clean_name, sanctuary_slug, cohort, room_preference, "PROPOSED_ITINERARY")
         db.add(trip)
         refresh_client_totals(db, client)
 
@@ -2289,8 +2419,8 @@ def atomic_reserve_cohort(
             f"Sanctuary: {sanctuary_slug.upper()} | Reference: {ref_code}\n"
             f"Guest: {full_name} ({clean_email})\n"
             f"Suite Reserved: {room_preference}\n"
-            f"Cohort Capacity Allocated: {active_count + 1}/14\n\n"
-            f"Welcome to KAI Sanctuary. Your place in this intimate 14-guest cohort is being held for you. "
+            f"Cohort Capacity Allocated: {active_count + 1}/{cohort_capacity}\n\n"
+            f"Welcome to KAI Sanctuary. Your place in this intimate {cohort_capacity}-guest cohort is being held for you. "
             f"A deposit of ${trip.deposit_amount:,.2f} USD confirms it; our team will contact you to arrange payment."
         )
 
@@ -2303,11 +2433,9 @@ def atomic_reserve_cohort(
         )
         db.add(draft)
 
-        new_spots_remaining = max(0, cohort_capacity - (active_count + 1))
-        if cohort is not None:
-            cohort.spots_remaining = new_spots_remaining
-            if new_spots_remaining == 0:
-                cohort.status = "WAITLIST"
+        new_spots_remaining = refresh_spots(db, sanctuary_slug)
+        if cohort is not None and new_spots_remaining == 0:
+            cohort.status = "WAITLIST"
 
         db.flush()
         _audit(db, admin, "RESERVE_COHORT_PLACE", "crm_trips", trip.id, {"sanctuary_slug": sanctuary_slug, "booking_reference": ref_code})
@@ -2346,113 +2474,117 @@ def postpone_cohort_force_majeure(
     operator_name = _operator(admin, operator_name)
     # Exact match only: this issues vouchers, so a partial slug must never reach another cohort or year.
     norm_slug = sanctuary_slug.strip().lower()
-    trips = db.query(CRMTrip).filter(slug_equals(CRMTrip.sanctuary_slug, norm_slug)).all()
-    bookings = db.query(Booking).filter(slug_equals(Booking.retreat_id, norm_slug)).all()
-    cohort = db.query(SanctuaryCohort).filter(slug_equals(SanctuaryCohort.slug, norm_slug)).first()
-    if not (trips or bookings or cohort):
-        raise HTTPException(status_code=404, detail=f"No cohort named '{sanctuary_slug}'. Use the full cohort name, for example 'puerto-vallarta-2027'.")
-    if cohort:
-        cohort.status = "POSTPONED_FORCE_MAJEURE"
+    with serialized(db, "crm-ledger"):
+        lock_cohort(db, norm_slug)
+        trips = db.query(CRMTrip).filter(slug_equals(CRMTrip.sanctuary_slug, norm_slug)).populate_existing().with_for_update().all()
+        bookings = db.query(Booking).filter(slug_equals(Booking.retreat_id, norm_slug)).all()
+        cohort = db.query(SanctuaryCohort).filter(slug_equals(SanctuaryCohort.slug, norm_slug)).first()
+        if not (trips or bookings or cohort):
+            raise HTTPException(status_code=404, detail=f"No cohort named '{sanctuary_slug}'. Use the full cohort name, for example 'puerto-vallarta-2027'.")
+        if cohort:
+            cohort.status = "POSTPONED_FORCE_MAJEURE"
 
-    total_protected_credits = 0.0
-    affected_trips_data = []
-    created_draft_ids = []
+        total_protected_credits = 0.0
+        affected_trips_data = []
+        created_draft_ids = []
 
-    for trip in trips:
-        if (trip.status or "").upper() in (
-            "CANCELLED",
-            "MEDICAL_FREEZE",
-            "CANCELLED_WITH_REFUND",
-            "CANCELLED_FORFEITED",
-            "FORCE_MAJEURE_POSTPONED",
-            "COMPLETED",
-        ):
-            continue
+        for trip in trips:
+            if (trip.status or "").upper() in (
+                "CANCELLED",
+                "MEDICAL_FREEZE",
+                "CANCELLED_WITH_REFUND",
+                "CANCELLED_FORFEITED",
+                "FORCE_MAJEURE_POSTPONED",
+                "COMPLETED",
+            ):
+                continue
 
-        # Credit equals money collected and kept, so an unpaid proposal gets none.
-        credit_amount = compute_trip_net_paid(trip)
+            # Credit equals money collected and kept, less credit already given, so an unpaid proposal gets none.
+            credit_amount = round(max(0.0, compute_trip_net_paid(trip) - credited_to_date(trip)), 2)
 
-        total_protected_credits = round(total_protected_credits + credit_amount, 2)
-        voucher_code = f"VOUCHER-FM-{norm_slug.upper()[:3]}-{secrets.token_hex(3).upper()}"
+            total_protected_credits = round(total_protected_credits + credit_amount, 2)
+            voucher_code = f"VOUCHER-FM-{norm_slug.upper()[:3]}-{secrets.token_hex(3).upper()}"
 
-        trip.status = "FORCE_MAJEURE_POSTPONED"
-        trip.cancellation_record = {
-            "type": "FORCE_MAJEURE_POSTPONEMENT",
-            "reason": reason,
-            "voucher_code": voucher_code,
-            "voucher_credit_amount": credit_amount,
-            "forfeiture_penalty": 0.0,
-            "refunded_to_date": refunded_to_date(trip),
-            "rebooking_valid_months": rebooking_window_months,
-            "processed_by": operator_name,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            trip.status = "FORCE_MAJEURE_POSTPONED"
+            trip.cancellation_record = {
+                "type": "FORCE_MAJEURE_POSTPONEMENT",
+                "reason": reason,
+                "voucher_code": voucher_code,
+                "voucher_credit_amount": credit_amount,
+                "forfeiture_penalty": 0.0,
+                "refunded_to_date": refunded_to_date(trip),
+                "credited_to_date": credited_to_date(trip),
+                "rebooking_valid_months": rebooking_window_months,
+                "processed_by": operator_name,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
+            # Tag client
+            client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
+            if client:
+                tags = list(client.tags or [])
+                if "FORCE_MAJEURE_VOUCHER_HOLDER" not in tags:
+                    tags.append("FORCE_MAJEURE_VOUCHER_HOLDER")
+                client.tags = tags
+
+            # Auto-stage crisis liaison draft
+            content = (
+                f"KAI SANCTUARY CRISIS LIAISON & FORCE MAJEURE POSTPONEMENT\n"
+                f"Sanctuary: {norm_slug.upper()} | Guest: {trip.client_name} ({trip.client_email})\n"
+                f"Event Notice: {reason}\n"
+                f"Voucher Credit Issued: ${credit_amount:,.2f} USD (100% Protection - Zero Forfeiture Penalty)\n"
+                f"Guaranteed Voucher Reference: {voucher_code}\n"
+                f"Rebooking Guarantee Window: {rebooking_window_months} Months\n\n"
+                f"Dear {trip.client_name},\n\n"
+                f"Due to extreme force majeure conditions affecting our {norm_slug.title()} sanctuary, "
+                f"your upcoming cohort has been safely postponed. Your investment is 100% protected under our "
+                f"Sanctuary Guarantee. Voucher {voucher_code} has been issued with zero forfeiture penalty and "
+                f"is valid for {rebooking_window_months} months across any KAI sanctuary.\n\n"
+                f"Our concierge team is available around the clock to adjust private aviation or commercial flight credits."
+            )
+
+            draft = ActionDraft(
+                type="crisis_rebooking_liaison",
+                guest_name=trip.client_name,
+                recipient_email=trip.client_email,
+                content=content,
+                status="pending_review",
+            )
+            db.add(draft)
+            db.flush()
+            created_draft_ids.append(draft.id)
+
+            affected_trips_data.append({
+                "trip_id": trip.id,
+                "guest_name": trip.client_name,
+                "email": trip.client_email,
+                "voucher_code": voucher_code,
+                "credit_amount": credit_amount,
+            })
+
+        # Guests who already travelled keep their finished booking.
+        completed_emails = {(t.client_email or "").strip().lower() for t in trips if (t.status or "").upper() == "COMPLETED"}
+        for b in bookings:
+            if (b.email or "").strip().lower() in completed_emails:
+                continue
+            if b.status not in ["cancelled", "completed", "postponed", "postponed_voucher_issued"]:
+                b.status = "postponed_voucher_issued"
+
+        refresh_spots(db, norm_slug)
+        _audit(db, admin, "POSTPONE_COHORT", "sanctuary_cohorts", norm_slug, {"reason": reason, "affected_trips": [t["trip_id"] for t in affected_trips_data], "total_credit_usd": total_protected_credits})
+        db.commit()
+
+        return {
+            "success": True,
+            "sanctuary_slug": norm_slug,
+            "postponement_reason": reason,
+            "rebooking_window_months": rebooking_window_months,
+            "affected_trips_count": len(affected_trips_data),
+            "total_protected_credits_usd": total_protected_credits,
+            "affected_trips": affected_trips_data,
+            "draft_ids": created_draft_ids,
+            "forfeiture_penalty_rate": 0.0,
         }
-
-        # Tag client
-        client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
-        if client:
-            tags = list(client.tags or [])
-            if "FORCE_MAJEURE_VOUCHER_HOLDER" not in tags:
-                tags.append("FORCE_MAJEURE_VOUCHER_HOLDER")
-            client.tags = tags
-
-        # Auto-stage crisis liaison draft
-        content = (
-            f"KAI SANCTUARY CRISIS LIAISON & FORCE MAJEURE POSTPONEMENT\n"
-            f"Sanctuary: {norm_slug.upper()} | Guest: {trip.client_name} ({trip.client_email})\n"
-            f"Event Notice: {reason}\n"
-            f"Voucher Credit Issued: ${credit_amount:,.2f} USD (100% Protection - Zero Forfeiture Penalty)\n"
-            f"Guaranteed Voucher Reference: {voucher_code}\n"
-            f"Rebooking Guarantee Window: {rebooking_window_months} Months\n\n"
-            f"Dear {trip.client_name},\n\n"
-            f"Due to extreme force majeure conditions affecting our {norm_slug.title()} sanctuary, "
-            f"your upcoming cohort has been safely postponed. Your investment is 100% protected under our "
-            f"Sanctuary Guarantee. Voucher {voucher_code} has been issued with zero forfeiture penalty and "
-            f"is valid for {rebooking_window_months} months across any KAI sanctuary.\n\n"
-            f"Our concierge team is available around the clock to adjust private aviation or commercial flight credits."
-        )
-
-        draft = ActionDraft(
-            type="crisis_rebooking_liaison",
-            guest_name=trip.client_name,
-            recipient_email=trip.client_email,
-            content=content,
-            status="pending_review",
-        )
-        db.add(draft)
-        db.flush()
-        created_draft_ids.append(draft.id)
-
-        affected_trips_data.append({
-            "trip_id": trip.id,
-            "guest_name": trip.client_name,
-            "email": trip.client_email,
-            "voucher_code": voucher_code,
-            "credit_amount": credit_amount,
-        })
-
-    # Guests who already travelled keep their finished booking.
-    completed_emails = {(t.client_email or "").strip().lower() for t in trips if (t.status or "").upper() == "COMPLETED"}
-    for b in bookings:
-        if (b.email or "").strip().lower() in completed_emails:
-            continue
-        if b.status not in ["cancelled", "completed", "postponed", "postponed_voucher_issued"]:
-            b.status = "postponed_voucher_issued"
-
-    _audit(db, admin, "POSTPONE_COHORT", "sanctuary_cohorts", norm_slug, {"reason": reason, "affected_trips": [t["trip_id"] for t in affected_trips_data], "total_credit_usd": total_protected_credits})
-    db.commit()
-
-    return {
-        "success": True,
-        "sanctuary_slug": norm_slug,
-        "postponement_reason": reason,
-        "rebooking_window_months": rebooking_window_months,
-        "affected_trips_count": len(affected_trips_data),
-        "total_protected_credits_usd": total_protected_credits,
-        "affected_trips": affected_trips_data,
-        "draft_ids": created_draft_ids,
-        "forfeiture_penalty_rate": 0.0,
-    }
 
 
 # ──── Scenario 21: Somatic Pulse Telemetry & Nurse Bedside Triage ────
@@ -2897,10 +3029,10 @@ class PrivateCharterManifestRequest(BaseModel):
     fbo_handling_agent: str = "Aerotron FBO Puerto Vallarta"
     departure_time: str = "To be confirmed"
     estimated_arrival_time: str = "To be confirmed"
-    passenger_count: int = 4
-    total_luggage_weight_lbs: float = 480.0
-    cargo_equipment_weight_lbs: float = 180.0
-    pilot_duty_hours: float = 7.5
+    passenger_count: int = Field(4, ge=0, le=100)
+    total_luggage_weight_lbs: float = Field(480.0, ge=0, le=100_000, allow_inf_nan=False)
+    cargo_equipment_weight_lbs: float = Field(180.0, ge=0, le=100_000, allow_inf_nan=False)
+    pilot_duty_hours: float = Field(7.5, ge=0, le=48, allow_inf_nan=False)
     notes: Optional[str] = None
 
 
@@ -3434,11 +3566,11 @@ class ThermalShockEscalationRequest(BaseModel):
     client_email: Optional[str] = None
     client_name: Optional[str] = None
     sanctuary_slug: str = "nosara"
-    day_number: int = 2
-    spo2_percent: float = 88.0
-    resting_hr_bpm: int = 118
-    core_temp_c: float = 35.4
-    shivering_duration_minutes: int = 25
+    day_number: int = Field(2, ge=0, le=60)
+    spo2_percent: float = Field(88.0, ge=0, le=100, allow_inf_nan=False)
+    resting_hr_bpm: int = Field(118, ge=0, le=300)
+    core_temp_c: float = Field(35.4, ge=20, le=45, allow_inf_nan=False)
+    shivering_duration_minutes: int = Field(25, ge=0, le=1440)
     reported_symptoms: str = "Extreme peripheral shivering, blue-tinged lips, shortness of breath after 3-minute cold plunge"
     operator_name: str = "Nurse Concierge Station"
 
@@ -3490,21 +3622,29 @@ def triage_thermal_shock_escalation(
     )
     db.add(pulse)
 
-    content = (
-        f"CRITICAL CLINICAL ESCALATION: ACUTE THERMAL SHOCK & HYPOTHERMIA ALERT\n"
+    vitals = (
         f"Guest: {guest_name} ({clean_email}) | Sanctuary: {payload.sanctuary_slug.upper()}\n"
         f"Retreat Day: {payload.day_number} | Triage Officer: {payload.operator_name}\n\n"
-        f"ACUTE TELEMETRY:\n"
-        f" • Blood Oxygen (SpO2): {payload.spo2_percent}% (CRITICAL: Below 90% threshold)\n"
-        f" • Resting Heart Rate: {payload.resting_hr_bpm} bpm (Tachycardia response)\n"
-        f" • Core Body Temp: {payload.core_temp_c}°C (Mild Hypothermia < 35.5°C)\n"
+        f"READINGS:\n"
+        f" • Blood Oxygen (SpO2): {payload.spo2_percent}%{' (below 90%)' if payload.spo2_percent < 90.0 else ''}\n"
+        f" • Resting Heart Rate: {payload.resting_hr_bpm} bpm\n"
+        f" • Core Body Temp: {payload.core_temp_c}°C{' (below 35.5°C)' if payload.core_temp_c < 35.5 else ''}\n"
         f" • Shivering Duration: {payload.shivering_duration_minutes} minutes\n"
         f" • Symptoms: '{payload.reported_symptoms}'\n\n"
+    )
+    content = (
+        f"CRITICAL CLINICAL ESCALATION: ACUTE THERMAL SHOCK & HYPOTHERMIA ALERT\n"
+        f"{vitals}"
         f"MANDATORY CLINICAL ACTIONS (Kareena Islam, BSN, RN):\n"
         f"1. PROTOCOL LOCK: Immediately lock out guest from cold plunge, ice baths, and ocean swimming.\n"
         f"2. Wrap in warm infrared thermal blanket and administer heated magnesium foot immersion.\n"
         f"3. Administer 2L/min nasal cannula supplemental oxygen until SpO2 stabilizes >= 96%.\n"
         f"4. Provide warm cinnamon, ginger, and turmeric organic vasodilating infusion."
+    ) if is_critical_thermal_shock else (
+        f"NURSE REVIEW: MILD THERMAL DISCOMFORT\n"
+        f"{vitals}"
+        f"No reading is at a critical level. Warm the guest under supervision, keep them out of cold water, and repeat the "
+        f"readings. Escalate if SpO2 falls below 90%, core temperature falls below 35.5°C, or shivering reaches 20 minutes."
     )
 
     draft = ActionDraft(
@@ -3569,8 +3709,8 @@ def settle_multi_guest_split_folio(
 
     if not payload.split_records:
         raise HTTPException(status_code=422, detail="At least one co-occupant split record is required.")
-    if math.isnan(payload.total_stay_investment) or math.isinf(payload.total_stay_investment) or payload.total_stay_investment <= 0:
-        raise HTTPException(status_code=422, detail="Total stay investment must be a positive finite amount.")
+    if math.isnan(payload.total_stay_investment) or math.isinf(payload.total_stay_investment) or not 0.01 <= payload.total_stay_investment <= MAX_AMOUNT:
+        raise HTTPException(status_code=422, detail="Total stay investment must be a positive finite amount up to $1,000,000.")
     for rec in payload.split_records:
         if math.isnan(rec.percentage_share) or math.isinf(rec.percentage_share) or rec.percentage_share <= 0:
             raise HTTPException(
@@ -3599,6 +3739,8 @@ def settle_multi_guest_split_folio(
             else:
                 share_cents = int(round(total_cents * (split.percentage_share / 100.0)))
             allocated_cents += share_cents
+            if share_cents <= 0:
+                raise HTTPException(status_code=422, detail=f"{split.guest_name}'s share comes to nothing. Check the percentages.")
             share_amount = round(share_cents / 100.0, 2)
 
             client = db.query(CRMClient).filter(CRMClient.email == clean_email).first()
@@ -3651,7 +3793,8 @@ def settle_multi_guest_split_folio(
                 )
 
             clean_ref = split.transaction_reference.strip()
-            history = list(trip.payment_history or [])
+            history = ledger_history(trip)
+            trip.payment_history = history
             if split.payment_received:
                 if not clean_ref:
                     raise HTTPException(status_code=422, detail=f"Add the payment reference for {split.guest_name}'s share.")
@@ -3819,7 +3962,7 @@ def verify_passport_immigration_validity(
         content = (
             f"URGENT IMMIGRATION ADVISORY: PASSPORT EXPIRATION WITHIN 6 MONTHS\n"
             f"Guest: {trip.client_name} ({trip.client_email}) | Trip: {trip.title}\n"
-            f"Passport Country: {payload.passport_country} | Number: {payload.passport_number}\n"
+            f"Passport Country: {payload.passport_country} | Number ending: {(payload.passport_number or '')[-4:] or 'not on file'}\n"
             f"Passport Expiration: {expiry_dt.isoformat()}\n"
             f"Retreat Arrival: {arrival_dt.isoformat()} (Validity Remaining: {validity_summary})\n\n"
             f"IMMIGRATION HAZARD:\n"

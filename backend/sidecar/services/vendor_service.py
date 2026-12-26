@@ -3,7 +3,7 @@ import logging
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
-from backend.sidecar.models import VendorSupplierRecord, generate_uuid_str
+from backend.sidecar.models import VendorSupplierRecord
 from backend.sidecar.services.crm_client import crm_client
 
 logger = logging.getLogger("kai_vendor_service")
@@ -192,33 +192,11 @@ def seed_default_vendors_if_empty(db: Session) -> None:
                 preferred_tier=s.get("preferred_tier", "PREFERRED_PARTNER"),
                 service_description=s["service_description"],
                 clinical_relevance=s.get("clinical_relevance"),
-                operator_name="Kareena Islam"
+                operator_name="Kareena Islam",
+                db=db,
             )
 
-            rec = VendorSupplierRecord(
-                id=generate_uuid_str(),
-                supplier_code=sync_res.get("supplier_code"),
-                name=s["name"],
-                category=s["category"],
-                sanctuary_slug=s["sanctuary_slug"],
-                contact_name=s.get("contact_name"),
-                email=s.get("email"),
-                phone=s.get("phone"),
-                website=s.get("website"),
-                booking_url_or_code=s.get("booking_url_or_code"),
-                commission_rate=s.get("commission_rate", 10.0),
-                commission_type=s.get("commission_type", "PERCENTAGE"),
-                payment_terms=s.get("payment_terms", "Direct Client Card Authorization"),
-                lead_time_days=s.get("lead_time_days", 7),
-                preferred_tier=s.get("preferred_tier", "PREFERRED_PARTNER"),
-                service_description=s["service_description"],
-                clinical_relevance=s.get("clinical_relevance"),
-                dossier_url=sync_res.get("dossier_url"),
-                
-                last_synced_at=datetime.now(timezone.utc),
-                status="ACTIVE"
-            )
-            db.add(rec)
+            sync_res["record"].booking_url_or_code = s.get("booking_url_or_code")
         db.commit()
         invalidate_vendor_cache()
         logger.info(f"Seeded {len(DEFAULT_SANCTUARY_SUPPLIERS)} preferred suppliers into SQLite and registered in KAI CRM.")
@@ -338,7 +316,7 @@ def create_vendor(db: Session, data: Dict[str, Any]) -> VendorSupplierRecord:
     category = data["category"]
     sanctuary_slug = data.get("sanctuary_slug", "all").lower()
 
-    # 1. Register in Native CRM
+    # One row per supplier: a name already in the registry is updated.
     sync_res = crm_client.sync_supplier_to_crm(
         name=name,
         category=category,
@@ -354,34 +332,13 @@ def create_vendor(db: Session, data: Dict[str, Any]) -> VendorSupplierRecord:
         preferred_tier=data.get("preferred_tier", "PREFERRED_PARTNER"),
         service_description=data["service_description"],
         clinical_relevance=data.get("clinical_relevance"),
-        operator_name="Kareena Islam"
+        operator_name="Kareena Islam",
+        db=db,
     )
 
-    # 2. Persist to local SQLite
-    rec = VendorSupplierRecord(
-        id=generate_uuid_str(),
-        supplier_code=sync_res.get("supplier_code"),
-        name=name,
-        category=category,
-        sanctuary_slug=sanctuary_slug,
-        contact_name=data.get("contact_name"),
-        email=data.get("email"),
-        phone=data.get("phone"),
-        website=data.get("website"),
-        booking_url_or_code=data.get("booking_url_or_code"),
-        commission_rate=data.get("commission_rate", 10.0),
-        commission_type=data.get("commission_type", "PERCENTAGE"),
-        payment_terms=data.get("payment_terms", "Direct Client Card Authorization"),
-        lead_time_days=data.get("lead_time_days", 7),
-        preferred_tier=data.get("preferred_tier", "PREFERRED_PARTNER"),
-        service_description=data["service_description"],
-        clinical_relevance=data.get("clinical_relevance"),
-        dossier_url=sync_res.get("dossier_url"),
-        
-        last_synced_at=datetime.now(timezone.utc),
-        status="ACTIVE"
-    )
-    db.add(rec)
+    rec = sync_res["record"]
+    if data.get("booking_url_or_code"):
+        rec.booking_url_or_code = data["booking_url_or_code"]
     db.commit()
     db.refresh(rec)
     invalidate_vendor_cache()

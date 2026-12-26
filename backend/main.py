@@ -72,6 +72,12 @@ def run_startup() -> None:
                 f"Refusing to start in production with default or empty secrets: {', '.join(insecure)}. "
                 "Set them in the environment."
             )
+    elif settings.is_public_deployment:
+        # The live site runs with ENVIRONMENT unset. Refusing to start would take bookings down, so the features
+        # behind these secrets refuse requests instead (see uses_published_secret).
+        insecure = settings.insecure_default_secrets()
+        if insecure:
+            logger.error(f"Live site with default or empty secrets: {', '.join(insecure)}. Features that depend on them are switched off.")
     else:
         logger.warning(
             f"ENVIRONMENT={settings.ENVIRONMENT}: unsigned webhooks are accepted and development default secrets are allowed. "
@@ -132,9 +138,9 @@ app = FastAPI(
     """,
     lifespan=lifespan,
     # The API docs list every admin endpoint, so they exist only outside production.
-    docs_url=None if settings.ENVIRONMENT == "production" else "/docs",
-    redoc_url=None if settings.ENVIRONMENT == "production" else "/redoc",
-    openapi_url=None if settings.ENVIRONMENT == "production" else "/openapi.json",
+    docs_url=None if settings.is_public_deployment else "/docs",
+    redoc_url=None if settings.is_public_deployment else "/redoc",
+    openapi_url=None if settings.is_public_deployment else "/openapi.json",
 )
 
 # Configure CORS

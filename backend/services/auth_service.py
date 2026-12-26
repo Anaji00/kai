@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -26,6 +27,7 @@ from backend.models import (
     AuthAttempt,
     GuestOtpChallenge,
     OperatorUser,
+    PasswordResetToken,
     PortalRefreshRotation,
     PortalSession,
 )
@@ -199,9 +201,31 @@ def csrf_tokens_valid(header_value: Optional[str], cookie_value: Optional[str], 
 
 # ---------------------------------------------------------------- operator sessions
 
+EXPIRED_AUTH_RETENTION_DAYS = 30
+
+
+def prune_expired_auth_rows(db: Session) -> None:
+    """Removes sign-in rows that ended over a month ago. Runs at sign-in, so no schedule is needed."""
+    from backend.sidecar.models import GuestPortalSession
+
+    cutoff = utc_now() - timedelta(days=EXPIRED_AUTH_RETENTION_DAYS)
+    ended = [row.session_id for row in db.query(PortalSession.session_id).filter(PortalSession.expires_at < cutoff).limit(500)]
+    if ended:
+        db.query(PortalRefreshRotation).filter(PortalRefreshRotation.session_id.in_(ended)).delete(synchronize_session=False)
+        db.query(PortalSession).filter(PortalSession.session_id.in_(ended)).delete(synchronize_session=False)
+    for model in (GuestOtpChallenge, PasswordResetToken, GuestPortalSession):
+        db.query(model).filter(model.expires_at < cutoff).delete(synchronize_session=False)
+    db.commit()
+
+
 def create_operator_session(
     db: Session, user: OperatorUser, ip_address: Optional[str], user_agent: Optional[str]
 ) -> IssuedTokens:
+    try:
+        prune_expired_auth_rows(db)
+    except Exception as exc:  # housekeeping must never stop a sign-in
+        db.rollback()
+        logger.warning(f"Expired session cleanup skipped: {exc}")
     refresh_token = secrets.token_urlsafe(48)
     session = PortalSession(
         session_id=str(uuid.uuid4()),
@@ -338,7 +362,11 @@ def account_is_locked(user: OperatorUser) -> bool:
 
 
 def register_failed_login(db: Session, user: OperatorUser) -> None:
-    user.failed_login_count = (user.failed_login_count or 0) + 1
+    # Added in the database, so simultaneous guesses are all counted.
+    db.query(OperatorUser).filter(OperatorUser.id == user.id).update(
+        {"failed_login_count": func.coalesce(OperatorUser.failed_login_count, 0) + 1}, synchronize_session=False
+    )
+    db.refresh(user)
     if user.failed_login_count >= MAX_FAILED_LOGINS:
         user.locked_until = utc_now() + timedelta(minutes=ACCOUNT_LOCK_MINUTES)
         user.failed_login_count = 0
@@ -398,13 +426,19 @@ def verify_guest_otp(db: Session, email: str, booking_reference: str, code: str)
     )
     if not challenge or as_utc(challenge.expires_at) <= utc_now():
         return False
+    unused = db.query(GuestOtpChallenge).filter(
+        GuestOtpChallenge.id == challenge.id, GuestOtpChallenge.consumed_at.is_(None),
+        func.coalesce(GuestOtpChallenge.attempts, 0) < MAX_OTP_ATTEMPTS,
+    )
     if hmac.compare_digest(challenge.otp_digest, _otp_digest(email, reference, code.strip())):
-        challenge.consumed_at = utc_now()
+        # Conditional, so a code sent twice at the same moment opens one session.
+        claimed = unused.update({"consumed_at": utc_now()}, synchronize_session=False)
         db.commit()
-        return True
-    challenge.attempts = (challenge.attempts or 0) + 1
-    if challenge.attempts >= MAX_OTP_ATTEMPTS:
-        challenge.consumed_at = utc_now()
+        return claimed == 1
+    unused.update({"attempts": func.coalesce(GuestOtpChallenge.attempts, 0) + 1}, synchronize_session=False)
+    db.query(GuestOtpChallenge).filter(
+        GuestOtpChallenge.id == challenge.id, GuestOtpChallenge.attempts >= MAX_OTP_ATTEMPTS
+    ).update({"consumed_at": utc_now()}, synchronize_session=False)
     db.commit()
     return False
 
@@ -440,7 +474,7 @@ def send_guest_otp_email(email: str, code: str) -> bool:
             return True
         logger.error(f"Guest access code delivery failed: {res.get('error')}")
         return False
-    if settings.ENVIRONMENT != "production":
+    if not settings.is_public_deployment:
         logger.info(f"[Development] Guest access code for {email}: {code}")
         return True
     logger.error("No email transport configured; guest access code was not delivered.")

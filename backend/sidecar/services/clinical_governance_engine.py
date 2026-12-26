@@ -14,6 +14,8 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field
 
+from backend.sidecar.services.guest_safety import allergy_statements, is_denied
+
 logger = logging.getLogger("kai_clinical_governance")
 
 
@@ -110,6 +112,7 @@ CHANNEL_CAPABILITY_MATRIX: Dict[IngestionChannel, Set[str]] = {
         "flight_coordination",
         "flight_delay_chauffeur_update",
         "email_reply",
+        "inbound_message_review",
         "outreach",
         "corporate_retreat_proposal"
     },
@@ -179,39 +182,34 @@ class ClinicalEvaluationReport(BaseModel):
     nurse_review_required: bool
 
 
-_NEGATION_BEFORE_TERM = re.compile(r"\b(no|not|never|denies|denied|without|negative for|free of)\b[^.;\n]{0,30}$")
-_UNCERTAINTY_BEFORE_TERM = re.compile(r"\b(not sure|not certain|unsure)\b[^.;\n]{0,30}$")
-_ALLERGY_CONTEXT = re.compile(r"\b(allerg\w*|anaphyla\w*|epi-?pen|auto-?injector)\b")
-
-
 def _mentions(term: str, text: str) -> bool:
     """
-    Whole-word, negation-aware term match, so "been" is not the allergen "bee" and "no pregnancy" is not a
-    pregnancy disclosure. Uncertain wording ("not sure if pregnant") still counts, because a false clear is
-    the unsafe direction.
+    Whole-word term match that skips denials, so "no pregnancy" is not a pregnancy disclosure. Spaces also match
+    hyphens ("blood-thinner"). Uncertain or indirect wording still counts, because a false clear is the unsafe direction.
     """
-    pattern = rf"(?<![a-z0-9]){re.escape(term)}(?:s|'s)?(?![a-z0-9])"
-    for match in re.finditer(pattern, text):
-        prefix = text[max(0, match.start() - 45):match.start()]
-        if _UNCERTAINTY_BEFORE_TERM.search(prefix) or not _NEGATION_BEFORE_TERM.search(prefix):
-            return True
-    return False
+    words = r"[\s-]+".join(re.escape(word) for word in term.split())
+    pattern = rf"(?<![a-z0-9]){words}(?:s|'s)?(?![a-z0-9])"
+    return any(not is_denied(text, m.start(), m.end()) for m in re.finditer(pattern, text))
 
 
 def _mentions_any(terms, text: str) -> bool:
     return any(_mentions(term, text) for term in terms)
 
 
-def _disclosed_allergens(allergens, allergy_field: str, text: str) -> List[str]:
-    """
-    Food and insect words only count as allergens in an allergy field or a sentence about allergies;
-    "I love shrimp" or "bee pollen tea" is not an anaphylaxis disclosure.
-    """
-    allergy_sentences = " . ".join(
-        sentence for sentence in re.split(r"[.!?;\n]+", text) if _ALLERGY_CONTEXT.search(sentence)
-    )
-    searchable = f"{allergy_field.lower()} . {allergy_sentences}"
-    return sorted(a for a in allergens if _mentions(a, searchable))
+def _mentions_stem(pattern: str, text: str) -> bool:
+    return any(not is_denied(text, m.start(), m.end()) for m in re.finditer(pattern, text))
+
+
+_BLOOD_PRESSURE = re.compile(r"(?<![\d/])(\d{2,3})\s*/\s*(\d{2,3})(?![\d/])")
+
+
+def _high_blood_pressure_reading(text: str) -> Optional[str]:
+    """The first stage 2 reading anywhere in the notes. Dates such as 03/04 are not readings."""
+    for match in _BLOOD_PRESSURE.finditer(text):
+        systolic, diastolic = int(match.group(1)), int(match.group(2))
+        if 70 <= systolic <= 300 and 30 <= diastolic < systolic and (systolic >= 160 or diastolic >= 100):
+            return f"{systolic}/{diastolic}"
+    return None
 
 
 class DeterministicClinicalEngine:
@@ -238,8 +236,8 @@ class DeterministicClinicalEngine:
     }
 
     ANAPHYLACTIC_ALLERGENS = {
-        "peanut", "peanuts", "tree nut", "tree nuts", "almond", "walnut", "cashew",
-        "shellfish", "shrimp", "lobster", "crab", "bee", "wasp", "latex", "penicillin"
+        "nut", "peanut", "tree nut", "almond", "walnut", "cashew", "pecan", "pistachio", "hazelnut", "macadamia",
+        "shellfish", "shrimp", "prawn", "lobster", "crab", "sesame", "bee", "wasp", "latex", "penicillin"
     }
 
     # Conditions carried over from the copilot's original contraindication rules.
@@ -291,19 +289,27 @@ class DeterministicClinicalEngine:
         blocked_modalities: Set[str] = set()
 
         # Combine text fields for thorough keyword analysis
-        text_corpus = " ".join([
-            str(clinical_profile.get("health_notes", "")),
-            str(clinical_profile.get("medical_history", "")),
-            str(clinical_profile.get("medications", "")),
-            str(clinical_profile.get("injuries", "")),
-            str(clinical_profile.get("allergies", "")),
-            str(clinical_profile.get("movement_experience", "")),
-            str((wellness_profile or {}).get("somatic_goals", "")),
-            str((wellness_profile or {}).get("dietary_preferences", "")),
-        ]).lower()
+        clinical_profile = clinical_profile or {}
+        wellness_profile = wellness_profile or {}
+
+        def field_text(value: Any) -> str:
+            if isinstance(value, dict):
+                value = list(value.values())
+            if isinstance(value, (list, tuple, set)):
+                return " . ".join(field_text(v) for v in value)
+            return "" if value is None else str(value).lower().replace("’", "'")
+
+        # Each field ends its own sentence, so a "No" in one never denies what the next one says.
+        text_corpus = " . ".join(filter(None, [
+            *(field_text(clinical_profile.get(key)) for key in (
+                "health_notes", "medical_history", "medications", "injuries", "allergies", "movement_experience",
+                "dietary_notes", "dietary_requirements", "intentions",
+            )),
+            *(field_text(wellness_profile.get(key)) for key in ("somatic_goals", "dietary_preferences", "nutrition_preferences")),
+        ]))
 
         # Extract structured medications and allergies if present
-        medications_list: List[str] = clinical_profile.get("medication_list", [])
+        medications_list: List[str] = clinical_profile.get("medication_list") or []
         if isinstance(medications_list, str):
             medications_list = [m.strip().lower() for m in medications_list.split(",")]
         else:
@@ -353,12 +359,8 @@ class DeterministicClinicalEngine:
         # 3. CARDIOVASCULAR & STAGE 2 HYPERTENSION
         # ---------------------------------------------------------------------
         # Check blood pressure disclosures
-        bp_match = re.search(r"(\d{2,3})\s*/\s*(\d{2,3})", text_corpus)
-        is_stage_2_htn = False
-        if bp_match:
-            sys_val, dia_val = int(bp_match.group(1)), int(bp_match.group(2))
-            if sys_val >= 160 or dia_val >= 100:
-                is_stage_2_htn = True
+        high_reading = _high_blood_pressure_reading(text_corpus)
+        is_stage_2_htn = high_reading is not None
 
         has_cardio = _mentions_any([
             "hypertension", "high blood pressure", "arrhythmia", "atrial fibrillation",
@@ -372,7 +374,8 @@ class DeterministicClinicalEngine:
                 finding_id=f"CARDIO-PRESSOR-{len(findings)+1}",
                 category="CARDIOVASCULAR",
                 severity=ClinicalSeverity.HARD_CONTRAINDICATION_HOLD,
-                trigger="Stage 2 Hypertension (>=160/100 mmHg) or Severe Cardiovascular Condition Detected",
+                trigger="Stage 2 Hypertension (>=160/100 mmHg) or Severe Cardiovascular Condition Detected"
+                        + (f": {high_reading}" if high_reading else ""),
                 rule="Cold shock response and rapid hot-to-cold thermal cycling trigger immediate peripheral vasoconstriction, spiked mean arterial pressure, and cardiac workload.",
                 rationale="Sudden cold water immersion elicits profound sympathoexcitation and catecholamine surge, risking acute hypertensive crisis or reflex arrhythmia.",
                 blocked_modalities=["Cold Plunge / Ice Immersion (<12°C)", "High-Heat Finnish Sauna (>85°C)"],
@@ -394,7 +397,7 @@ class DeterministicClinicalEngine:
         # ---------------------------------------------------------------------
         # 4. NEUROLOGICAL & EPILEPSY / SEIZURES
         # ---------------------------------------------------------------------
-        if _mentions_any(["epilepsy", "seizure", "convulsion"], text_corpus):
+        if _mentions_stem(r"\b(?:epilep\w*|seizures?|convulsi\w*)\b", text_corpus):
             blocked_modalities.add("Holotropic Hyperventilation Breathwork")
             blocked_modalities.add("Stroboscopic / Rapid Pulsed Visual Sound Baths")
             findings.append(ClinicalFinding(
@@ -411,7 +414,7 @@ class DeterministicClinicalEngine:
         # ---------------------------------------------------------------------
         # 5. PREGNANCY
         # ---------------------------------------------------------------------
-        if _mentions_any(["pregnant", "pregnancy", "trimester", "expecting a baby", "expecting a child"], text_corpus):
+        if _mentions_stem(r"\b(?:pregnan\w*|trimester|expecting (?:a|our|my) (?:\w+ )?(?:baby|child))\b", text_corpus):
             blocked_modalities.add("Thermal Hydrotherapy (>38°C / Hot Tubs / Saunas)")
             blocked_modalities.add("Prone Deep Myofascial Bodywork")
             blocked_modalities.add("Vigorous Core Agni-Sara Breathwork")
@@ -429,11 +432,15 @@ class DeterministicClinicalEngine:
         # ---------------------------------------------------------------------
         # 6. ANAPHYLACTIC ALLERGIES & DIETARY CRITICAL PATH
         # ---------------------------------------------------------------------
-        detected_allergens = _disclosed_allergens(
-            cls.ANAPHYLACTIC_ALLERGENS, str(clinical_profile.get("allergies", "") or ""), text_corpus
+        # "No peanuts" in an allergy answer names an allergen; it is never a denial.
+        allergy_text, severe_reaction = allergy_statements(field_text(clinical_profile.get("allergies")), text_corpus)
+        detected_allergens = sorted(
+            a for a in cls.ANAPHYLACTIC_ALLERGENS
+            if re.search(rf"(?<![a-z0-9]){'[ -]+'.join(map(re.escape, a.split()))}(?:s|'s)?(?![a-z0-9])", allergy_text)
         )
-        if detected_allergens:
-            allergen_str = ", ".join(detected_allergens)
+        if detected_allergens or severe_reaction:
+            allergen_str = ", ".join(detected_allergens + (["severe reaction or auto-injector"] if severe_reaction else []))
+            blocked_modalities.add("Communal Buffets with Allergen Exposure")
             findings.append(ClinicalFinding(
                 finding_id=f"ALLERGY-ANAPHYLAXIS-{len(findings)+1}",
                 category="ALLERGEN",
@@ -479,7 +486,8 @@ class DeterministicClinicalEngine:
 
         # Compute deterministic SHA-256 hash
         canonical_findings_str = json.dumps([
-            {"id": f.finding_id, "rule": f.rule, "severity": f.severity.value, "blocked": f.blocked_modalities}
+            # The trigger is included so that a clearance for one allergen or medicine never covers a new one.
+            {"id": f.finding_id, "rule": f.rule, "trigger": f.trigger, "severity": f.severity.value, "blocked": f.blocked_modalities}
             for f in findings
         ], sort_keys=True)
         det_hash = hashlib.sha256(canonical_findings_str.encode("utf-8")).hexdigest()
@@ -512,6 +520,9 @@ def attach_clinical_evaluation(
         wellness_profile=wellness_profile or {},
     )
     updated = dict(thesis or {})
+    # Results of an earlier screening are replaced, not added to.
+    if updated.get("clinical_flags"):
+        updated["clinical_flags"] = [f for f in updated["clinical_flags"] if not str(f).startswith("HARD CONTRAINDICATION HOLD:")]
     updated["deterministic_clinical_evaluation"] = json.loads(report.model_dump_json())
     if report.hard_hold:
         flags = list(updated.get("clinical_flags") or [])
@@ -523,11 +534,38 @@ def attach_clinical_evaluation(
 
 
 def active_clinical_hold(consultation_thesis: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Returns the evaluation when a hard hold is in force and no nurse clearance has been recorded."""
-    evaluation = (consultation_thesis or {}).get("deterministic_clinical_evaluation")
-    if not evaluation or not evaluation.get("hard_hold") or (consultation_thesis or {}).get("clinical_hold_override"):
+    """
+    Returns the evaluation when a hard hold is in force. A nurse clearance lifts only the findings it was
+    recorded for: once the guest discloses something else, the hold is back until a nurse clears that too.
+    """
+    thesis = consultation_thesis or {}
+    evaluation = thesis.get("deterministic_clinical_evaluation")
+    if not evaluation or not evaluation.get("hard_hold"):
         return None
-    return evaluation
+    override = thesis.get("clinical_hold_override") or {}
+    cleared, current = override.get("deterministic_hash"), evaluation.get("deterministic_hash")
+    return None if cleared and cleared == current else evaluation
+
+
+def screen_intake(intake: Any, thesis: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """
+    Screens an intake's current answers, stores the result on it, and returns the hold in force, if any.
+    Every change to an intake and every CRM commit goes through here, so an old or missing result is never trusted.
+    `thesis` replaces the stored thesis; a nurse clearance is carried over when it still matches.
+    """
+    stored = intake.consultation_thesis or {}
+    updated, report = attach_clinical_evaluation(
+        stored if thesis is None else thesis,
+        intake.client_name, intake.sanctuary_slug or "", intake.clinical_profile, intake.wellness_profile,
+    )
+    override = stored.get("clinical_hold_override")
+    updated.pop("clinical_hold_override", None)
+    if override and override.get("deterministic_hash") == report.deterministic_hash:
+        updated["clinical_hold_override"] = override
+    intake.consultation_thesis = updated
+    if report.hard_hold:
+        intake.clinical_screening_enabled = True
+    return active_clinical_hold(updated)
 
 
 def clinical_hold_conflict(evaluation: Dict[str, Any]) -> Dict[str, Any]:

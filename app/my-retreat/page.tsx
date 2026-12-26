@@ -128,6 +128,33 @@ interface GuestCheckinStatus {
   uploaded_documents?: UploadedGuestDocument[];
 }
 
+/** Removes everything this page saved on the device, which may be shared. */
+function clearSavedRetreat() {
+  try {
+    for (const key of Object.keys(window.localStorage)) {
+      if (key === "kai_guest_session_me" || key.startsWith("kai_proposal_")) window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage is blocked, so nothing was saved.
+  }
+}
+
+/** What is kept for offline use: the schedule, travel and packing details, without passport, contact, health or document details. */
+function offlineCopy(data: GuestPortalData): GuestPortalData {
+  const status = data.checkin_status;
+  return {
+    ...data,
+    checkin_status: status && {
+      waiver_signed: status.waiver_signed,
+      flight_submitted: status.flight_submitted,
+      flight_number: status.flight_number,
+      airline: status.airline,
+      departure_airport: status.departure_airport,
+      arrival_time: status.arrival_time,
+    },
+  };
+}
+
 interface GuestPortalData {
   guest_name: string;
   sanctuary: SanctuaryData;
@@ -528,16 +555,8 @@ function MyRetreatContent() {
         try {
           const res = await authFetch(`${backendUrl}/api/v1/sidecar/guest-portal/proposal?ref=${encodeURIComponent(ref)}`);
           if (!res.ok) {
-            const cached = typeof window !== "undefined" ? window.localStorage.getItem(`kai_proposal_${ref}`) : null;
-            if (cached) {
-              try {
-                const parsed = JSON.parse(cached);
-                setProposal(parsed);
-                setSelectedSuiteTier(parsed.room_tier);
-                setIsOfflineMode(true);
-                return;
-              } catch {}
-            }
+            // The server answered, so this is a refusal and not a lost connection: show nothing saved earlier.
+            clearSavedRetreat();
             setError("We could not locate this sanctuary proposal. Please check your reservation link or contact concierge@kaiwellnessretreats.com.");
             return;
           }
@@ -586,14 +605,7 @@ function MyRetreatContent() {
       try {
         const res = await authFetch(`${backendUrl}/api/v1/sidecar/guest-portal/me`);
         if (!res.ok) {
-          const cached = typeof window !== "undefined" ? window.localStorage.getItem("kai_guest_session_me") : null;
-          if (cached) {
-            try {
-              setData(JSON.parse(cached));
-              setIsOfflineMode(true);
-              return;
-            } catch {}
-          }
+          if (res.status === 401 || res.status === 403) clearSavedRetreat();
           setError("Unable to load your retreat companion. Please try again later.");
           return;
         }
@@ -602,7 +614,7 @@ function MyRetreatContent() {
         hydrateCheckinFromData(json);
         if (typeof window !== "undefined") {
           try {
-            window.localStorage.setItem("kai_guest_session_me", JSON.stringify(json));
+            window.localStorage.setItem("kai_guest_session_me", JSON.stringify(offlineCopy(json)));
           } catch {}
         }
       } catch {
@@ -1360,6 +1372,7 @@ function MyRetreatContent() {
                 try {
                   await authFetch("/api/auth/guest/logout", { method: "POST" });
                 } finally {
+                  clearSavedRetreat();
                   window.location.assign("/my-retreat/login");
                 }
               }}

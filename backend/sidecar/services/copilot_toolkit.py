@@ -29,7 +29,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.services.auth_service import AdminPrincipal, record_audit
+from backend.sidecar.services.cohort_capacity import close_waitlist_entry, holds_place, lock_cohort, refresh_spots
 from backend.sidecar.services.crm_ledger import (
+    slug_equals,
     CANCELLED_STATUSES,
     EXPECTED_COMMISSION_PCT,
     cancellation_terms,
@@ -504,15 +506,68 @@ _NOT_A_SURNAME = _NAME_STOPWORDS | _GENERIC_RETREAT_WORDS | {
 }
 
 
+# Everyday words that follow or precede a name in lowercase messages. Any other word there is read as part of a name.
+_NOT_A_NAME = _NOT_A_SURNAME | {
+    "a", "an", "it", "its", "it's", "she", "he", "they", "them", "him", "we", "i", "my", "me", "you", "your", "who", "what", "when",
+    "where", "which", "how", "why", "if", "then", "than", "also", "but", "not", "no", "yes", "now", "just", "still", "again",
+    "already", "about", "into", "onto", "over", "under", "before", "after", "until", "since", "via", "per", "re", "through",
+    "was", "were", "be", "been", "are", "am", "will", "would", "should", "could", "can", "cannot", "did", "does", "do", "done",
+    "had", "have", "having", "got", "get", "gets", "needs", "need", "wants", "want", "says", "said", "asked", "asks", "told", "tell",
+    "sent", "sends", "gave", "give", "made", "make", "put", "move", "moves", "remove", "delete", "cancel", "cancels", "book", "books",
+    "booked", "booking", "bookings", "pays", "pay", "owes", "owe", "sign", "signs", "arrives", "arrive", "arriving", "lands", "landing",
+    "flies", "flying", "leaves", "leaving", "comes", "coming", "goes", "going", "staying", "stays", "joins", "joining", "switched",
+    "moved", "changed", "updated", "confirms", "confirm", "called", "emailed", "texted", "wrote", "write", "log", "logged", "find",
+    "look", "see", "view", "give", "ask", "remind", "schedule", "reschedule", "follow", "up", "out", "off", "down", "back", "here",
+    "there", "full", "half", "deposit", "deposits", "total", "amount", "price", "refund", "refunded", "credit", "card", "check", "bank",
+    "transfer", "diet", "dietary", "allergy", "allergies", "allergic", "vegan", "vegetarian", "gluten", "health", "passport", "waivers",
+    "form", "forms", "phone", "number", "address", "birthday", "name", "profile", "account", "file", "record", "records", "details",
+    "info", "date", "dates", "day", "days", "week", "weeks", "month", "months", "year", "years", "morning", "afternoon", "evening",
+    "tonight", "yesterday", "late", "early", "soon", "asap", "status", "ready", "pending", "complete", "completed", "missing",
+    "mr", "mrs", "ms", "miss", "dr", "prof", "dear", "hi", "hello", "hey", "between", "both", "together", "sharing", "shares",
+    "share", "same", "other", "another", "each", "every", "some", "any", "one", "two", "three", "four", "five", "first", "second",
+    "last", "dollars", "dollar", "bucks", "grand", "thousand", "hundred", "pounds", "euros", "pesos", "plus", "minus", "less", "more",
+    "travelling", "traveling", "travel", "flights", "seat", "seats", "bed", "beds", "single", "double", "twin", "view", "please",
+    "thanks", "thank", "okay", "ok", "hold", "freeze", "clear", "clears", "approve", "approved", "reject", "rejected",
+}
+
+
+def _reads_as_name(word: str) -> bool:
+    lowered = word.lower()
+    if lowered in _NOT_A_NAME or lowered in _NAME_STOPWORDS or len(lowered) < 3:
+        return False
+    # Lowercase verbs and adverbs ("nora arrived", "nora finally") are not surnames.
+    return word[0].isupper() or not re.search(r"(?:ed|ing|ly)$", lowered)
+
+
+def _same_name(word: str, names: List[str]) -> bool:
+    return any(difflib.SequenceMatcher(None, word.lower(), name).ratio() >= 0.75 for name in names)
+
+
 def _another_surname_follows(first: str, parts: List[str], text: str) -> bool:
-    """True for "Nora Smith" when the guest on file is Nora Jones: same first name, somebody else."""
-    for match in re.finditer(rf"\b(?i:{re.escape(first)})\s+([A-Z][a-z]+)\b", text):
-        surname = match[1].lower()
-        if surname in _NOT_A_SURNAME:
-            continue
-        if not any(difflib.SequenceMatcher(None, surname, part).ratio() >= 0.75 for part in parts):
-            return True
-    return False
+    """True for "Nora Smith" or "nora smith" when the guest on file is Nora Jones: same first name, somebody else."""
+    return any(
+        _reads_as_name(match[1]) and not _same_name(match[1], parts)
+        for match in re.finditer(rf"\b(?i:{re.escape(first)})\s+([A-Za-z][a-z]+)\b", text)
+    )
+
+
+def _another_first_name_precedes(last: str, parts: List[str], text: str) -> bool:
+    """True for "Paula Jones" when the guest on file is Nora Jones: same surname, somebody else."""
+    return any(
+        _reads_as_name(match[1]) and not _same_name(match[1], parts)
+        for match in re.finditer(rf"\b([A-Za-z][a-z]+)\s+(?i:{re.escape(last)})\b", text)
+    )
+
+
+_NOT_A_PERSON = {"today", "tomorrow", "tonight", "yesterday", "guest", "client", "retreat", "everyone", "let", "that", "there", "here", "what", "who", "where"}
+
+
+def _names_somebody(text: str) -> bool:
+    """True when a message names a person, so an unknown name is never swapped for the guest open on screen."""
+    if any(m[1].lower() not in _NOT_A_PERSON and _reads_as_name(m[1]) for m in re.finditer(r"\b([A-Za-z][a-z]{2,})['’]s\b", text)):
+        return True
+    # Two capitalised name words in a row: "Bob Miller". One alone may be the start of a sentence or a place.
+    return any(_reads_as_name(m[1]) and _reads_as_name(m[2]) for m in re.finditer(r"\b([A-Z][a-z]+)\s+([A-Z][a-z]+)\b", text))
 
 
 def guest_name_score(full_name: Optional[str], email: Optional[str], text: str) -> float:
@@ -539,7 +594,7 @@ def guest_name_score(full_name: Optional[str], email: Optional[str], text: str) 
     if len(first) >= 3 and typed(first):
         return 0.0 if last and _another_surname_follows(first, parts[1:], folded) else 0.88
     if len(last) >= 4 and typed(last):
-        return 0.86
+        return 0.0 if _another_first_name_precedes(last, parts[:-1], folded) else 0.86
 
     best = 0.0
     for word in re.findall(r"[a-z][a-z\-]{2,}", q_norm):
@@ -603,8 +658,18 @@ def resolve_guest_candidates(
             tr = _pick_trip(trips_by_client.get(cl.id) or [])
             return {"status": "matched", "client": cl, "trip": tr, "candidates": [_client_candidate_dict(cl, tr, 1.0)]}
 
-    # 3. Phone digits match (>=7 digits, or explicit 4-digit suffix fallback)
-    if len(q_digits) >= 7:
+    # 3. Name & partial email scoring (Unicode/diacritic & curly-quote normalized)
+    scored: List[Tuple[float, CRMClient]] = []
+    for cl in clients:
+        best = guest_name_score(cl.full_name, cl.email, q_raw)
+        if best >= 0.68:
+            scored.append((best, cl))
+
+    # 4. Phone digits: a whole number, or the last four when the message says they are from a phone. A name typed in
+    # full wins, because digits in a message are usually a flight, an amount or a room.
+    if any(score >= NAMED_SCORE for score, _ in scored):
+        pass
+    elif len(q_digits) >= 7:
         phone_hits = [c for c in clients if len(_digits_only(c.phone)) >= 7 and q_digits[-7:] in _digits_only(c.phone)]
         if len(phone_hits) == 1:
             cl = phone_hits[0]
@@ -617,7 +682,7 @@ def resolve_guest_candidates(
                 "trip": None,
                 "candidates": [_client_candidate_dict(c, _pick_trip(trips_by_client.get(c.id) or []), 0.95) for c in phone_hits],
             }
-    else:
+    elif re.search(r"\b(?:phone|cell|mobile|number|ending|ends|guest\s+\d{4}|last\s+(?:4|four))\b|#", q_lower) and not _names_somebody(q_raw):
         four_digit_tokens = [
             d for d in re.findall(r"(?<![A-Za-z$])\b(\d{4})\b", q_raw)
             if not (2020 <= int(d) <= 2035)
@@ -637,14 +702,7 @@ def resolve_guest_candidates(
                     "candidates": [_client_candidate_dict(c, _pick_trip(trips_by_client.get(c.id) or []), 0.92) for c in phone_hits],
                 }
 
-    # 4. Name & partial email scoring (Unicode/diacritic & curly-quote normalized)
-    scored: List[Tuple[float, CRMClient]] = []
-    for cl in clients:
-        best = guest_name_score(cl.full_name, cl.email, q_raw)
-        if best >= 0.68:
-            scored.append((best, cl))
-
-    if not scored and guest_context:
+    if not scored and guest_context and not _names_somebody(q_raw):
         ctx_id = str(guest_context.get("client_id") or guest_context.get("id") or "").strip()
         if ctx_id:
             for cl in clients:
@@ -1146,12 +1204,14 @@ def _handle_create_trip(fields: Dict[str, Any], db: Session, admin: AdminPrincip
         if not client and not email and len(name.split()) == 1:
             client, _ = _find_client_and_trip({"client_name": name}, db)
 
-    live = [t for t in db.query(CRMTrip).filter(func.lower(CRMTrip.sanctuary_slug) == slug.lower()) if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES]
+    if email and not client and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return _failure(f"`{email}` is not an email address. Nothing was booked.")
+    live = [t for t in db.query(CRMTrip).filter(slug_equals(CRMTrip.sanctuary_slug, slug)) if holds_place(t.status)]
     if client and any(t.client_id == client.id for t in live):
         return _failure(f"{client.full_name} already has a booking for `{slug}`. Change that one instead.")
-    capacity = int(cohort.capacity_limit or 0) if cohort else 0
-    if capacity and len(live) >= capacity and not status.startswith("WAITLIST"):
-        return _failure(f"`{slug}` is full ({len(live)} of {capacity} places). Add {client.full_name if client else name} to the waitlist instead.")
+    waitlist = status.startswith("WAITLIST")
+    if waitlist and paid:
+        return _failure("A waitlisted guest cannot have paid yet. Book them, or leave the payment out.")
 
     res = create_crm_trip_record(
         CRMTripCreateRequest(
@@ -1164,13 +1224,15 @@ def _handle_create_trip(fields: Dict[str, Any], db: Session, admin: AdminPrincip
             room_tier=room_tier,
             total_investment=total,
             deposit_amount=deposit,
+            waitlist=waitlist,
         ),
         db=db,
         admin=admin,
     )
     trip = db.query(CRMTrip).filter(CRMTrip.id == res["id"]).first()
-    if status:
+    if status and status != trip.status:
         trip.status = status
+        refresh_spots(db, slug)
     if fields.get("assigned_host"):
         trip.created_by = _host_name(fields["assigned_host"])
     db.commit()
@@ -1217,7 +1279,7 @@ _ALLOWED_TRIP_STATUSES = {
 
 
 def _handle_update_trip(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
-    from backend.sidecar.routers.crm import _release_cohort_place
+    from backend.sidecar.routers.crm import _release_cohort_place, _require_place_for
 
     client, trip = _find_client_and_trip(fields, db)
     if client and not trip:  # The retreat named is where the guest is moving to, not where they are booked.
@@ -1244,6 +1306,9 @@ def _handle_update_trip(fields: Dict[str, Any], db: Session, admin: AdminPrincip
 
     changes: Dict[str, Any] = {"client_name": client.full_name, "trip_id": trip.id}
     old_dates, old_slug = trip.dates, trip.sanctuary_slug
+    moving = bool(slug) and slug.lower() != (old_slug or "").strip().lower()
+    for name in sorted({(s or "").strip().lower() for s in (old_slug, slug) if s}):
+        lock_cohort(db, name)
     if status and status != current:
         trip.status = status
         if status == "CANCELLED":
@@ -1280,6 +1345,12 @@ def _handle_update_trip(fields: Dict[str, Any], db: Session, admin: AdminPrincip
         blocks.append(fields["itinerary_block"])
         trip.itinerary_blocks = blocks
         changes["itinerary_blocks_count"] = len(blocks)
+    if holds_place(trip.status) and (moving or not holds_place(current)):
+        _require_place_for(db, trip, trip.status)
+        close_waitlist_entry(db, trip)
+    if moving:
+        refresh_spots(db, old_slug)
+    refresh_spots(db, trip.sanctuary_slug)
     if len(changes) == 2:
         return _failure(f"There was nothing to change on {client.full_name}'s trip.")
     tasks_moved = move_with_trip(db, trip, old_dates, old_slug)

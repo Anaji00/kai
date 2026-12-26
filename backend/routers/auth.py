@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.database import get_db
-from backend.dependencies.auth import client_ip, enforce_csrf, get_current_admin
+from backend.dependencies.auth import bearer_token, client_ip, enforce_csrf, get_current_admin
 from backend.models import OperatorUser, PortalSession
 from backend.services.auth_service import (
     ACCESS_COOKIE,
@@ -24,6 +24,7 @@ from backend.services.auth_service import (
     attempts_exceeded,
     burn_password_check,
     clear_attempts,
+    csrf_tokens_valid,
     create_operator_session,
     decode_token,
     ensure_bootstrap_operator,
@@ -52,8 +53,11 @@ class OperatorLoginRequest(BaseModel):
 
 
 def secure_cookies(request: Optional[Request] = None) -> bool:
-    if settings.ENVIRONMENT != "production":
+    if not settings.is_public_deployment:
         return False
+    if settings.on_vercel:
+        return True  # always HTTPS there, whatever the request's headers say
+    # Docker on this computer is served over plain HTTP, where browsers drop Secure cookies.
     if request is not None:
         proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
         if proto == "http":
@@ -88,9 +92,9 @@ def set_session_cookies(response: Response, tokens: IssuedTokens, request: Optio
     set_csrf_cookie(response, tokens.csrf_token, request)
 
 
-def clear_session_cookies(response: Response) -> None:
+def clear_session_cookies(response: Response, request: Optional[Request] = None) -> None:
     for name in (ACCESS_COOKIE, REFRESH_COOKIE, CSRF_COOKIE):
-        response.delete_cookie(name, path="/")
+        response.delete_cookie(name, path="/", secure=secure_cookies(request), httponly=name != CSRF_COOKIE, samesite="lax")
 
 
 def _principal_payload(principal: AdminPrincipal, csrf_token: Optional[str]) -> dict:
@@ -126,7 +130,8 @@ def operator_login(payload: OperatorLoginRequest, request: Request, response: Re
         record_attempt(db, ip_key)
         logger.error("Refused a sign-in with the default password published in the repository. Set ADMIN_PASSWORD.")
         raise HTTPException(status_code=401, detail=INVALID_LOGIN_MESSAGE)
-    if not user.is_active or not verify_password(payload.password, user.password_hash):
+    # The password is checked first either way, so a deactivated account answers as slowly as any other.
+    if not verify_password(payload.password, user.password_hash) or not user.is_active:
         register_failed_login(db, user)
         record_attempt(db, ip_key)
         raise HTTPException(status_code=401, detail=INVALID_LOGIN_MESSAGE)
@@ -170,7 +175,7 @@ def operator_refresh(request: Request, response: Response, db: Session = Depends
         tokens = rotate_refresh_token(db, refresh_token, client_ip(request), request.headers.get("user-agent"))
     except AuthError as exc:
         error = JSONResponse(status_code=401, content={"detail": str(exc)})
-        clear_session_cookies(error)
+        clear_session_cookies(error, request)
         return error
     set_session_cookies(response, tokens, request)
     user = db.query(OperatorUser).filter(OperatorUser.id == tokens.session.user_id).first()
@@ -184,28 +189,30 @@ def operator_logout(request: Request, response: Response, db: Session = Depends(
     refresh_token = request.cookies.get(REFRESH_COOKIE)
     if refresh_token:
         session = find_session_by_refresh_token(db, refresh_token)
-    access_token = request.cookies.get(ACCESS_COOKIE)
-    if not session and access_token:
+    bearer = bearer_token(request)
+    access_token = bearer or request.cookies.get(ACCESS_COOKIE)
+    if (bearer or not session) and access_token:
         try:
             claims = decode_token(access_token, "access")
             session = db.query(PortalSession).filter(PortalSession.session_id == claims.get("sid")).first()
         except AuthError:
             session = None
     if session:
-        enforce_csrf(request, session.session_id)
+        if not bearer:
+            enforce_csrf(request, session.session_id)
         revoke_session(db, session)
         user = db.query(OperatorUser).filter(OperatorUser.id == session.user_id).first()
         if user:
             record_audit(db, principal_for(user, session.session_id), "operator.logout", "portal_session", session.session_id)
-    clear_session_cookies(response)
+    clear_session_cookies(response, request)
     return {"success": True}
 
 
 @router.get("/me")
 def get_me(request: Request, response: Response, principal: AdminPrincipal = Depends(get_current_admin)):
-    """The signed-in operator. Reissues the CSRF cookie if the browser has lost it."""
+    """The signed-in operator. Reissues the CSRF cookie if it is missing or belongs to another session."""
     csrf_token = request.cookies.get(CSRF_COOKIE)
-    if not csrf_token:
+    if not csrf_tokens_valid(csrf_token, csrf_token, principal.session_id):
         csrf_token = generate_csrf_token(principal.session_id)
         set_csrf_cookie(response, csrf_token, request)
     return _principal_payload(principal, csrf_token)

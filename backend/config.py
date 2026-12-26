@@ -47,6 +47,14 @@ class Settings(BaseSettings):
         return self.ENVIRONMENT == "production" or os.getenv("VERCEL_ENV") == "production"
 
     @property
+    def on_vercel(self) -> bool:
+        return os.getenv("VERCEL") == "1"
+
+    def uses_published_secret(self, name: str) -> bool:
+        """True when a live site still has a secret that anyone can read in the repository."""
+        return self.is_public_deployment and (not getattr(self, name) or getattr(self, name) == _DEV_DEFAULT_SECRETS[name])
+
+    @property
     def demo_auth_allowed(self) -> bool:
         return self.ENABLE_DEMO_AUTH and not self.is_public_deployment
 
@@ -120,6 +128,8 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     REFRESH_SESSION_EXPIRE_DAYS: int = 7
     GUEST_MAGIC_LINK_EXPIRE_MINUTES: int = 15
+    # A private link is prepared for review before it is sent, so it needs longer than an emailed code. It works once.
+    GUEST_PRIVATE_LINK_EXPIRE_HOURS: int = 24
     GUEST_SESSION_EXPIRE_HOURS: int = 72
 
     model_config = SettingsConfigDict(

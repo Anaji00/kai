@@ -47,7 +47,7 @@ class GuestPrincipal:
 
 def client_ip(request: Request) -> Optional[str]:
     """Vercel sets x-real-ip itself; elsewhere uvicorn's --proxy-headers has already resolved the client."""
-    if settings.is_public_deployment and request.headers.get("x-vercel-id"):
+    if settings.on_vercel:  # never judged by a request header, which any caller can send
         real_ip = request.headers.get("x-real-ip")
         if real_ip:
             return real_ip
@@ -58,7 +58,7 @@ def _unauthorized(detail: str = "Authentication required.") -> HTTPException:
     return HTTPException(status_code=401, detail=detail, headers={"WWW-Authenticate": "Bearer"})
 
 
-def _bearer_token(request: Request) -> Optional[str]:
+def bearer_token(request: Request) -> Optional[str]:
     header = request.headers.get("authorization") or ""
     scheme, _, value = header.partition(" ")
     return value.strip() if scheme.lower() == "bearer" and value.strip() else None
@@ -74,7 +74,7 @@ def enforce_csrf(request: Request, session_id: str, cookie_name: str = CSRF_COOK
 
 def get_current_admin(request: Request, db: Session = Depends(get_db)) -> AdminPrincipal:
     """Requires a valid ADMIN token (cookie, or Bearer for API clients) tied to a live server-side session."""
-    bearer = _bearer_token(request)
+    bearer = bearer_token(request)
     token = bearer or request.cookies.get(ACCESS_COOKIE)
     if not token:
         raise _unauthorized()
@@ -89,7 +89,10 @@ def get_current_admin(request: Request, db: Session = Depends(get_db)) -> AdminP
     if not session_is_active(session):
         raise _unauthorized("Your session has ended. Please sign in again.")
     user = db.query(OperatorUser).filter(OperatorUser.id == claims["sub"]).first()
-    if not user or not user.is_active or user.token_version != claims.get("ver"):
+    if (
+        not user or not user.is_active or session.user_id != user.id
+        or user.token_version != claims.get("ver") or session.token_version != user.token_version
+    ):
         raise _unauthorized("Your session has ended. Please sign in again.")
 
     if not bearer:
@@ -107,7 +110,7 @@ def get_optional_admin(request: Request, db: Session = Depends(get_db)) -> Optio
 
 def get_optional_guest(request: Request, db: Session = Depends(get_db)) -> Optional[GuestPrincipal]:
     """Returns the signed-in guest, or None when there is no valid guest session."""
-    bearer = _bearer_token(request)
+    bearer = bearer_token(request)
     token = bearer or request.cookies.get(GUEST_COOKIE)
     if not token:
         return None
@@ -160,6 +163,8 @@ async def verify_webhook_signature(request: Request) -> bool:
     Requires X-KAI-Signature-256 = HMAC-SHA256(WEBHOOK_HMAC_SECRET, "<timestamp>.<raw body>") and an
     X-KAI-Timestamp within 300 seconds. The timestamp is signed, so an old capture can't be refreshed.
     """
+    if settings.uses_published_secret("WEBHOOK_HMAC_SECRET"):
+        raise HTTPException(status_code=503, detail="Webhooks are off until WEBHOOK_HMAC_SECRET is set.")
     signature = request.headers.get(WEBHOOK_SIGNATURE_HEADER)
     timestamp = request.headers.get(WEBHOOK_TIMESTAMP_HEADER)
     if not signature or not timestamp:

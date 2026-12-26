@@ -84,6 +84,8 @@ export interface AttendeeRow {
   flightDetails: string;
   dietaryNotes: string;
   healthNotes: string;
+  /** Only the allergy sentences of the health notes. Lists for hotels and kitchens use this, never healthNotes. */
+  allergyNotes: string;
   clinicalFlags?: string[];
   waiverStatus?: "Pending" | "Signed" | "Exempt";
   medicalClearance: string;
@@ -602,6 +604,7 @@ export default function AttendeeSpreadsheetTab({
         flightDetails: flightLabel(trip),
         dietaryNotes: guest?.dietary_requirements || trip.dietary_notes || "",
         healthNotes: guest?.health_notes || "",
+        allergyNotes: trip.allergy_notes || "",
         clinicalFlags: trip.clinical_flags || [],
         waiverStatus: waiver === "SIGNED" ? "Signed" : waiver === "EXEMPT" ? "Exempt" : "Pending",
         medicalClearance: medicalStatusLabel(guest?.medical_clearance_status),
@@ -729,7 +732,7 @@ export default function AttendeeSpreadsheetTab({
         dates: quickCohort.dates,
         room_tier: quickRoom,
         total_investment: total,
-        ...(paid > 0 ? { deposit_amount: paid, deposit_paid: true } : {}),
+        ...(paid > 0 ? { initial_amount_paid: paid } : {}),
       });
       return `Added ${quickName.trim()} as ${paid > 0 ? "a paid booking" : "a proposal, with nothing paid yet"}`;
     });
@@ -1133,7 +1136,7 @@ export default function AttendeeSpreadsheetTab({
                         companionName: r.companionName,
                         checkIn: r.checkInDate,
                         flightDetails: r.flightDetails || "Not on file",
-                        dietaryNotes: careNotes(r.dietaryNotes, r.healthNotes) || DIET_UNKNOWN,
+                        dietaryNotes: careNotes(r.dietaryNotes, r.allergyNotes) || DIET_UNKNOWN,
                         waiverStatus: r.waiverStatus,
                         readinessScore: r.readinessScore,
                       })),
@@ -1156,7 +1159,7 @@ export default function AttendeeSpreadsheetTab({
                       guests: travellingRows.map((r) => ({
                         guest_name: r.name,
                         room_tier: r.roomTier,
-                        dietary_notes: careNotes(r.dietaryNotes, r.healthNotes) || DIET_UNKNOWN,
+                        dietary_notes: careNotes(r.dietaryNotes, r.allergyNotes) || DIET_UNKNOWN,
                         clinical_flags: [
                           ...(r.clinicalFlags || []).filter((flag) => !flag.startsWith("MEDICAL_")),
                           ...(hasDietAlert(r) ? ["SPECIAL_DIET"] : []),

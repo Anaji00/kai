@@ -226,7 +226,7 @@ def test_whatsapp_mobile_dispatch():
     assert res_list.status_code == 200
     intakes = res_list.json()
     assert len(intakes) > 0
-    target_intake = intakes[0]
+    target_intake = next(i for i in intakes if i["status"] == "PENDING_APPROVAL")  # a second approval is not sent again
     intake_id = target_intake["id"]
 
     # 2. Simulate GET_CARD

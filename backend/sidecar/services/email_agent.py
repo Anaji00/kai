@@ -6,6 +6,7 @@ from typing import Dict, Any
 from sqlalchemy.orm import Session
 from backend.sidecar.models import StagedEmail, StagingIntake
 from backend.models import ActionDraft
+from backend.sidecar.services.clinical_governance_engine import attach_clinical_evaluation
 from backend.sidecar.services.thesis_rag import generate_pre_call_thesis
 
 logger = logging.getLogger("kai_email_agent")
@@ -214,7 +215,8 @@ def parse_and_stage_email(
     db.refresh(staged_email)
 
     # Also stage in ActionDraft review queue with specialized routing type
-    draft_type = "flight_coordination" if intent == "FLIGHT_TRANSFER_UPDATE" else "email_reply"
+    # A note for staff, never an email: approving an email_reply would send this internal text to the guest.
+    draft_type = "flight_coordination" if intent == "FLIGHT_TRANSFER_UPDATE" else "inbound_message_review"
     # Channel capability check: ensure INBOUND_EMAIL is authorized to stage this action
     assert_channel_capability(IngestionChannel.INBOUND_EMAIL, draft_type)
 
@@ -236,6 +238,7 @@ def parse_and_stage_email(
         clinical_profile = {
             "health_notes": "Inbound email inquiry parsed by AI agent.",
             "intentions": cleaned_body[:250],
+            "medical_history": cleaned_body[:5000],  # the whole message, so all of it is screened
             "movement_experience": "Inquiry Stage"
         }
         thesis = generate_pre_call_thesis(
@@ -244,6 +247,7 @@ def parse_and_stage_email(
             room_tier="Private Villa Sanctuary",
             clinical_profile=clinical_profile
         )
+        thesis, _ = attach_clinical_evaluation(thesis, entities["extracted_name"], sanctuary_slug or "", clinical_profile)
         linked_intake = StagingIntake(
             source_ref=f"EMAIL-{staged_email.id[:6].upper()}",
             client_name=entities["extracted_name"],

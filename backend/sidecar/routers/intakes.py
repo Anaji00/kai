@@ -9,8 +9,8 @@ import re
 
 from backend.config import settings
 from backend.database import get_db
-from backend.sidecar.models import StagingIntake
-from backend.models import ActionDraft
+from backend.sidecar.models import CRMTrip, StagingIntake
+from backend.models import ActionDraft, SanctuaryCohort
 from backend.sidecar.schemas import (
     StagingIntakeBase,
     StagingIntakeResponse,
@@ -27,7 +27,10 @@ from backend.sidecar.services.thesis_rag import (
     generate_llm_suggested_plan,
     seed_sanctuary_knowledge,
 )
+from backend.sidecar.services.clinical_governance_engine import clinical_hold_conflict, screen_intake
 from backend.sidecar.services.crm_client import crm_client
+from backend.sidecar.services.cohort_capacity import CLOSED_COHORT_STATUSES, DEFAULT_CAPACITY, holds_place, occupied_places
+from backend.sidecar.services.crm_ledger import serialized, slug_equals
 from backend.sidecar.services.voice_transcriber import extract_entities_from_transcript
 from backend.sidecar.services.llm_service import transcribe_audio, LLMServiceError
 from backend.dependencies.auth import get_current_admin
@@ -250,8 +253,7 @@ def stage_intake_from_voice_memo(
             f"Automated Voice-to-Record Flight & Transfer Task for {extracted['client_name']}\n"
             f"Sanctuary: {extracted['sanctuary_slug']}\n"
             f"Departure Airport: {extracted['flight_request'].get('departure_airport', 'IAH')}\n"
-            f"Room Suite: {extracted['room_tier']}\n"
-            f"Dietary / Clinical Kitchen Brief: {extracted['wellness_profile'].get('nutrition_preferences', '')}"
+            f"Room Suite: {extracted['room_tier']}"
         ),
         status="pending_review"
     )
@@ -292,48 +294,26 @@ def list_staged_intakes(
 @router.get("/telemetry/cohorts", response_model=List[SanctuaryCohortStatus])
 def get_cohort_capacities(db: Session = Depends(get_db)):
     """
-    Returns visual cohort telemetry enforcing the 12–14 guest maximum capacity.
+    Places taken and left in each retreat that is still taking guests, by the same count the CRM and the public site use.
     """
-    sanctuaries = [
-        {"slug": "cozumel-2027", "title": "Cozumel • Dreams Cape Cozumel (Next Retreat)", "dates": "Apr 1–5, 2027", "limit": 14},
-        {"slug": "puerto-vallarta-2027", "title": "Puerto Vallarta • Marival Armony (Coming Soon)", "dates": "Fall 2027", "limit": 14},
-        {"slug": "nosara", "title": "Nosara Costa Rica Blue Zone Sanctuary", "dates": "Coming Soon • 2027", "limit": 14},
-        {"slug": "amalfi", "title": "Amalfi Coast Cliffside Stillness Retreat", "dates": "Coming Soon • 2027", "limit": 12},
-        {"slug": "bali", "title": "Bali Sacred Water & Jungle Sanctuary", "dates": "Coming Soon • 2027", "limit": 14},
-        {"slug": "riviera-maya", "title": "Riviera Maya Coastal Grounding Sanctuary", "dates": "Coming Soon • TBA", "limit": 12},
-    ]
-
     results = []
-    for s in sanctuaries:
-        staged_count = db.query(StagingIntake.id).filter(
-            StagingIntake.sanctuary_slug == s["slug"],
-            StagingIntake.status == "PENDING_APPROVAL"
-        ).count()
-        crm_confirmed = db.query(StagingIntake.id).filter(
-            StagingIntake.sanctuary_slug == s["slug"],
-            StagingIntake.status.in_(["APPROVED", "CONFIRMED_IN_CRM"])
-        ).count()
-
-        total_booked = staged_count + crm_confirmed
-        remaining = max(0, s["limit"] - total_booked)
-
-        status = "OPEN"
-        if remaining == 0:
-            status = "FULL"
-        elif remaining <= 3:
-            status = "NEAR_CAPACITY"
-
+    for cohort in db.query(SanctuaryCohort).order_by(SanctuaryCohort.id).all():
+        if (cohort.status or "").strip().upper() in CLOSED_COHORT_STATUSES:
+            continue
+        limit = int(cohort.capacity_limit or DEFAULT_CAPACITY)
+        taken = occupied_places(db, cohort.slug)
+        trips = sum(holds_place(t) for (t,) in db.query(CRMTrip.status).filter(slug_equals(CRMTrip.sanctuary_slug, cohort.slug)))
+        remaining = max(0, limit - taken)
         results.append(SanctuaryCohortStatus(
-            slug=s["slug"],
-            title=s["title"],
-            dates=s["dates"],
-            capacity_limit=s["limit"],
-            staged_count=staged_count,
-            crm_confirmed_count=crm_confirmed,
+            slug=cohort.slug,
+            title=cohort.destination.split(",")[0],
+            dates=cohort.dates,
+            capacity_limit=limit,
+            staged_count=taken - trips,
+            crm_confirmed_count=trips,
             remaining_spots=remaining,
-            status=status
+            status="FULL" if remaining == 0 else "NEAR_CAPACITY" if remaining <= 3 else "OPEN",
         ))
-
     return results
 
 
@@ -496,7 +476,8 @@ def get_staged_intake(intake_id: str, db: Session = Depends(get_db)):
 def update_staged_intake(
     intake_id: str,
     payload: StagingIntakeUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    operator: AdminPrincipal = Depends(get_current_admin)
 ):
     """
     Operator updates client details, room tiers, or clinical profile
@@ -505,6 +486,8 @@ def update_staged_intake(
     intake = db.query(StagingIntake).filter(StagingIntake.id == intake_id).first()
     if not intake:
         raise HTTPException(status_code=404, detail="Staged intake not found")
+    if payload.status is not None and payload.status != intake.status and intake.crm_trip_id:
+        raise HTTPException(status_code=409, detail="This guest is already in the CRM. Change their booking there.")
 
     if payload.client_name is not None:
         intake.client_name = payload.client_name
@@ -524,10 +507,14 @@ def update_staged_intake(
         intake.clinical_profile = payload.clinical_profile
     if payload.flight_request is not None:
         intake.flight_request = payload.flight_request
-    if payload.consultation_thesis is not None:
-        intake.consultation_thesis = payload.consultation_thesis
     if payload.status is not None:
         intake.status = payload.status
+    if payload.clinical_profile is not None or payload.wellness_profile is not None:
+        screen_intake(intake)
+    # Field names only: the audit trail must not hold health details.
+    record_audit(db, operator, "intake.updated", "staging_intake", intake.id, {
+        "fields": sorted(payload.model_dump(exclude_none=True)),
+    }, commit=False)
 
     db.commit()
     db.refresh(intake)
@@ -561,7 +548,7 @@ def generate_intake_thesis(
         flight_request=intake.flight_request
     )
 
-    intake.consultation_thesis = thesis
+    screen_intake(intake, thesis)
     db.commit()
     db.refresh(intake)
     return intake
@@ -571,83 +558,92 @@ def generate_intake_thesis(
 def commit_intake_to_crm(
     intake_id: str,
     payload: CrmCommitRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
 ):
     """
     1-Click Operator Authorization to commit into KAI Sanctuary CRM.
     MANDATORY GOVERNANCE: ZERO DIRECT AUTONOMOUS WRITES.
     Only executed upon explicit human operator review.
     """
-    intake = db.query(StagingIntake).filter(StagingIntake.id == intake_id).first()
-    if not intake:
-        raise HTTPException(status_code=404, detail="Staged intake not found")
+    # One commit at a time per intake: a second click waits, then finds the trip the first one made.
+    with serialized(db, f"intake:{intake_id}"):
+        intake = db.query(StagingIntake).filter(StagingIntake.id == intake_id).populate_existing().with_for_update().first()
+        if not intake:
+            raise HTTPException(status_code=404, detail="Staged intake not found")
 
-    # Idempotency Guard: Repeated clicks on 1-Click CRM Commit must not duplicate CRMTrip rows
-    if intake.status == "CONFIRMED_IN_CRM" and intake.crm_trip_id and intake.crm_contact_id:
+        # Idempotency Guard: Repeated clicks on 1-Click CRM Commit must not duplicate CRMTrip rows
+        if intake.status == "CONFIRMED_IN_CRM" and intake.crm_trip_id and intake.crm_contact_id:
+            return CrmCommitResponse(
+                success=True,
+                message="Intake was already committed to KAI Sanctuary CRM (idempotent replay).",
+                intake_id=intake.id,
+                crm_contact_id=intake.crm_contact_id,
+                crm_trip_id=intake.crm_trip_id,
+                applied_tags=["KAI_GUEST", "COHORT_2026_2027"],
+                status="CONFIRMED_IN_CRM",
+                synced_at=intake.synced_at or datetime.now(timezone.utc),
+            )
+
+        if intake.status == "WAITLIST" and intake.crm_trip_id:
+            raise HTTPException(status_code=409, detail=f"{intake.client_name} is on the waitlist. Use Promote from Waitlist when a place opens.")
+
+        # If thesis wasn't generated yet, generate now
+        if not intake.consultation_thesis:
+            intake.consultation_thesis = generate_pre_call_thesis(
+                client_name=intake.client_name,
+                sanctuary_slug=intake.sanctuary_slug,
+                room_tier=payload.override_room_tier or intake.room_tier,
+                clinical_profile=intake.clinical_profile or {},
+                flight_request=intake.flight_request
+            )
+
+        hold = screen_intake(intake)
+        if hold:
+            db.commit()  # Keep the fresh screening result, so the hold also shows on the intake.
+            raise HTTPException(status_code=409, detail=clinical_hold_conflict(hold))
+
+        room_tier = payload.override_room_tier or intake.room_tier
+
+        # Commit to Sanctuary CRM via native CRM client
+        sync_result = crm_client.sync_intake_to_crm(
+            intake_id=intake.id,
+            client_name=intake.client_name,
+            email=intake.email,
+            phone=intake.phone,
+            sanctuary_slug=intake.sanctuary_slug,
+            room_tier=room_tier,
+            clinical_profile=intake.clinical_profile or {},
+            consultation_thesis=intake.consultation_thesis,
+            flight_request=intake.flight_request,
+            operator_name=admin.full_name,
+            db=db,
+        )
+
+        # Update staging intake status to CONFIRMED_IN_CRM
+        intake.status = "CONFIRMED_IN_CRM"
+        intake.reviewed_by = admin.full_name
+        intake.crm_contact_id = sync_result["crm_contact_id"]
+        intake.crm_trip_id = sync_result["crm_trip_id"]
+        intake.synced_at = datetime.now(timezone.utc)
+        if payload.override_room_tier:
+            intake.room_tier = payload.override_room_tier
+
+        record_audit(db, admin, action="COMMIT_INTAKE", entity_type="staging_intakes", entity_id=str(intake.id),
+                     details={"crm_trip_id": intake.crm_trip_id}, commit=False)
+        db.commit()
+        db.refresh(intake)
+
         return CrmCommitResponse(
             success=True,
-            message="Intake was already committed to KAI Sanctuary CRM (idempotent replay).",
+            message="Successfully authorized and committed intake into KAI Sanctuary CRM with clinical tags.",
             intake_id=intake.id,
-            crm_contact_id=intake.crm_contact_id,
-            crm_trip_id=intake.crm_trip_id,
-            applied_tags=["KAI_GUEST", "COHORT_2026_2027"],
+            crm_contact_id=sync_result["crm_contact_id"],
+            crm_trip_id=sync_result["crm_trip_id"],
+            applied_tags=sync_result["applied_tags"],
             status="CONFIRMED_IN_CRM",
-            synced_at=intake.synced_at or datetime.now(timezone.utc),
+            synced_at=intake.synced_at
         )
-
-    from backend.sidecar.services.clinical_governance_engine import active_clinical_hold, clinical_hold_conflict
-    hold = active_clinical_hold(intake.consultation_thesis)
-    if hold:
-        raise HTTPException(status_code=409, detail=clinical_hold_conflict(hold))
-
-    # If thesis wasn't generated yet, generate now
-    if not intake.consultation_thesis:
-        intake.consultation_thesis = generate_pre_call_thesis(
-            client_name=intake.client_name,
-            sanctuary_slug=intake.sanctuary_slug,
-            room_tier=payload.override_room_tier or intake.room_tier,
-            clinical_profile=intake.clinical_profile or {},
-            flight_request=intake.flight_request
-        )
-
-    room_tier = payload.override_room_tier or intake.room_tier
-
-    # Commit to Sanctuary CRM via native CRM client
-    sync_result = crm_client.sync_intake_to_crm(
-        intake_id=intake.id,
-        client_name=intake.client_name,
-        email=intake.email,
-        phone=intake.phone,
-        sanctuary_slug=intake.sanctuary_slug,
-        room_tier=room_tier,
-        clinical_profile=intake.clinical_profile or {},
-        consultation_thesis=intake.consultation_thesis,
-        flight_request=intake.flight_request,
-        operator_name=payload.operator_name
-    )
-
-    # Update staging intake status to CONFIRMED_IN_CRM
-    intake.status = "CONFIRMED_IN_CRM"
-    intake.reviewed_by = payload.operator_name
-    intake.crm_contact_id = sync_result["crm_contact_id"]
-    intake.crm_trip_id = sync_result["crm_trip_id"]
-    intake.synced_at = datetime.now(timezone.utc)
-    if payload.override_room_tier:
-        intake.room_tier = payload.override_room_tier
-
-    db.commit()
-    db.refresh(intake)
-
-    return CrmCommitResponse(
-        success=True,
-        message="Successfully authorized and committed intake into KAI Sanctuary CRM with clinical tags.",
-        intake_id=intake.id,
-        crm_contact_id=sync_result["crm_contact_id"],
-        crm_trip_id=sync_result["crm_trip_id"],
-        applied_tags=sync_result["applied_tags"],
-        status="CONFIRMED_IN_CRM",
-        synced_at=intake.synced_at
-    )
 
 
 
@@ -666,8 +662,7 @@ def override_clinical_hold(
     intake = db.query(StagingIntake).filter(StagingIntake.id == intake_id).first()
     if not intake:
         raise HTTPException(status_code=404, detail="Intake not found")
-    from backend.sidecar.services.clinical_governance_engine import active_clinical_hold
-    evaluation = active_clinical_hold(intake.consultation_thesis)
+    evaluation = screen_intake(intake)  # The clearance is recorded against what the guest says now.
     if not evaluation:
         raise HTTPException(status_code=409, detail="This intake has no active clinical hold.")
 
@@ -724,14 +719,7 @@ def generate_staff_retreat_plan(
         flight_request=intake.flight_request
     )
     thesis["llm_suggested_plan"] = suggested_plan
-    from backend.sidecar.services.clinical_governance_engine import attach_clinical_evaluation
-    thesis, _ = attach_clinical_evaluation(
-        thesis, intake.client_name, intake.sanctuary_slug or "", clin, intake.wellness_profile,
-    )
-    prior_override = (intake.consultation_thesis or {}).get("clinical_hold_override")
-    if prior_override:
-        thesis["clinical_hold_override"] = prior_override
-    intake.consultation_thesis = thesis
+    screen_intake(intake, thesis)
     db.commit()
     db.refresh(intake)
 
@@ -741,5 +729,5 @@ def generate_staff_retreat_plan(
         "source_ref": intake.source_ref,
         "client_name": intake.client_name,
         "suggested_plan": suggested_plan,
-        "consultation_thesis": thesis,
+        "consultation_thesis": intake.consultation_thesis,
     }

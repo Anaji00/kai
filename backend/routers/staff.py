@@ -5,7 +5,7 @@ import secrets
 from datetime import timedelta
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -14,6 +14,7 @@ from backend.config import settings
 from backend.database import get_db
 from backend.dependencies.auth import client_ip, get_current_admin
 from backend.models import OperatorUser, PasswordResetToken, PortalSession
+from backend.routers.auth import clear_session_cookies
 from backend.services.auth_service import (
     AdminPrincipal,
     as_utc,
@@ -97,7 +98,7 @@ def _deliver(email: str, subject: str, html_body: str, log_detail: str) -> bool:
         except httpx.HTTPError as exc:
             logger.error(f"Staff email delivery failed: {exc}")
         return False
-    if settings.ENVIRONMENT != "production":
+    if not settings.is_public_deployment:
         logger.info(f"[Development] Staff email for {email}: {log_detail}")
         return True
     logger.error("No email transport configured; staff email was not delivered.")
@@ -169,7 +170,7 @@ def request_password_reset(
 
 @router.post("/operator/password-reset/confirm")
 def confirm_password_reset(
-    payload: ResetConfirm, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)
+    payload: ResetConfirm, request: Request, response: Response, background: BackgroundTasks, db: Session = Depends(get_db)
 ):
     ip_key = f"password-reset-confirm-ip:{client_ip(request)}"
     if attempts_exceeded(db, ip_key, MAX_RESET_CONFIRMS_PER_IP):
@@ -185,6 +186,8 @@ def confirm_password_reset(
         raise HTTPException(status_code=400, detail=INVALID_LINK_MESSAGE)
     if payload.password.strip().lower() == user.email:
         raise HTTPException(status_code=422, detail="Your password can't be your email address.")
+    if settings.is_published_password(payload.password):
+        raise HTTPException(status_code=422, detail="That password is published with this software. Choose another one.")
 
     password_hash = hash_password(payload.password)
     # Conditional update, so two simultaneous submissions can't both use one link.
@@ -201,6 +204,7 @@ def confirm_password_reset(
     end_all_sessions(db, user)
     db.commit()
     record_audit(db, principal_for(user), "operator.password_set", "operator_user", user.id, {"via": row.purpose})
+    clear_session_cookies(response, request)
     background.add_task(send_password_changed_email, user.email, user.full_name)
     return {"success": True}
 

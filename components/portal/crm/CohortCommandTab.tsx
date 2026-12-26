@@ -21,6 +21,7 @@ import {
   scheduleBodyworkSession,
   executeCopilotCrmAction,
   createCrmCohort,
+  updateCrmCohort,
   promoteWaitlistGuest,
   fetchRoommateMatches,
   pairCohortRoommates,
@@ -44,6 +45,7 @@ const FALLBACK_COHORTS = RETREATS.map((r) => ({
   title: r.title,
   dates: r.dates,
   capacity: r.spotsTotal || 14,
+  taken: null as number | null,
   location: `${r.destination}, ${r.country}`,
   defaultDate: r.startDate || "",
   resort_name: r.locationDetails || r.destination,
@@ -71,6 +73,7 @@ export default function CohortCommandTab({
         title: c.title,
         dates: c.dates,
         capacity: c.capacity_limit || 14,
+        taken: c.places_taken,
         location: `${c.destination}, ${c.country}${c.gateway_airport ? ` (${c.gateway_airport})` : ""}`,
         // The first day this retreat's bookings start on.
         defaultDate: trips.find((t) => sameSlug(t.sanctuary_slug, c.slug) && t.starts_on)?.starts_on || "",
@@ -105,6 +108,9 @@ export default function CohortCommandTab({
   const [newCohortPrice, setNewCohortPrice] = useState("$2,650");
   const [newCohortSupplierCutoff, setNewCohortSupplierCutoff] = useState("");
   const [newCohortRoomingCutoff, setNewCohortRoomingCutoff] = useState("");
+
+  // The new size typed for the open retreat, or null while the form is closed
+  const [capacityInput, setCapacityInput] = useState<string | null>(null);
 
   // Solo Roommate Matcher State
   const [soloGuests, setSoloGuests] = useState<RoommateSoloGuest[]>([]);
@@ -142,14 +148,16 @@ export default function CohortCommandTab({
   const unlinkedTrips = trips.filter(
     (t) => holdsPlace(t.status) && !cohortCards.some((c) => sameSlug(t.sanctuary_slug, c.slug))
   );
-  /** Diet, plus the health notes when the allergy is written there. Other health notes stay out of resort lists. */
-  const dietFor = (trip: CRMTripItem): string => {
-    const hasAllergy = (trip.clinical_flags || []).some((flag) => /ANAPHYLAXIS|ALLERGY/.test(flag));
-    const health = hasAllergy ? clients.find((c) => c.id === trip.client_id)?.health_notes : null;
-    return careNotes(trip.dietary_notes, health) || DIET_UNKNOWN;
-  };
+  /** Diet, plus any allergy written in the health notes. Other health notes stay out of resort lists. */
+  const dietFor = (trip: CRMTripItem): string => careNotes(trip.dietary_notes, trip.allergy_notes) || DIET_UNKNOWN;
   const currentCohortMeta =
     cohortCards.find((c) => c.slug === selectedSlug) || cohortCards[0] || FALLBACK_COHORTS[0];
+
+  // Website bookings without a trip hold a place too, so this can be more than the guests listed below.
+  const placesTaken = currentCohortMeta.taken ?? cohortTrips.length;
+  const placesOpen = Math.max(0, currentCohortMeta.capacity - placesTaken);
+  const newCapacity = Number(capacityInput);
+  const capacityIsValid = Number.isInteger(newCapacity) && newCapacity >= 1 && newCapacity <= 200;
 
   useEffect(() => {
     fetchRoommateMatches(selectedSlug)
@@ -186,6 +194,7 @@ export default function CohortCommandTab({
       });
       onNotify(`Created new retreat cohort "${res.cohort.title}" (${res.cohort.slug}).`);
       setSelectedSlug(res.cohort.slug);
+      setCapacityInput(null);
       setShowNewCohortModal(false);
       setNewCohortTitle("");
       setNewCohortSlug("");
@@ -196,6 +205,22 @@ export default function CohortCommandTab({
       onRefresh();
     } catch (err) {
       onNotify(`Notice: ${err instanceof Error ? err.message : "Could not create cohort"}`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveCapacity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!capacityIsValid) return;
+    setBusyAction("save_capacity");
+    try {
+      const { cohort } = await updateCrmCohort(selectedSlug, { capacity_limit: newCapacity });
+      onNotify(`${cohort.title} now takes ${cohort.capacity_limit} guests (${cohort.spots_remaining} open).`);
+      setCapacityInput(null);
+      onCohortsChanged?.();
+    } catch (err) {
+      onNotify(`Notice: ${err instanceof Error ? err.message : "The capacity was not changed"}`);
     } finally {
       setBusyAction(null);
     }
@@ -529,14 +554,17 @@ export default function CohortCommandTab({
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
         {cohortCards.map((cohort) => {
-          const count = tripsIn(cohort.slug).filter((t) => holdsPlace(t.status)).length;
+          const count = cohort.taken ?? tripsIn(cohort.slug).filter((t) => holdsPlace(t.status)).length;
           const pct = Math.min(100, Math.round((count / cohort.capacity) * 100));
           const isSelected = selectedSlug === cohort.slug;
 
           return (
             <button
               key={cohort.slug}
-              onClick={() => setSelectedSlug(cohort.slug)}
+              onClick={() => {
+                setSelectedSlug(cohort.slug);
+                setCapacityInput(null);
+              }}
               className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
                 isSelected
                   ? "bg-[#2D3E35] text-[#FAF7F2] border-[#2D3E35] shadow-md ring-2 ring-[#C07D63]/30"
@@ -546,7 +574,7 @@ export default function CohortCommandTab({
               <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider opacity-80">
                 <span className="font-semibold">{cohort.slug}</span>
                 <span className="px-1.5 py-0.5 rounded bg-black/10 font-bold">
-                  {count} / {cohort.capacity} Guests
+                  {count} / {cohort.capacity} Places
                 </span>
               </div>
               <div className="font-serif font-bold text-sm mt-1.5 line-clamp-1">{cohort.title}</div>
@@ -593,8 +621,61 @@ export default function CohortCommandTab({
             </div>
             <p className="text-xs text-[#5C6B5E] mt-1">
               {currentCohortMeta.location} &middot; {currentCohortMeta.dates} &middot;{" "}
-              <strong>{cohortTrips.length}</strong> Registered Guests ({currentCohortMeta.capacity} Max)
+              <strong>{cohortTrips.length}</strong> Registered Guests &middot; {placesTaken} of{" "}
+              {currentCohortMeta.capacity} places taken
+              {placesTaken > cohortTrips.length &&
+                ` (${placesTaken - cohortTrips.length} by website bookings without a trip)`}
+              {cohorts.length > 0 && capacityInput === null && (
+                <button
+                  type="button"
+                  onClick={() => setCapacityInput(String(currentCohortMeta.capacity))}
+                  className="ml-2 underline font-semibold text-[#2D3E35] cursor-pointer"
+                >
+                  Change capacity
+                </button>
+              )}
             </p>
+            {capacityInput !== null && (
+              <form onSubmit={handleSaveCapacity} className="mt-2 space-y-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="cohort-capacity" className="font-semibold text-[#2D3E35]">
+                    Guests this retreat can take
+                  </label>
+                  <input
+                    id="cohort-capacity"
+                    type="number"
+                    min={1}
+                    max={200}
+                    required
+                    autoFocus
+                    value={capacityInput}
+                    onChange={(e) => setCapacityInput(e.target.value)}
+                    className="w-20 px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!capacityIsValid || newCapacity === currentCohortMeta.capacity || busyAction !== null}
+                    className="px-3 py-1.5 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {busyAction === "save_capacity" ? "Saving..." : "Save"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCapacityInput(null)}
+                    className="px-3 py-1.5 rounded-lg border border-[#E5DDD0] text-[#5C6B5E] font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                {capacityIsValid && newCapacity < placesTaken && (
+                  <p className="text-amber-800">
+                    {placesTaken} places are already taken. Nobody loses theirs, but no one can be added until fewer than{" "}
+                    {newCapacity} are taken.
+                  </p>
+                )}
+                <p className="text-[#5C6B5E]">The website shows the new number within a minute or two.</p>
+              </form>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {soloGuests.length > 0 && (
@@ -659,7 +740,7 @@ export default function CohortCommandTab({
                 <span>Waitlist Queue ({waitlistTrips.length})</span>
               </div>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white border border-[#E5DDD0] text-[#5C6B5E]">
-                {Math.max(0, currentCohortMeta.capacity - cohortTrips.length)} Spot(s) Open
+                {placesOpen} Spot(s) Open
               </span>
             </div>
             <div className="space-y-2">
@@ -676,7 +757,7 @@ export default function CohortCommandTab({
                   </div>
                   <button
                     type="button"
-                    disabled={busyAction !== null || cohortTrips.length >= currentCohortMeta.capacity}
+                    disabled={busyAction !== null || placesOpen === 0}
                     onClick={() => handlePromoteWaitlist(wt.id)}
                     className="px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer shrink-0"
                   >

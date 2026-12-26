@@ -28,6 +28,7 @@ interface BillingFolioPrintData {
   trip_id: string;
   guest_name: string;
   destination: string;
+  trip_status: string;
   currency: string;
   total_investment: number;
   total_paid: number;
@@ -285,6 +286,10 @@ export function printCohortManifest(data: CohortPrintData): void {
 }
 
 export function printBillingFolio(data: BillingFolioPrintData): void {
+  // A cancelled, frozen or postponed trip also owes nothing, which is not the same as being paid.
+  const isStopped = /^CANCELLED|^MEDICAL_FREEZE$|^FORCE_MAJEURE_POSTPONED$/.test(data.trip_status);
+  const isPaid = !isStopped && data.remaining_balance <= 0;
+  const badge = isStopped ? data.trip_status.replaceAll("_", " ") : isPaid ? "PAID IN FULL" : "BALANCE OUTSTANDING";
   const safeTransactions = Array.isArray(data.transactions) ? data.transactions : [];
   const txRows =
     safeTransactions.length > 0
@@ -312,8 +317,8 @@ export function printBillingFolio(data: BillingFolioPrintData): void {
         </div>
       </div>
       <div style="text-align: right;">
-        <span class="badge ${data.remaining_balance <= 0 ? "badge-success" : ""}">
-          ${data.remaining_balance <= 0 ? "PAID IN FULL" : "BALANCE OUTSTANDING"}
+        <span class="badge ${isPaid ? "badge-success" : isStopped ? "badge-alert" : ""}">
+          ${escHtml(badge)}
         </span>
         <p style="font-size: 11px; margin-top: 4px; color: #5C6B5E;">Trip ID: <code>${escHtml(data.trip_id)}</code></p>
       </div>

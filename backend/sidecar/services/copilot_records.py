@@ -41,7 +41,12 @@ from backend.sidecar.services.copilot_toolkit import (
     normalize_voice_transcript,
     resolve_cohort_slug,
 )
+from backend.sidecar.services.cohort_capacity import refresh_spots
 from backend.sidecar.services.crm_ledger import (
+    FROZEN_TRIP_STATUSES,
+    ledger_history,
+    load_trip_for_update,
+    serialized,
     CANCELLED_STATUSES,
     EXPECTED_COMMISSION_PCT,
     compute_trip_paid,
@@ -54,7 +59,7 @@ from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
 from backend.sidecar.services.task_templates import remove_from_trip
 
 EMAIL_PATTERN = r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
-_FROZEN_OR_CLOSED = CANCELLED_STATUSES | {"MEDICAL_FREEZE", "COMPLETED"}
+_FROZEN_OR_CLOSED = FROZEN_TRIP_STATUSES | {"COMPLETED"}
 
 Fields = Dict[str, Any]
 Result = Dict[str, Any]
@@ -328,16 +333,15 @@ def _correct_paid_total(trip: Any, client: Any, raw: Any, db: Session, admin: Ad
     paid, error = _money(raw, "total paid", allow_zero=True)
     if error or paid is None:
         return error or _failure("Enter the total paid.")
+    if (trip.status or "").upper() in FROZEN_TRIP_STATUSES:
+        return _failure(f"{client.full_name}'s trip is {trip.status.replace('_', ' ').lower()}, so its payments cannot change here.")
     total = round(float(trip.total_investment or 0), 2)
     if paid > total:
         return _failure(f"${paid:,.2f} is more than the ${total:,.2f} price. Change the price first, or record the extra as a credit.")
     recorded = compute_trip_paid(trip)
     change = round(paid - recorded, 2)
     if change:
-        history = list(trip.payment_history) if isinstance(trip.payment_history, list) else []
-        if not history and recorded > 0:
-            # Money recorded before the ledger existed; without this line the total would fall short.
-            history.append(ledger_line(recorded, "Balance Brought Forward", admin.full_name))
+        history = ledger_history(trip)
         history.append(ledger_line(change, "Roster Balance Adjustment", admin.full_name))
         trip.payment_history = history
         refresh_trip_balance(trip)
@@ -390,10 +394,15 @@ def update_record(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
         if not trip:
             results.append(_failure(f"{client.full_name} has no booking to change."))
         else:
-            if fields.get("total_investment") is not None:
-                results.append(_change_price(trip, client, fields["total_investment"]))
-            if fields.get("amount_paid") is not None:
-                results.append(_correct_paid_total(trip, client, fields["amount_paid"], db, admin))
+            with serialized(db, "crm-ledger"):  # read again under the lock, so a payment made meanwhile is not lost
+                trip = load_trip_for_update(db, trip.id)
+                if trip is None:
+                    return _failure(f"{client.full_name}'s booking was just removed. Nothing was changed.")
+                if fields.get("total_investment") is not None:
+                    results.append(_change_price(trip, client, fields["total_investment"]))
+                if fields.get("amount_paid") is not None:
+                    results.append(_correct_paid_total(trip, client, fields["amount_paid"], db, admin))
+                db.commit()
             if fields.get("payment_amount") is not None:
                 run("record_payment", {"amount": fields["payment_amount"], "payment_method": fields.get("payment_method")})
     if not results:
@@ -459,8 +468,11 @@ def delete_record(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
         for partner in db.query(CRMTrip).filter(CRMTrip.companion_trip_id.in_([trip.id, trip.crm_trip_id])):
             partner.companion_trip_id = None
         remove_from_trip(db, trip)
+        slug = trip.sanctuary_slug
         db.delete(trip)
         db.flush()
+        refresh_spots(db, slug)
+        refresh_client_totals(db, client)
     if client and not db.query(CRMTrip).filter(CRMTrip.client_id == client.id).count():
         db.delete(client)
     _audit_copilot(db, admin, "COPILOT_DELETE_RECORD", "crm_trips" if trip else "crm_clients", record_id, {"guest": label})

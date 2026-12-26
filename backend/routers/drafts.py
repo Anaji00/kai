@@ -249,6 +249,13 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
         "details": {}
     }
 
+    # Older inbound-mail notes were saved as email replies. They are staff notes and must not reach the guest.
+    if draft.type == "email_reply" and "PROPOSED ACTION (EMAIL_REPLY):" in (draft.content or ""):
+        dispatch_results["channel"] = "FOUNDER_ACTION_LOG"
+        dispatch_results["action_taken"] = "Approved and logged for staff. Nothing was sent, so contact the guest directly"
+        dispatch_results["details"] = {"type": draft.type, "authorized_by": operator_name, "live_dispatched": False}
+        return dispatch_results
+
     # 1. SMS Dispatches
     if draft.type in ("sms_alert", "campaign_broadcast"):
         dispatch_results["channel"] = "TWILIO_SMS"
@@ -426,19 +433,14 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
         }
 
     # 3. Guest Intakes & Booking Holds (Sanctuary CRM Commit) - Uses clean standard tags
-    elif draft.type in ("guest_intake", "booking_hold", "crm_booking_review", "crm_sync_review"):
+    elif draft.type in CRM_COMMIT_DRAFT_TYPES:
         dispatch_results["channel"] = "SANCTUARY_CRM"
-        intake = None
-        if draft.target_entity_type == "staging_intakes" and draft.target_entity_id:
-            intake = db.query(StagingIntake).filter(StagingIntake.id == draft.target_entity_id).first()
-        if intake is None:
-            intake = db.query(StagingIntake).filter(
-                _name_is(StagingIntake.client_name, draft.guest_name) |
-                (StagingIntake.source_ref == (draft.guest_name or "").strip())
-            ).first()
+        intake = _intake_for_draft(db, draft)
 
         crm = crm_client
         if intake:
+            db.flush()
+            db.refresh(intake, with_for_update=True)  # someone may be committing it from the intake page right now
             if intake.status == "CONFIRMED_IN_CRM" and intake.crm_trip_id and intake.crm_contact_id:
                 dispatch_results["action_taken"] = f"Intake for {intake.client_name} was already committed to Sanctuary CRM (idempotent)"
                 existing_contact = db.query(CRMClient).filter(CRMClient.crm_contact_id == intake.crm_contact_id).first()
@@ -460,7 +462,8 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
                     clinical_profile=intake.clinical_profile or {},
                     consultation_thesis=intake.consultation_thesis or {},
                     flight_request=intake.flight_request,
-                    operator_name=operator_name
+                    operator_name=operator_name,
+                    db=db,
                 )
                 intake.status = "CONFIRMED_IN_CRM"
                 intake.crm_trip_id = crm_res.get("crm_trip_id")
@@ -470,23 +473,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
                 dispatch_results["action_taken"] = f"Committed intake for {intake.client_name} to Sanctuary CRM"
                 dispatch_results["details"] = crm_res
         else:
-            booking = db.query(Booking).filter(_name_is(Booking.full_name, draft.guest_name)).first()
-            if booking:
-                booking.status = "confirmed"
-                db.commit()
-            crm_res = crm.sync_intake_to_crm(
-                intake_id=f"BK-{draft.id}",
-                client_name=draft.guest_name,
-                email=getattr(booking, "email", f"{draft.guest_name.lower().replace(' ', '.')}@example.com"),
-                phone=getattr(booking, "phone", "+1 555-0100"),
-                sanctuary_slug=getattr(booking, "retreat_id", None) or "puerto-vallarta-2027",
-                room_tier=getattr(booking, "room_preference", None) or "Private Villa Sanctuary",
-                clinical_profile={"health_notes": "Synchronized via approved booking hold"},
-                consultation_thesis={},
-                operator_name=operator_name
-            )
-            dispatch_results["action_taken"] = f"Created Sanctuary CRM Trip & Itinerary for {draft.guest_name}"
-            dispatch_results["details"] = crm_res
+            raise RuntimeError(f"No booking or inquiry is on file for {draft.guest_name}, so nothing was added to the CRM.")
 
     # 4. Flight Coordination & Chauffeur Updates
     elif draft.type in ("flight_coordination", "flight_delay_chauffeur_update"):
@@ -628,6 +615,46 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
     return dispatch_results
 
 
+CRM_COMMIT_DRAFT_TYPES = ("guest_intake", "booking_hold", "crm_booking_review", "crm_sync_review")
+
+
+def _intake_for_draft(db: Session, draft: ActionDraft) -> Optional[StagingIntake]:
+    """The inquiry a CRM commit is for. The hold check and the commit both use this, so they never look at different guests."""
+    if draft.target_entity_type == "staging_intakes" and draft.target_entity_id:
+        intake = db.query(StagingIntake).filter(StagingIntake.id == draft.target_entity_id).first()
+        if intake:
+            return intake
+    return db.query(StagingIntake).filter(
+        _name_is(StagingIntake.client_name, draft.guest_name) |
+        (StagingIntake.source_ref == (draft.guest_name or "").strip())
+    ).first()
+
+
+def _intake_from_booking(db: Session, draft: ActionDraft) -> Optional[StagingIntake]:
+    """
+    A website booking whose inquiry was never saved gets one here, with the guest's real health notes, so it is
+    screened like any other and a nurse can clear it from the inquiries list.
+    """
+    booking = db.query(Booking).filter(
+        _name_is(Booking.full_name, draft.guest_name) | (Booking.reference_code == (draft.guest_name or "").strip().upper())
+    ).first()
+    if not booking:
+        return None
+    intake = StagingIntake(
+        source_ref=booking.reference_code, client_name=booking.full_name, email=booking.email, phone=booking.phone,
+        sanctuary_slug=booking.retreat_id, room_tier=booking.room_preference,
+        clinical_profile={
+            "movement_experience": booking.movement_experience, "passport_valid": booking.passport_valid,
+            "health_notes": booking.health_notes, "intentions": booking.intentions,
+        },
+        status="PENDING_APPROVAL",
+    )
+    db.add(intake)
+    db.flush()
+    draft.target_entity_type, draft.target_entity_id = "staging_intakes", str(intake.id)
+    return intake
+
+
 APPROVABLE_STATUSES = ("pending_review", "SCHEDULED")
 DISPATCHING_STATUS = "dispatching"
 DISPATCH_CLAIM_EXPIRY_MINUTES = 5
@@ -661,14 +688,13 @@ def _approve_and_dispatch(db: Session, draft: ActionDraft, operator: AdminPrinci
         raise HTTPException(status_code=409, detail=f"Action draft cannot be approved from status '{draft.status}'.")
 
     # A clinical hold blocks every CRM commit until a nurse clearance is recorded.
-    if draft.type in ("guest_intake", "booking_hold", "crm_booking_review", "crm_sync_review"):
-        from backend.sidecar.services.clinical_governance_engine import active_clinical_hold, clinical_hold_conflict
-        hold_intake = None
-        if draft.target_entity_type == "staging_intakes" and draft.target_entity_id:
-            hold_intake = db.query(StagingIntake).filter(StagingIntake.id == draft.target_entity_id).first()
-        if hold_intake is None:
-            hold_intake = db.query(StagingIntake).filter(_name_is(StagingIntake.client_name, draft.guest_name)).first()
-        hold = active_clinical_hold(hold_intake.consultation_thesis) if hold_intake else None
+    if draft.type in CRM_COMMIT_DRAFT_TYPES:
+        from backend.sidecar.services.clinical_governance_engine import clinical_hold_conflict, screen_intake
+        hold_intake = _intake_for_draft(db, draft) or _intake_from_booking(db, draft)
+        hold = None
+        if hold_intake and not hold_intake.crm_trip_id:
+            hold = screen_intake(hold_intake)
+            db.commit()
         if hold:
             raise HTTPException(status_code=409, detail=clinical_hold_conflict(hold))
 

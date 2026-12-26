@@ -29,10 +29,12 @@ from backend.sidecar.services.automation_generators import (
 
 logger = logging.getLogger("kai_guest_portal_service")
 
-# In-memory token mirror for fast lookups
-_GUEST_TOKENS: Dict[str, Dict[str, Any]] = {}
+# The parts of a wellness profile a guest's own page uses. Health details never go into a guest session.
+_GUEST_WELLNESS_KEYS = ("primary_focus", "intention", "nutrition_preferences")
 
-TOKEN_EXPIRY_HOURS = 72  # Magic links valid for 72 hours
+
+def _guest_wellness(profile: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    return {k: v for k, v in (profile or {}).items() if k in _GUEST_WELLNESS_KEYS}
 
 
 def _hash_token(token: str) -> str:
@@ -50,28 +52,13 @@ def generate_guest_magic_token(
     db: Optional[Session] = None,
 ) -> Dict[str, Any]:
     """
-    Generates a time-limited magic-link token for guest portal access.
-    Persists session in SQLite DB (GuestPortalSession) across server reboots.
+    Generates a private link to the guest portal. Opening it once exchanges it for a guest session.
     Strict privacy boundary: zero internal clinical notes stored in session.
     """
     raw_token = secrets.token_urlsafe(48)
     token_hash = _hash_token(raw_token)
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=TOKEN_EXPIRY_HOURS)
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=settings.GUEST_PRIVATE_LINK_EXPIRE_HOURS)
 
-    session_payload = {
-        "intake_id": intake_id,
-        "client_name": client_name,
-        "email": email,
-        "sanctuary_slug": sanctuary_slug,
-        "room_tier": room_tier,
-        "flight_request": flight_request or {},
-        "wellness_profile": wellness_profile or {},
-        "expires_at": expires_at.isoformat(),
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    _GUEST_TOKENS[token_hash] = session_payload
-
-    # Persist in SQLite Database
     def _persist(s: Session):
         db_session = GuestPortalSession(
             token_hash=token_hash,
@@ -81,7 +68,7 @@ def generate_guest_magic_token(
             sanctuary_slug=sanctuary_slug,
             room_tier=room_tier,
             flight_request=flight_request or {},
-            wellness_profile=wellness_profile or {},
+            wellness_profile=_guest_wellness(wellness_profile),
             expires_at=expires_at,
             created_at=datetime.now(timezone.utc),
         )
@@ -89,18 +76,15 @@ def generate_guest_magic_token(
         s.commit()
         return db_session.id
 
-    try:
-        if db is not None:
-            _persist(db)
-        else:
-            with SessionLocal() as local_db:
-                _persist(local_db)
-    except Exception as e:
-        logger.warning(f"Database session persist note (in-memory active): {e}")
+    if db is not None:
+        _persist(db)
+    else:
+        with SessionLocal() as local_db:
+            _persist(local_db)
 
-    portal_url = f"{settings.CORS_ORIGINS[0] if settings.CORS_ORIGINS else 'http://localhost:3000'}/my-retreat?token={raw_token}"
+    portal_url = f"{settings.PUBLIC_SITE_URL.rstrip('/')}/my-retreat?token={raw_token}"
 
-    logger.info(f"Generated guest magic token for {client_name} ({email}) — Sanctuary: {sanctuary_slug}")
+    logger.info(f"Generated a private guest link for intake {intake_id} ({sanctuary_slug})")
 
     return {
         "token": raw_token,
@@ -151,8 +135,10 @@ def create_verified_guest_session(
     sanctuary_slug: str,
     room_tier: Optional[str],
     expires_at: datetime,
+    flight_request: Optional[Dict[str, Any]] = None,
+    wellness_profile: Optional[Dict[str, Any]] = None,
 ) -> GuestPortalSession:
-    """Session row for a guest who proved ownership with a one-time code. Its token hash is never issued."""
+    """Session row for a guest who used a one-time code or a private link. Its token hash is never issued."""
     rec = GuestPortalSession(
         token_hash=_hash_token(secrets.token_urlsafe(48)),
         intake_id=guest_id,
@@ -160,8 +146,8 @@ def create_verified_guest_session(
         email=email,
         sanctuary_slug=sanctuary_slug,
         room_tier=room_tier or "Private Villa Sanctuary",
-        flight_request={},
-        wellness_profile={},
+        flight_request=flight_request or {},
+        wellness_profile=_guest_wellness(wellness_profile),
         expires_at=expires_at,
     )
     db.add(rec)
@@ -170,10 +156,22 @@ def create_verified_guest_session(
     return rec
 
 
+def consume_guest_token(token: str, db: Session) -> Optional[Dict[str, Any]]:
+    """Uses up a private link and returns its details, or None if it was used, revoked or has expired."""
+    session = validate_guest_token(token, db=db)
+    if not session:
+        return None
+    # Conditional, so of two simultaneous openings only one gets a session.
+    claimed = db.query(GuestPortalSession).filter(
+        GuestPortalSession.id == session["id"], GuestPortalSession.is_revoked == False
+    ).update({"is_revoked": True}, synchronize_session=False)
+    db.commit()
+    return session if claimed == 1 else None
+
+
 def validate_guest_token(token: str, db: Optional[Session] = None) -> Optional[Dict[str, Any]]:
     """
-    Validates a magic-link token and returns guest session data, or None if invalid/expired/revoked.
-    Checks database first, falling back to memory mirror.
+    Validates a magic-link token and returns guest session data, or None if invalid/expired/revoked/used.
     """
     token_hash = _hash_token(token)
 
@@ -193,41 +191,25 @@ def validate_guest_token(token: str, db: Optional[Session] = None) -> Optional[D
             s.commit()
         return session_data
 
-    try:
-        if db is not None:
-            return _lookup(db)
-        with SessionLocal() as local_db:
-            return _lookup(local_db)
-    except Exception as e:
-        # The database is authoritative; the memory mirror is only consulted when it is unreachable,
-        # so a token revoked or expired in the DB can never be revived from another worker's cache.
-        logger.warning(f"DB token lookup failed, using in-memory mirror: {e}")
-
-    session = _GUEST_TOKENS.get(token_hash)
-    if not session:
-        return None
-
-    expires_at = datetime.fromisoformat(session["expires_at"])
-    if datetime.now(timezone.utc) > expires_at:
-        del _GUEST_TOKENS[token_hash]
-        return None
-
-    return session
+    if db is not None:
+        return _lookup(db)
+    with SessionLocal() as local_db:
+        return _lookup(local_db)
 
 
 def revoke_guest_token(token_or_hash: str, db: Optional[Session] = None) -> bool:
-    """Revokes a magic-link token immediately."""
+    """Revokes a magic-link token, or a signed-in guest session given its id, immediately."""
     import re
     # SHA-256 hex hashes are exactly 64 lowercase hex characters.
     # secrets.token_urlsafe(48) also produces 64 chars but contains base64url chars (-, _)
     # which are not valid hex — use that to reliably distinguish raw tokens from hashes.
     _is_sha256_hex = len(token_or_hash) == 64 and bool(re.match(r'^[0-9a-f]{64}$', token_or_hash))
     token_hash = token_or_hash if _is_sha256_hex else _hash_token(token_or_hash)
-    if token_hash in _GUEST_TOKENS:
-        del _GUEST_TOKENS[token_hash]
 
     def _revoke(s: Session):
-        rec = s.query(GuestPortalSession).filter(GuestPortalSession.token_hash == token_hash).first()
+        rec = s.query(GuestPortalSession).filter(
+            (GuestPortalSession.token_hash == token_hash) | (GuestPortalSession.id == token_or_hash)
+        ).first()
         if rec:
             rec.is_revoked = True
             s.commit()

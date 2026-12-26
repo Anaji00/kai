@@ -1,7 +1,7 @@
 import re
 import logging
 import unicodedata
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from sqlalchemy.orm import Session
 from rapidfuzz import fuzz
 from backend.sidecar.models import StagedVoucherDiff, StagingIntake, CRMTrip
@@ -32,40 +32,94 @@ def _normalize_manifest_name(raw: Optional[str]) -> str:
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
+MAX_VOUCHER_CHARS = 200_000
+# Each separator can match in only one way, so a failed match costs no backtracking.
+_LABELLED_REFERENCE = re.compile(
+    r"\b(?:confirmation|voucher|folio|booking ?id|vax(?: ?(?:booking|reservation))?|ref)\b"
+    r"(?:\s?(?:number|no\b\.?))?\s?[:#-]?\s?#?\s?([A-Z0-9_-]{4,32})(?![A-Z0-9_-])",
+    re.IGNORECASE,
+)
+_HASH_REFERENCE = re.compile(r"#\s?([A-Z0-9_-]{5,32})(?![A-Z0-9_-])", re.IGNORECASE)
+
+
+_DATE = re.compile(
+    r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-](?:\d{4}|\d{2})"
+    r"|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]{0,6}\.?\s\d{1,2}(?:st|nd|rd|th)?,?\s\d{4}"
+    r"|\d{1,2}\s(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]{0,6}\.?,?\s\d{4})\b",
+    re.IGNORECASE,
+)
+_CHECK_IN_LABEL = re.compile(r"\b(?:check[ -]?in|arrival|arrive[sd]?)\b", re.IGNORECASE)
+_CHECK_OUT_LABEL = re.compile(r"\b(?:check[ -]?out|departure|depart(?:s|ed)?)\b", re.IGNORECASE)
+# Dates that are about the paperwork, not the stay.
+_OTHER_DATE = re.compile(r"\b(?:issued|issue date|booked|booking date|printed|due|deadline|date of birth|dob|born)\b[^\n\d]{0,25}" + _DATE.pattern[2:], re.IGNORECASE)
+# "CA$" and "MX$" must be tried before a plain "$".
+_CURRENCIES = {"US$": "USD", "CA$": "CAD", "C$": "CAD", "MX$": "MXN", "$": "USD", "€": "EUR", "£": "GBP"}
+_CODES = "USD|EUR|GBP|MXN|CAD|CHF"
+_NUMBER = r"\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?(?![\d,])|\d{1,9}(?:\.\d{1,2})?(?!\d)"
+_MONEY = re.compile(
+    rf"(?:\b(?P<code>{_CODES})\s?)?(?P<sign>US\$|CA\$|C\$|MX\$|[$€£])?\s?(?P<amount>{_NUMBER})(?:\s?(?P<after>{_CODES})\b)?",
+    re.IGNORECASE,
+)
+_TOTAL_LABEL = re.compile(r"(?<!sub)(?<!sub[ -])\b(?:grand total|total)\b", re.IGNORECASE)
+_PART_TOTAL = re.compile(r"^\s?(?:nights?|guests?|adults?|rooms?|tax(?:es)?|paid|savings?|discount|due)\b", re.IGNORECASE)
+
+
+def _labelled_date(label: "re.Pattern[str]", text: str) -> Optional[str]:
+    """The first date shortly after the label, on the same line or the next."""
+    for found in label.finditer(text):
+        date = _DATE.search(text[found.end():found.end() + 60])
+        if date:
+            return date.group(0)
+    return None
+
+
+def _money_in(text: str) -> Optional[Tuple[float, str]]:
+    """The first amount in `text` that has a currency."""
+    for m in _MONEY.finditer(text):
+        # The code says more than the sign: "$8,000 MXN" is pesos.
+        code = (m.group("after") or m.group("code") or "").upper() or _CURRENCIES.get((m.group("sign") or "").upper())
+        if code:
+            return float(m.group("amount").replace(",", "")), code
+    return None
+
+
+def _voucher_total(text: str) -> Tuple[Optional[float], Optional[str]]:
+    """The amount labelled as the total, or the first amount when none is labelled."""
+    labelled = []
+    for m in _TOTAL_LABEL.finditer(text):
+        rest = text[m.end():m.end() + 60].split("\n")[0]
+        money = None if _PART_TOTAL.match(rest) else _money_in(rest)
+        if money:
+            labelled.append((not m.group(0).lower().startswith("grand"), money))
+    if labelled:
+        return min(labelled, key=lambda item: item[0])[1]
+    return _money_in(text) or (None, None)
+
+
 def parse_voucher_text(document_text: Optional[str], sanctuary_slug: str = "nosara") -> Dict[str, Any]:
     """
     Extracts dates, confirmation numbers, room tiers, and rate details
     from raw voucher or contract text.
     """
     clean_text = re.sub(r"[\u200b\u200c\u200d\u2060\ufeff]", "", str(document_text or "")).replace("\xa0", " ")
+    # Long runs of spaces and dots made the pattern below take minutes on a hostile file.
+    clean_text = re.sub(r"[^\S\n]+", " ", clean_text[:MAX_VOUCHER_CHARS])
 
     # Confirmation / Voucher Number — require at least one digit so English labels like "Number" are never captured
-    ref_match = (
-        re.search(
-            r"(?:confirmation|voucher|folio|booking\s*id|vax(?:\s*booking)?|ref)\s*(?:number|no\.?)?\s*[:#\-]?\s*#?\s*((?=[A-Z0-9\-_]*\d)[A-Z0-9\-_]{4,32})\b",
-            clean_text,
-            re.IGNORECASE,
-        )
-        or re.search(r"#\s*((?=[A-Z0-9\-_]*\d)[A-Z0-9\-_]{5,32})\b", clean_text, re.IGNORECASE)
-    )
-    voucher_ref = ref_match.group(1).upper() if ref_match else "VOUCHER-UNKNOWN"
+    voucher_ref = "VOUCHER-UNKNOWN"
+    for pattern in (_LABELLED_REFERENCE, _HASH_REFERENCE):
+        found = next((m.group(1) for m in pattern.finditer(clean_text) if any(ch.isdigit() for ch in m.group(1))), None)
+        if found:
+            voucher_ref = found.upper()
+            break
 
-    # Date ranges (ISO YYYY-MM-DD, MM/DD/YYYY, or "Feb 11, 2027")
-    date_matches = re.findall(
-        r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4})\b",
-        clean_text,
-        re.IGNORECASE,
-    )
-    check_in = date_matches[0] if len(date_matches) > 0 else "2026-11-14"
-    check_out = date_matches[1] if len(date_matches) > 1 else "2026-11-20"
-
-    # Rates ($3,250.00, USD 3,250.00, EUR 2,450)
-    rate_matches = re.findall(
-        r"(?:\$|USD\s*|EUR\s*|GBP\s*)\s?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?|[0-9]+(?:\.[0-9]{2})?)",
-        clean_text,
-        re.IGNORECASE,
-    )
-    total_rate = float(rate_matches[0].replace(",", "")) if rate_matches else 5800.00
+    # What the voucher does not say stays empty. A made-up date or price would be checked against real bookings.
+    check_in = _labelled_date(_CHECK_IN_LABEL, clean_text)
+    check_out = _labelled_date(_CHECK_OUT_LABEL, clean_text)
+    if not check_in and not check_out:
+        stay = [m.group(0) for m in _DATE.finditer(_OTHER_DATE.sub(" ", clean_text))][:2]
+        check_in, check_out = (stay + [None, None])[:2]
+    total_rate, currency = _voucher_total(clean_text)
 
     # Room codes
     room_codes = re.findall(r"\b(?:VILLA-\d{2}|PAVILION-[A-Z]|SUITE-\d{2}|ROOM-\d{2})\b", clean_text, re.IGNORECASE)
@@ -76,6 +130,7 @@ def parse_voucher_text(document_text: Optional[str], sanctuary_slug: str = "nosa
         "check_in": check_in,
         "check_out": check_out,
         "total_amount": total_rate,
+        "currency": currency,
         "identified_room_codes": list(set(room_codes)),
         "raw_text_snippet": clean_text[:200]
     }

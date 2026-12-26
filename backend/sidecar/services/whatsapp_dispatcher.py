@@ -2,6 +2,7 @@ import logging
 import re
 from typing import Dict, Any
 from datetime import datetime, timezone
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from backend.config import settings
@@ -208,28 +209,42 @@ def handle_whatsapp_action(
 
     if action_id.startswith("approve_sync_"):
         intake_id = action_id.replace("approve_sync_", "")
-        intake = db.query(StagingIntake).filter(StagingIntake.id == intake_id).first()
+        # Locked, so a second tap waits and then finds the trip the first one made.
+        intake = db.query(StagingIntake).filter(StagingIntake.id == intake_id).populate_existing().with_for_update().first()
         if not intake:
             return {"success": False, "message": f"Intake {intake_id} not found."}
+        if intake.status == "CONFIRMED_IN_CRM" and intake.crm_trip_id:
+            return {
+                "success": True,
+                "action": "APPROVE_AND_SYNC",
+                "intake_id": intake.id,
+                "crm_trip_id": intake.crm_trip_id,
+                "reply_text": f"✅ *ALREADY AUTHORIZED & COMMITTED TO SANCTUARY CRM*\n*Guest:* {intake.client_name}\n*Trip ID:* `{intake.crm_trip_id}`",
+            }
 
-        from backend.sidecar.services.clinical_governance_engine import active_clinical_hold, clinical_hold_conflict
-        hold = active_clinical_hold(intake.consultation_thesis)
+        from backend.sidecar.services.clinical_governance_engine import clinical_hold_conflict, screen_intake
+        hold = screen_intake(intake)
         if hold:
+            db.commit()  # keep the fresh screening result
             return {"success": False, "message": clinical_hold_conflict(hold)["message"]}
 
-        # Commit to Native Sanctuary CRM
-        sync_result = crm_client.sync_intake_to_crm(
-            intake_id=intake.id,
-            client_name=intake.client_name,
-            email=intake.email,
-            phone=intake.phone,
-            sanctuary_slug=intake.sanctuary_slug,
-            room_tier=intake.room_tier,
-            clinical_profile=intake.clinical_profile or {},
-            consultation_thesis=intake.consultation_thesis or {},
-            flight_request=intake.flight_request,
-            operator_name=operator_name
-        )
+        try:
+            sync_result = crm_client.sync_intake_to_crm(
+                intake_id=intake.id,
+                client_name=intake.client_name,
+                email=intake.email,
+                phone=intake.phone,
+                sanctuary_slug=intake.sanctuary_slug,
+                room_tier=intake.room_tier,
+                clinical_profile=intake.clinical_profile or {},
+                consultation_thesis=intake.consultation_thesis or {},
+                flight_request=intake.flight_request,
+                operator_name=operator_name,
+                db=db,
+            )
+        except HTTPException as refusal:  # the retreat is full or closed
+            db.rollback()
+            return {"success": False, "message": str(refusal.detail)}
 
         intake.status = "CONFIRMED_IN_CRM"
         intake.crm_trip_id = sync_result["crm_trip_id"]

@@ -1,5 +1,5 @@
 import re
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from backend.database import get_db
@@ -33,6 +33,13 @@ def list_retreats(
     """Retrieve all intimate KAI sanctuaries with live spots remaining calculation."""
     retreats = get_all_retreats(db=db, year=year)
     return retreats
+
+
+@router.get("/availability", response_model=List[RetreatAvailabilityResponse])
+def list_retreat_availability(response: Response, db: Session = Depends(get_db)):
+    """Places left in every retreat, for the public pages. Shared caches keep it briefly, so visitors rarely reach the database."""
+    response.headers["Cache-Control"] = "public, max-age=0, s-maxage=30"
+    return get_all_retreats(db=db)
 
 
 @router.get("/{slug_or_id}", response_model=RetreatDetailSchema)

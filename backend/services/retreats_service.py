@@ -1,6 +1,5 @@
 from typing import List, Optional, Dict, Any
 from sqlalchemy.orm import Session
-from backend.models import Booking
 
 RETREATS_CATALOG: List[Dict[str, Any]] = [
     {
@@ -399,15 +398,13 @@ def _resolve_retreat_copy(r: Dict[str, Any], db: Optional[Session] = None) -> Di
         retreat_copy["status"] = "coming-soon"
         return retreat_copy
 
-    spots_booked = 0
+    # The CRM's own count, so the site never offers a place that staff have already filled.
+    places = None
     if db:
-        spots_booked = db.query(Booking).filter(
-            Booking.retreat_id == r["id"],
-            Booking.status.in_(["confirmed", "pending_review"])
-        ).count()
-
-    base_remaining = r.get("baseSpotsRemaining", r["spotsTotal"])
-    dynamic_remaining = max(0, base_remaining - spots_booked)
+        from backend.sidecar.services.cohort_capacity import public_places
+        places = public_places(db, r["id"], r["slug"])
+    total, dynamic_remaining = places or (r["spotsTotal"], r.get("baseSpotsRemaining", r["spotsTotal"]))
+    retreat_copy["spotsTotal"] = total
     retreat_copy["spotsRemaining"] = dynamic_remaining
     if dynamic_remaining == 0:
         retreat_copy["status"] = "waitlist"

@@ -1,5 +1,5 @@
 from pydantic import BaseModel, EmailStr, Field, ConfigDict
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Literal
 from datetime import datetime
 from backend.sidecar.services.clinical_governance_engine import (
     ClinicalEvaluationReport,
@@ -33,8 +33,8 @@ class StagingIntakeUpdate(BaseModel):
     clinical_screening_enabled: Optional[bool] = None
     clinical_profile: Optional[Dict[str, Any]] = None
     flight_request: Optional[Dict[str, Any]] = None
-    consultation_thesis: Optional[Dict[str, Any]] = None
-    status: Optional[str] = None
+    # The thesis holds the clinical screening result, so it is not editable. An intake becomes confirmed only by a CRM commit.
+    status: Optional[Literal["PENDING_APPROVAL", "ARCHIVED", "REJECTED"]] = None
 
 
 class PreCallThesisGenerateRequest(BaseModel):
@@ -240,7 +240,7 @@ class EmailActionApproveRequest(BaseModel):
 # Voucher Parsing & Room-Block Diff Engine
 # -----------------------------------------------------------------------------
 class VoucherParseRequest(BaseModel):
-    document_text: str
+    document_text: str = Field(..., max_length=200_000)
     sanctuary_slug: str
     document_name: str = "villa_contract.pdf"
 
@@ -286,9 +286,9 @@ class SanctuaryCohortStatus(BaseModel):
     slug: str
     title: str
     dates: str
-    capacity_limit: int  # 12 to 14
-    staged_count: int
-    crm_confirmed_count: int = 0
+    capacity_limit: int
+    staged_count: int  # open website bookings whose guest has no trip yet
+    crm_confirmed_count: int = 0  # live CRM trips
     remaining_spots: int
     status: str  # OPEN, NEAR_CAPACITY, FULL
 

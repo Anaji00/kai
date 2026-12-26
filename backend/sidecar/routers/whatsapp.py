@@ -43,6 +43,7 @@ def verify_meta_webhook(
         hub_mode == "subscribe"
         and expected_token
         and provided_token
+        and not settings.uses_published_secret("WHATSAPP_WEBHOOK_VERIFY_TOKEN")
         and hmac.compare_digest(provided_token, expected_token)
     ):
         logger.info("Meta WhatsApp Cloud Webhook successfully verified.")

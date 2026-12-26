@@ -11,6 +11,7 @@ from backend.sidecar.schemas import (
     CopilotChatResponse,
     UploadedDocumentResponse
 )
+from backend.sidecar.services.cohort_capacity import occupied_places
 from backend.sidecar.services.llm_service import LLMServiceError
 from backend.sidecar.services.copilot_agent import clinical_copilot, TOOL_DESCRIPTIONS_LAYMAN
 from backend.sidecar.services.document_parser_service import (
@@ -1113,7 +1114,7 @@ class CopilotExecuteActionRequest(BaseModel):
     form_type: Optional[str] = "crm_mutation"
     action_type: Optional[str] = "update_crm_record"
     target_id: Optional[str] = None
-    sanctuary_slug: Optional[str] = "nosara"
+    sanctuary_slug: Optional[str] = None
     fields: Dict[str, Any] = {}
     payload: Optional[Dict[str, Any]] = None
     steps: Optional[List[Dict[str, Any]]] = None
@@ -1184,7 +1185,8 @@ def execute_copilot_crm_action(
     try:
         merged_fields = dict(req.payload or {})
         merged_fields.update(req.fields or {})
-        if req.sanctuary_slug and "sanctuary_slug" not in merged_fields:
+        # For a trip update the retreat means "move the guest there", so it must be asked for in the fields themselves.
+        if req.sanctuary_slug and "sanctuary_slug" not in merged_fields and req.action_type != "update_trip":
             merged_fields["sanctuary_slug"] = req.sanctuary_slug
 
         proposal_dict = {
@@ -1297,7 +1299,7 @@ def get_copilot_crm_snapshot(
                 "check_in_date": ch.dates,
                 "check_out_date": ch.duration,
                 "max_capacity": ch.capacity_limit,
-                "booked_guests": max(0, (ch.capacity_limit or 14) - (ch.spots_remaining or 0)),
+                "booked_guests": occupied_places(db, ch.slug),
                 "status": ch.status,
             }
             for ch in cohorts

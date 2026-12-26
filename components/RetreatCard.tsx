@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { Retreat } from "@/lib/types";
+import { placesLeftLabel, useLivePlaces } from "@/lib/live-places";
 
 interface RetreatCardProps {
   retreat: Retreat;
@@ -217,6 +218,7 @@ function RetreatDetailTabs({ retreat }: { retreat: Retreat }) {
 export default function RetreatCard({ retreat, priority = false, isExpanded, anotherCardOpen, onToggle }: RetreatCardProps) {
   const isCompleted = retreat.status === "completed" || retreat.dates.toLowerCase().includes("completed");
   const isComingSoon = retreat.status === "coming-soon" || retreat.dates.toLowerCase().includes("coming soon");
+  const { total: guestsMax, left, isFull } = useLivePlaces(retreat);
   const reduceMotion = useReducedMotion();
   const panelId = useId();
   const cardRef = useRef<HTMLElement>(null);
@@ -228,11 +230,11 @@ export default function RetreatCard({ retreat, priority = false, isExpanded, ano
     ? "Completed"
     : isComingSoon
     ? "Coming Soon"
-    : `${retreat.spotsRemaining} spots left`;
+    : placesLeftLabel(left);
 
   const reserveLabel = isCompleted
     ? "View Past Retreat"
-    : isComingSoon
+    : isComingSoon || isFull
     ? "Join Waitlist"
     : "Reserve";
 
@@ -337,7 +339,7 @@ export default function RetreatCard({ retreat, priority = false, isExpanded, ano
                   <Clock className="h-3.5 w-3.5 text-olive" aria-hidden="true" /> {retreat.duration}
                 </li>
                 <li className="flex items-center gap-1.5">
-                  <Users className="h-3.5 w-3.5 text-olive" aria-hidden="true" /> {retreat.spotsTotal} guests max
+                  <Users className="h-3.5 w-3.5 text-olive" aria-hidden="true" /> {guestsMax} guests max
                 </li>
                 <li className="flex items-center gap-1.5">
                   <MapPin className="h-3.5 w-3.5 text-olive" aria-hidden="true" /> {retreat.country}
@@ -402,7 +404,7 @@ export default function RetreatCard({ retreat, priority = false, isExpanded, ano
               <div className="flex items-center justify-between gap-2 text-xs text-sage/75 pt-1">
                 <div className="flex items-center gap-1.5">
                   <Users className="h-3.5 w-3.5 text-olive shrink-0" aria-hidden="true" />
-                  <span>{retreat.spotsTotal} guests max</span>
+                  <span>{guestsMax} guests max</span>
                 </div>
                 {retreat.weatherProfile ? (
                   <div className="flex items-center gap-1 text-[11px] text-olive font-medium bg-sand/70 px-2 py-0.5 rounded-full border border-sand-border/60">
@@ -439,7 +441,7 @@ export default function RetreatCard({ retreat, priority = false, isExpanded, ano
                   href={reserveHref}
                   className="flex items-center justify-center gap-1.5 rounded-full bg-sage px-3 py-2.5 text-xs font-medium uppercase tracking-wider text-linen hover:bg-sage-dark transition-all shadow-sm"
                 >
-                  <span>{isCompleted ? "Past Retreat" : isComingSoon ? "Waitlist" : "Reserve"}</span>
+                  <span>{isCompleted ? "Past Retreat" : isComingSoon || isFull ? "Waitlist" : "Reserve"}</span>
                   <ArrowRight className="h-3 w-3" aria-hidden="true" />
                 </Link>
               </div>

@@ -18,6 +18,7 @@ import {
 import confetti from "canvas-confetti";
 import { submitBookingInquiry } from "@/app/actions/booking";
 import { RETREATS, getRetreatById } from "@/lib/retreats";
+import { placesLeftLabel, useLivePlaces } from "@/lib/live-places";
 import { BookingFormState } from "@/lib/types";
 
 const initialState: BookingFormState = {
@@ -66,6 +67,7 @@ export default function BookingForm() {
   }, [state.success]);
 
   const selectedRetreat = getRetreatById(selectedRetreatId);
+  const { total: guestsMax, left, isFull } = useLivePlaces(selectedRetreat);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
@@ -96,7 +98,7 @@ export default function BookingForm() {
                     </span>
                   ) : (
                     <span className="rounded-full bg-terracotta px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-linen">
-                      Next Retreat • Open
+                      {isFull ? "Next Retreat • Waitlist" : "Next Retreat • Open"}
                     </span>
                   )}
                 </div>
@@ -124,7 +126,7 @@ export default function BookingForm() {
                   </div>
                   <div>
                     <span className="text-[10px] text-sage/60 uppercase tracking-wider block">Capacity</span>
-                    <span className="font-medium text-sage">{selectedRetreat.spotsTotal} guests max</span>
+                    <span className="font-medium text-sage">{guestsMax} guests max</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-sage/60 uppercase tracking-wider block">Availability</span>
@@ -133,7 +135,7 @@ export default function BookingForm() {
                         ? "Already completed"
                         : selectedRetreat.status === "coming-soon"
                         ? "Priority Waitlist"
-                        : `${selectedRetreat.spotsRemaining} spots available`}
+                        : placesLeftLabel(left)}
                     </span>
                   </div>
                 </div>

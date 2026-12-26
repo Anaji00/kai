@@ -32,9 +32,20 @@ from backend.database import get_db
 from backend.dependencies.auth import get_current_admin, get_optional_admin
 from backend.models import ActionDraft, AuditEvent, SanctuaryCohort
 from backend.services.auth_service import AdminPrincipal, record_audit
+from backend.sidecar.services.cohort_capacity import (
+    WAITLIST_STATUSES,
+    close_waitlist_entry,
+    find_cohort,
+    holds_place,
+    lock_cohort,
+    occupied_places,
+    refresh_spots,
+    require_place,
+)
 from backend.sidecar.services.crm_ledger import (
     ADVISOR_SPLIT_PCT,
     CANCELLED_STATUSES,
+    MAX_AMOUNT,
     EXPECTED_COMMISSION_PCT,
     compute_trip_net_paid,
     compute_trip_paid,
@@ -45,6 +56,7 @@ from backend.sidecar.services.crm_ledger import (
     slug_equals,
 )
 from backend.sidecar.services.guest_links import guest_portal_link
+from backend.sidecar.services.guest_safety import CLINICAL_HOLD_STATUSES
 from backend.sidecar.services.guest_profile import (
     PASSPORT_OK_STATUSES,
     office_today,
@@ -166,16 +178,6 @@ def _safe_first_name(name: Optional[str]) -> str:
     return parts[0] if parts else "Valued Guest"
 
 
-_CLINICAL_HOLD_STATUSES = {
-    "CONTRAINDICATED",
-    "MEDICAL_HOLD",
-    "MEDICAL_FREEZE",
-    "ATTENTION_NEEDED",
-    "NEEDS_PHYSICIAN_CLEARANCE",
-    "BLOCKED",
-}
-
-
 def _slug_matches(a: Optional[str], b: Optional[str]) -> bool:
     na = (a or "").strip().lower()
     nb = (b or "").strip().lower()
@@ -244,7 +246,6 @@ class CohortUpdateRequest(BaseModel):
     season: Optional[str] = None
     duration: Optional[str] = None
     capacity_limit: Optional[int] = Field(None, ge=1, le=200)
-    spots_remaining: Optional[int] = Field(None, ge=0, le=200)
     investment_starting: Optional[str] = None
     room_tiers: Optional[List[Dict[str, Any]]] = None
     deposit_due_date: Optional[str] = None
@@ -255,7 +256,7 @@ class CohortUpdateRequest(BaseModel):
     status: Optional[str] = None
 
 
-def _serialize_cohort(cohort: SanctuaryCohort, matching: List[CRMTrip], clients_by_id: Dict[str, CRMClient]) -> Dict[str, Any]:
+def _serialize_cohort(db: Session, cohort: SanctuaryCohort, matching: List[CRMTrip], clients_by_id: Dict[str, CRMClient]) -> Dict[str, Any]:
     """`matching` holds this cohort's trips only."""
     active = [t for t in matching if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES]
     waitlisted = [t for t in matching if (t.status or "").upper() in ("WAITLIST", "WAITLIST_PRIORITY")]
@@ -268,7 +269,7 @@ def _serialize_cohort(cohort: SanctuaryCohort, matching: List[CRMTrip], clients_
     avg_readiness = round(sum(readiness_scores) / len(readiness_scores)) if readiness_scores else 0
 
     cap = int(cohort.capacity_limit or 14)
-    computed_remaining = max(0, cap - len(active))
+    taken = occupied_places(db, cohort.slug)
 
     default_tiers = cohort.room_tiers or [
         {"name": "Oceanfront King Suite", "price": 2450, "occupancy": "Double"},
@@ -291,7 +292,8 @@ def _serialize_cohort(cohort: SanctuaryCohort, matching: List[CRMTrip], clients_
         "capacity_limit": cap,
         "confirmed_count": len(active),
         "waitlist_count": len(waitlisted),
-        "spots_remaining": computed_remaining,
+        "places_taken": taken,
+        "spots_remaining": max(0, cap - taken),
         "investment_starting": cohort.investment_starting,
         "room_tiers": default_tiers,
         "deposit_due_date": getattr(cohort, "deposit_due_date", None),
@@ -316,7 +318,7 @@ def list_crm_cohorts(db: Session = Depends(get_db)):
     for t in db.query(CRMTrip).filter(func.lower(func.trim(CRMTrip.sanctuary_slug)).in_(slugs)):
         trips_by_slug.setdefault((t.sanctuary_slug or "").strip().lower(), []).append(t)
     clients_by_id = _clients_by_id(db, [t for group in trips_by_slug.values() for t in group])
-    return [_serialize_cohort(c, trips_by_slug.get((c.slug or "").strip().lower(), []), clients_by_id) for c in cohorts]
+    return [_serialize_cohort(db, c, trips_by_slug.get((c.slug or "").strip().lower(), []), clients_by_id) for c in cohorts]
 
 
 @router.post("/cohorts")
@@ -364,7 +366,7 @@ def create_crm_cohort(
     )
     db.commit()
     db.refresh(cohort)
-    return {"success": True, "cohort": _serialize_cohort(cohort, [], {})}
+    return {"success": True, "cohort": _serialize_cohort(db, cohort, [], {})}
 
 
 @router.patch("/cohorts/{slug}")
@@ -375,23 +377,32 @@ def update_crm_cohort(
     admin: AdminPrincipal = Depends(get_current_admin),
 ):
     """Updates an existing retreat cohort's dates, room tiers, capacity, or supplier cutoffs."""
-    cohort = db.query(SanctuaryCohort).filter(SanctuaryCohort.slug == slug).first()
-    if not cohort:
-        raise HTTPException(status_code=404, detail=f"Cohort '{slug}' not found.")
+    with serialized(db, f"cohort:{slug.strip().lower()}"):
+        cohort = find_cohort(db, slug)
+        if not cohort:
+            raise HTTPException(status_code=404, detail=f"Cohort '{slug}' not found.")
 
-    changes: Dict[str, Any] = {}
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        if value is not None:
-            setattr(cohort, field, value)
-            changes[field] = value
+        old_capacity = cohort.capacity_limit
+        changes: Dict[str, Any] = {}
+        for field, value in payload.model_dump(exclude_unset=True).items():
+            if value is not None:
+                setattr(cohort, field, value)
+                changes[field] = value
 
-    _safe_audit(db, admin, "UPDATE_COHORT", "sanctuary_cohorts", cohort.slug, changes)
-    db.commit()
+        left = refresh_spots(db, cohort.slug)
+        # Filling the last place marks a retreat WAITLIST; more room opens it again.
+        if "capacity_limit" in changes:
+            if left and "status" not in changes and (cohort.status or "").strip().upper() == "WAITLIST":
+                cohort.status = changes["status"] = "OPEN"
+            changes["previous_capacity_limit"] = old_capacity
+
+        _safe_audit(db, admin, "UPDATE_COHORT", "sanctuary_cohorts", cohort.slug, changes)
+        db.commit()
     db.refresh(cohort)
 
     trips = _cohort_trips(db, cohort.slug)
     clients_by_id = _clients_by_id(db, trips)
-    return {"success": True, "cohort": _serialize_cohort(cohort, trips, clients_by_id)}
+    return {"success": True, "cohort": _serialize_cohort(db, cohort, trips, clients_by_id)}
 
 
 # ──── 2. Pre-Departure Readiness & 1-Click Chaser Batches ────
@@ -550,10 +561,10 @@ class CommissionCreateRequest(BaseModel):
     client_name: str = Field(..., min_length=1, max_length=128)
     vax_reservation_number: Optional[str] = None
     supplier_name: str = "ALGV / VAX VacationAccess"
-    gross_booking_amount: float = Field(..., ge=0.0)
+    gross_booking_amount: float = Field(..., ge=0.0, le=MAX_AMOUNT)
     commission_rate_pct: float = Field(EXPECTED_COMMISSION_PCT, ge=0.0, le=50.0)
-    expected_commission: Optional[float] = None
-    received_commission: float = Field(0.0, ge=0.0)
+    expected_commission: Optional[float] = Field(None, ge=0.0, le=MAX_AMOUNT)
+    received_commission: float = Field(0.0, ge=0.0, le=MAX_AMOUNT)
     status: str = Field("EXPECTED", description="EXPECTED, INVOICED, PAID")
     host_advisor: str = "Kareena Islam"
     advisor_split_pct: float = Field(ADVISOR_SPLIT_PCT, ge=0.0, le=100.0)
@@ -565,9 +576,9 @@ class CommissionCreateRequest(BaseModel):
 
 class CommissionUpdateRequest(BaseModel):
     status: Optional[str] = None
-    received_commission: Optional[float] = Field(None, ge=0.0)
+    received_commission: Optional[float] = Field(None, ge=0.0, le=MAX_AMOUNT)
     commission_rate_pct: Optional[float] = Field(None, ge=0.0, le=50.0)
-    gross_booking_amount: Optional[float] = Field(None, ge=0.0)
+    gross_booking_amount: Optional[float] = Field(None, ge=0.0, le=MAX_AMOUNT)
     expected_commission: Optional[float] = Field(None, ge=0.0, le=1_000_000.0)
     vax_reservation_number: Optional[str] = None
     host_advisor: Optional[str] = None
@@ -615,7 +626,7 @@ def list_crm_commissions(
     """Lists Grand Travel & Cruise commission entries and totals."""
     query = db.query(CRMCommissionEntry)
     if sanctuary_slug:
-        query = query.filter(CRMCommissionEntry.sanctuary_slug == sanctuary_slug)
+        query = query.filter(slug_equals(CRMCommissionEntry.sanctuary_slug, sanctuary_slug))
     if status:
         query = query.filter(CRMCommissionEntry.status == status.upper())
     entries = query.order_by(CRMCommissionEntry.created_at.desc()).all()
@@ -699,6 +710,14 @@ def update_crm_commission(
     changes = payload.model_dump(exclude_unset=True)
     if changes.get("expected_commission") is not None:
         entry.expected_commission = round(changes["expected_commission"], 2)
+    for field in ("gross_booking_amount", "commission_rate_pct"):
+        if changes.get(field) is not None:
+            setattr(entry, field, changes[field])
+    if changes.get("expected_commission") is None and ("gross_booking_amount" in changes or "commission_rate_pct" in changes):
+        entry.expected_commission = round(
+            float(entry.gross_booking_amount or 0.0) * (float(entry.commission_rate_pct or 0.0) / 100.0), 2
+        )
+    # After the expected amount, because marking an entry paid copies it.
     if "status" in changes and changes["status"]:
         st = str(changes["status"]).strip().upper()
         if st not in ("EXPECTED", "INVOICED", "PAID"):
@@ -714,17 +733,12 @@ def update_crm_commission(
                 entry.received_commission = 0.0
 
     for field in (
-        "received_commission", "commission_rate_pct", "gross_booking_amount",
+        "received_commission",
         "vax_reservation_number", "host_advisor", "advisor_split_pct",
         "supplier_deposit_due", "rooming_list_due", "final_supplier_payment_due", "notes",
     ):
         if field in changes and changes[field] is not None:
             setattr(entry, field, changes[field])
-
-    if changes.get("expected_commission") is None and ("gross_booking_amount" in changes or "commission_rate_pct" in changes):
-        entry.expected_commission = round(
-            float(entry.gross_booking_amount or 0.0) * (float(entry.commission_rate_pct or 0.0) / 100.0), 2
-        )
 
     _safe_audit(db, admin, "UPDATE_COMMISSION", "crm_commission_entries", entry.id, changes)
     db.commit()
@@ -757,78 +771,77 @@ def promote_waitlist_guest(
     Promotes a waitlisted guest when a spot opens in the cohort (12-14 guest cap),
     recalculates spots remaining, and stages a 48-hour hold invitation draft.
     """
-    cohort = db.query(SanctuaryCohort).filter(SanctuaryCohort.slug == sanctuary_slug).first()
-    all_trips = _cohort_trips(db, sanctuary_slug)
-    active_trips = [
-        t for t in all_trips
-        if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES
-    ]
-    cap = int(cohort.capacity_limit) if cohort else 14
-    if len(active_trips) >= cap:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Cohort '{sanctuary_slug}' is at capacity ({len(active_trips)}/{cap}). Free a spot before promoting from waitlist.",
+    with serialized(db, f"cohort:{sanctuary_slug.strip().lower()}"):
+        cohort = find_cohort(db, sanctuary_slug)
+        all_trips = _cohort_trips(db, sanctuary_slug)
+        cap = int(cohort.capacity_limit) if cohort else 14
+        taken = occupied_places(db, sanctuary_slug)
+        if taken >= cap:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Cohort '{sanctuary_slug}' is at capacity ({taken}/{cap}). Free a spot before promoting from waitlist.",
+            )
+        require_place(db, sanctuary_slug)  # also refuses a closed or postponed retreat
+
+        waitlist_trips = [t for t in all_trips if (t.status or "").upper() in WAITLIST_STATUSES]
+        if payload.trip_id:
+            target = next((t for t in waitlist_trips if t.id == payload.trip_id or t.crm_trip_id == payload.trip_id), None)
+        else:
+            target = waitlist_trips[0] if waitlist_trips else None
+
+        if not target:
+            raise HTTPException(status_code=404, detail="No waitlisted guest found for this cohort.")
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        target.status = "PROPOSED_ITINERARY"
+        timeline = list(target.activity_timeline) if isinstance(target.activity_timeline, list) else []
+        timeline.append({
+            "event": "WAITLIST_PROMOTED",
+            "title": f"Promoted from Waitlist ({payload.hold_hours}h Priority Hold)",
+            "timestamp": now_iso,
+            "operator": admin.full_name,
+            "notes": f"Spot opened ({taken + 1}/{cap}). {payload.hold_hours}-hour hold invite staged.",
+        })
+        target.activity_timeline = timeline
+
+        close_waitlist_entry(db, target)
+        spots_left = refresh_spots(db, sanctuary_slug)
+
+        portal_link = guest_portal_link(target)
+        draft = ActionDraft(
+            type="waitlist_promotion_invite",
+            guest_name=target.client_name,
+            recipient_email=target.client_email,
+            content=(
+                f"[PRIORITY WAITLIST SPOT OPENED — {payload.hold_hours}-HOUR HOLD]\n"
+                f"Hi {_safe_first_name(target.client_name)},\n\n"
+                f"Wonderful news — a spot just opened for {target.title} ({target.dates})!\n"
+                f"We are holding your {target.room_tier} suite exclusively for the next {payload.hold_hours} hours.\n\n"
+                f"Confirm your reservation & deposit here: {portal_link}\n\n"
+                f"Warmly,\nKareena & Armaan Islam • KAI Wellness Retreats"
+            ),
+            status="pending_review",
+            target_entity_type="crm_trips",
+            target_entity_id=target.id,
         )
+        db.add(draft)
+        db.flush()
 
-    waitlist_trips = [t for t in all_trips if (t.status or "").upper() in ("WAITLIST", "WAITLIST_PRIORITY")]
-    if payload.trip_id:
-        target = next((t for t in waitlist_trips if t.id == payload.trip_id or t.crm_trip_id == payload.trip_id), None)
-    else:
-        target = waitlist_trips[0] if waitlist_trips else None
+        _safe_audit(
+            db, admin, "PROMOTE_WAITLIST", "crm_trips", target.id,
+            {"sanctuary_slug": sanctuary_slug, "guest_name": target.client_name, "hold_hours": payload.hold_hours},
+        )
+        db.commit()
+        db.refresh(target)
 
-    if not target:
-        raise HTTPException(status_code=404, detail="No waitlisted guest found for this cohort.")
-
-    now_iso = datetime.now(timezone.utc).isoformat()
-    target.status = "PROPOSED_ITINERARY"
-    timeline = list(target.activity_timeline) if isinstance(target.activity_timeline, list) else []
-    timeline.append({
-        "event": "WAITLIST_PROMOTED",
-        "title": f"Promoted from Waitlist ({payload.hold_hours}h Priority Hold)",
-        "timestamp": now_iso,
-        "operator": admin.full_name,
-        "notes": f"Spot opened ({len(active_trips) + 1}/{cap}). 48-hour hold invite staged.",
-    })
-    target.activity_timeline = timeline
-
-    if cohort:
-        cohort.spots_remaining = max(0, cap - (len(active_trips) + 1))
-
-    portal_link = guest_portal_link(target)
-    draft = ActionDraft(
-        type="waitlist_promotion_invite",
-        guest_name=target.client_name,
-        recipient_email=target.client_email,
-        content=(
-            f"[PRIORITY WAITLIST SPOT OPENED — {payload.hold_hours}-HOUR HOLD]\n"
-            f"Hi {_safe_first_name(target.client_name)},\n\n"
-            f"Wonderful news — a spot just opened for {target.title} ({target.dates})!\n"
-            f"We are holding your {target.room_tier} suite exclusively for the next {payload.hold_hours} hours.\n\n"
-            f"Confirm your reservation & deposit here: {portal_link}\n\n"
-            f"Warmly,\nKareena & Armaan Islam • KAI Wellness Retreats"
-        ),
-        status="pending_review",
-        target_entity_type="crm_trips",
-        target_entity_id=target.id,
-    )
-    db.add(draft)
-    db.flush()
-
-    _safe_audit(
-        db, admin, "PROMOTE_WAITLIST", "crm_trips", target.id,
-        {"sanctuary_slug": sanctuary_slug, "guest_name": target.client_name, "hold_hours": payload.hold_hours},
-    )
-    db.commit()
-    db.refresh(target)
-
-    return {
-        "success": True,
-        "trip_id": target.id,
-        "guest_name": target.client_name,
-        "new_status": target.status,
-        "spots_remaining": max(0, cap - (len(active_trips) + 1)),
-        "draft_id": draft.id,
-    }
+        return {
+            "success": True,
+            "trip_id": target.id,
+            "guest_name": target.client_name,
+            "new_status": target.status,
+            "spots_remaining": spots_left,
+            "draft_id": draft.id,
+        }
 
 
 @router.get("/cohorts/{sanctuary_slug}/roommate-matches")
@@ -1203,106 +1216,124 @@ def execute_bulk_trip_action(
     admin: AdminPrincipal = Depends(get_current_admin),
 ):
     """Performs bulk host assignment, status updates, or staged guest broadcasts across selected attendees."""
-    from backend.sidecar.routers.crm import _release_cohort_place
+    from backend.sidecar.routers.crm import _release_cohort_place, _require_place_for
 
-    id_set = set(payload.trip_ids)
-    trips = db.query(CRMTrip).filter(or_(CRMTrip.id.in_(id_set), CRMTrip.crm_trip_id.in_(id_set))).all()
-    if not trips:
-        raise HTTPException(status_code=404, detail="No matching trips found for bulk action.")
+    with serialized(db, "crm-ledger"):
+        id_set = set(payload.trip_ids)
+        trips = db.query(CRMTrip).filter(or_(CRMTrip.id.in_(id_set), CRMTrip.crm_trip_id.in_(id_set))).populate_existing().with_for_update().all()
+        if not trips:
+            raise HTTPException(status_code=404, detail="No matching trips found for bulk action.")
 
-    action = payload.action.strip().lower()
-    now_iso = datetime.now(timezone.utc).isoformat()
-    staged_draft_ids: List[int] = []
-    skipped: List[Dict[str, str]] = []
+        action = payload.action.strip().lower()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        staged_draft_ids: List[int] = []
+        skipped: List[Dict[str, str]] = []
 
-    if action == "assign_host":
-        host = (payload.value or "Kareena Islam").strip()
-        for t in trips:
-            t.created_by = host
-            tl = list(t.activity_timeline) if isinstance(t.activity_timeline, list) else []
-            tl.append({
-                "event": "BULK_HOST_ASSIGN",
-                "title": f"Assigned Host Advisor: {host}",
-                "timestamp": now_iso,
-                "operator": admin.full_name,
-                "notes": "Updated via bulk attendee spreadsheet action.",
-            })
-            t.activity_timeline = tl
-    elif action == "update_status":
-        allowed = {
-            "INQUIRY", "PROPOSED_ITINERARY", "DEPOSIT_PAID", "CONFIRMED",
-            "WAITLIST", "COMPLETED", "CANCELLED", "MEDICAL_FREEZE",
+        if action == "assign_host":
+            host = (payload.value or "Kareena Islam").strip()
+            for t in trips:
+                t.created_by = host
+                tl = list(t.activity_timeline) if isinstance(t.activity_timeline, list) else []
+                tl.append({
+                    "event": "BULK_HOST_ASSIGN",
+                    "title": f"Assigned Host Advisor: {host}",
+                    "timestamp": now_iso,
+                    "operator": admin.full_name,
+                    "notes": "Updated via bulk attendee spreadsheet action.",
+                })
+                t.activity_timeline = tl
+        elif action == "update_status":
+            allowed = {
+                "INQUIRY", "PROPOSED_ITINERARY", "DEPOSIT_PAID", "CONFIRMED",
+                "WAITLIST", "COMPLETED", "CANCELLED", "MEDICAL_FREEZE",
+            }
+            st = (payload.value or "").strip().upper()
+            if st not in allowed:
+                raise HTTPException(status_code=422, detail=f"Invalid status '{st}'.")
+            affected_trips = []
+            for slug in sorted({(t.sanctuary_slug or "").strip().lower() for t in trips}):
+                lock_cohort(db, slug)
+            for t in trips:
+                if st == "CANCELLED" and compute_trip_net_paid(t) > 0:
+                    # The refund policy decides what a paid guest gets back, so each one is cancelled from Billing.
+                    skipped.append({"trip_id": t.id, "client_name": t.client_name, "reason": "Paid booking: cancel it from Billing"})
+                    continue
+                cur_st = (t.status or "").strip().upper()
+                # Never let a bulk status update silently override a clinical MEDICAL_FREEZE
+                if cur_st == "MEDICAL_FREEZE" and st not in ("MEDICAL_FREEZE", "CANCELLED"):
+                    skipped.append({"trip_id": t.id, "client_name": t.client_name, "reason": "On medical hold"})
+                    continue
+                if cur_st in ("CANCELLED_WITH_REFUND", "CANCELLED_FORFEITED"):
+                    skipped.append({"trip_id": t.id, "client_name": t.client_name, "reason": "Already cancelled and settled"})
+                    continue
+                if cur_st in WAITLIST_STATUSES and holds_place(st):
+                    skipped.append({"trip_id": t.id, "client_name": t.client_name, "reason": "On the waitlist: use Promote from Waitlist"})
+                    continue
+                if holds_place(st) and not holds_place(cur_st):
+                    try:
+                        _require_place_for(db, t, st)
+                    except HTTPException as refusal:
+                        t.status = cur_st
+                        skipped.append({"trip_id": t.id, "client_name": t.client_name, "reason": str(refusal.detail)})
+                        continue
+                t.status = st
+                if st == "CANCELLED" and cur_st not in CANCELLED_STATUSES:
+                    _release_cohort_place(db, t)
+                tl = list(t.activity_timeline) if isinstance(t.activity_timeline, list) else []
+                tl.append({
+                    "event": "BULK_STATUS_UPDATE",
+                    "title": f"Status Updated to {st}",
+                    "timestamp": now_iso,
+                    "operator": admin.full_name,
+                    "notes": "Updated via bulk attendee spreadsheet action.",
+                })
+                t.activity_timeline = tl
+                affected_trips.append(t)
+            for slug in {t.sanctuary_slug for t in affected_trips}:
+                refresh_spots(db, slug)
+            trips = affected_trips
+        elif action == "stage_broadcast":
+            raw_body = (payload.message or payload.value or "").strip()
+            clean_body = re.sub(r"<script[^>]*>.*?</script>", "", raw_body, flags=re.IGNORECASE | re.DOTALL)
+            clean_body = re.sub(r"<[^>]+>", "", clean_body).strip()
+            if not clean_body:
+                raise HTTPException(status_code=422, detail="Broadcast message cannot be empty.")
+            _excluded_broadcast = {
+                "CANCELLED", "CANCELLED_WITH_REFUND", "CANCELLED_FORFEITED", "MEDICAL_FREEZE",
+            }
+            active_broadcast_trips = [
+                t for t in trips if (t.status or "").strip().upper() not in _excluded_broadcast
+            ]
+            for t in active_broadcast_trips:
+                draft = ActionDraft(
+                    type="bulk_cohort_update",
+                    guest_name=t.client_name,
+                    recipient_email=t.client_email,
+                    content=f"Hi {_safe_first_name(t.client_name)},\n\n{clean_body}\n\nWarmly,\nKareena & Armaan Islam • KAI Wellness Retreats",
+                    status="pending_review",
+                    target_entity_type="crm_trips",
+                    target_entity_id=t.id,
+                )
+                db.add(draft)
+                db.flush()
+                staged_draft_ids.append(draft.id)
+            trips = active_broadcast_trips
+        else:
+            raise HTTPException(status_code=422, detail="action must be assign_host, update_status, or stage_broadcast")
+
+        _safe_audit(
+            db, admin, f"BULK_{action.upper()}", "crm_trips", f"{len(trips)}_trips",
+            {"trip_ids": [t.id for t in trips], "value": payload.value, "draft_ids": staged_draft_ids},
+        )
+        db.commit()
+
+        return {
+            "success": True,
+            "action": action,
+            "affected_count": len(trips),
+            "skipped": skipped,
+            "staged_draft_ids": staged_draft_ids,
         }
-        st = (payload.value or "").strip().upper()
-        if st not in allowed:
-            raise HTTPException(status_code=422, detail=f"Invalid status '{st}'.")
-        affected_trips = []
-        for t in trips:
-            if st == "CANCELLED" and compute_trip_net_paid(t) > 0:
-                # The refund policy decides what a paid guest gets back, so each one is cancelled from Billing.
-                skipped.append({"trip_id": t.id, "client_name": t.client_name, "reason": "Paid booking: cancel it from Billing"})
-                continue
-            cur_st = (t.status or "").strip().upper()
-            # Never let a bulk status update silently override a clinical MEDICAL_FREEZE
-            if cur_st == "MEDICAL_FREEZE" and st not in ("MEDICAL_FREEZE", "CANCELLED"):
-                skipped.append({"trip_id": t.id, "client_name": t.client_name, "reason": "On medical hold"})
-                continue
-            t.status = st
-            if st == "CANCELLED" and cur_st not in CANCELLED_STATUSES:
-                _release_cohort_place(db, t)
-            tl = list(t.activity_timeline) if isinstance(t.activity_timeline, list) else []
-            tl.append({
-                "event": "BULK_STATUS_UPDATE",
-                "title": f"Status Updated to {st}",
-                "timestamp": now_iso,
-                "operator": admin.full_name,
-                "notes": "Updated via bulk attendee spreadsheet action.",
-            })
-            t.activity_timeline = tl
-            affected_trips.append(t)
-        trips = affected_trips
-    elif action == "stage_broadcast":
-        raw_body = (payload.message or payload.value or "").strip()
-        clean_body = re.sub(r"<script[^>]*>.*?</script>", "", raw_body, flags=re.IGNORECASE | re.DOTALL)
-        clean_body = re.sub(r"<[^>]+>", "", clean_body).strip()
-        if not clean_body:
-            raise HTTPException(status_code=422, detail="Broadcast message cannot be empty.")
-        _excluded_broadcast = {
-            "CANCELLED", "CANCELLED_WITH_REFUND", "CANCELLED_FORFEITED", "MEDICAL_FREEZE",
-        }
-        active_broadcast_trips = [
-            t for t in trips if (t.status or "").strip().upper() not in _excluded_broadcast
-        ]
-        for t in active_broadcast_trips:
-            draft = ActionDraft(
-                type="bulk_cohort_update",
-                guest_name=t.client_name,
-                recipient_email=t.client_email,
-                content=f"Hi {_safe_first_name(t.client_name)},\n\n{clean_body}\n\nWarmly,\nKareena & Armaan Islam • KAI Wellness Retreats",
-                status="pending_review",
-                target_entity_type="crm_trips",
-                target_entity_id=t.id,
-            )
-            db.add(draft)
-            db.flush()
-            staged_draft_ids.append(draft.id)
-        trips = active_broadcast_trips
-    else:
-        raise HTTPException(status_code=422, detail="action must be assign_host, update_status, or stage_broadcast")
-
-    _safe_audit(
-        db, admin, f"BULK_{action.upper()}", "crm_trips", f"{len(trips)}_trips",
-        {"trip_ids": [t.id for t in trips], "value": payload.value, "draft_ids": staged_draft_ids},
-    )
-    db.commit()
-
-    return {
-        "success": True,
-        "action": action,
-        "affected_count": len(trips),
-        "skipped": skipped,
-        "staged_draft_ids": staged_draft_ids,
-    }
 
 
 # ──── 6. Duplicate Guest Detection & 1-Click Merge ────
@@ -1505,9 +1536,9 @@ def merge_duplicate_clients(
 
     pri_med = (primary.medical_clearance_status or "").upper()
     dup_med = (dup.medical_clearance_status or "").upper()
-    if dup_med in _CLINICAL_HOLD_STATUSES and pri_med not in _CLINICAL_HOLD_STATUSES:
+    if dup_med in CLINICAL_HOLD_STATUSES and pri_med not in CLINICAL_HOLD_STATUSES:
         primary.medical_clearance_status = dup.medical_clearance_status
-    elif dup_med == "CLEARED" and pri_med not in _CLINICAL_HOLD_STATUSES and pri_med != "CLEARED":
+    elif dup_med == "CLEARED" and pri_med not in CLINICAL_HOLD_STATUSES and pri_med != "CLEARED":
         primary.medical_clearance_status = "CLEARED"
 
     # Re-point any third-party companion_id references pointing to the deleted duplicate
@@ -1801,8 +1832,11 @@ def verify_guest_uploaded_document(
             refresh_passport_validity(client, db.query(CRMTrip).filter(CRMTrip.client_id == client.id).all())
     elif target.get("doc_type") == "medical_clearance" and status_norm == "VERIFIED":
         # Clinical holds always win: only the clinical workflow may lift them.
-        if (client.medical_clearance_status or "").upper() not in _CLINICAL_HOLD_STATUSES:
+        if (client.medical_clearance_status or "").upper() not in CLINICAL_HOLD_STATUSES:
             client.medical_clearance_status = "CLEARED"
+    elif target.get("doc_type") == "medical_clearance" and status_norm == "ACTION_REQUIRED":
+        if (client.medical_clearance_status or "").upper() not in CLINICAL_HOLD_STATUSES:
+            client.medical_clearance_status = "ACTION_REQUIRED"
 
     log = list(client.activity_log or [])
     log.insert(0, {

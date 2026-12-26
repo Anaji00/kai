@@ -51,7 +51,6 @@ import {
   passportLabel,
   passportNeedsAction,
   realEmail,
-  sameSlug,
   usd,
 } from "@/lib/crm-display";
 import { CRM_COMMAND_EVENT, onFormFill, takePendingCrmCommand } from "@/lib/portal-form-bus";
@@ -480,8 +479,7 @@ export default function NativeTravelCRMPage() {
             All Retreats ({trips.length})
           </button>
           {cohorts.map((c) => {
-            const booked = activeTrips.filter((t) => sameSlug(t.sanctuary_slug, c.slug)).length;
-            const open = Math.max(0, (c.capacity_limit || 14) - booked);
+            const open = c.spots_remaining;
             const active = cohortFilterSlug === c.slug;
             return (
               <button
@@ -496,7 +494,7 @@ export default function NativeTravelCRMPage() {
               >
                 <span>{c.destination || c.title.split(" ")[0]}</span>
                 <span className={`text-[10px] font-mono ${active ? "text-[#FAF7F2]/80" : "text-[#5C6B5E]"}`}>
-                  {booked}/{c.capacity_limit || 14}
+                  {c.places_taken}/{c.capacity_limit}
                 </span>
                 <span
                   className={`text-[10px] px-1.5 rounded-full font-semibold ${

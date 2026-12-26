@@ -423,6 +423,29 @@ def _apply_schema(engine):
     except Exception as e:
         logger.warning(f"Marival Armony date update notice: {e}")
 
+    # 4c. Website intakes used to copy all health notes into the diet field, which kitchens and hotels are shown.
+    # Those copies are cut down to food and allergy details. The full text stays in health_notes.
+    try:
+        from backend.sidecar.models import CRMClient
+        from backend.sidecar.services.guest_safety import kitchen_notes
+        with SessionLocal() as db:
+            copied = db.query(CRMClient).filter(
+                CRMClient.source == "WEBSITE_INTAKE",
+                CRMClient.dietary_requirements.isnot(None),
+                CRMClient.dietary_requirements == CRMClient.health_notes,
+            ).all()
+            trimmed = 0
+            for guest in copied:
+                diet = kitchen_notes(guest.health_notes) or None
+                if diet != guest.dietary_requirements:
+                    guest.dietary_requirements = diet
+                    trimmed += 1
+            db.commit()
+            if trimmed:
+                logger.info(f"Removed health notes from the diet field of {trimmed} guest(s).")
+    except Exception as e:
+        logger.warning(f"Diet field cleanup notice: {e}")
+
     # 5. First operator account
     try:
         from backend.services.auth_service import ensure_bootstrap_operator

@@ -32,6 +32,18 @@ interface OperatorIdentity {
   role: string;
 }
 
+/** Removes guest details the portal kept in this browser, which may be shared. The remembered sign-in email stays. */
+function clearPortalStorage() {
+  try {
+    window.localStorage.removeItem("kai_attendee_board_rows_v2"); // written by older versions
+    for (const key of Object.keys(window.sessionStorage)) {
+      if (key.startsWith("kai:")) window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Storage is blocked, so nothing was saved.
+  }
+}
+
 function OperatorSessionBadge() {
   const [operator, setOperator] = useState<OperatorIdentity | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -53,6 +65,7 @@ function OperatorSessionBadge() {
     try {
       await authFetch("/api/auth/operator/logout", { method: "POST" });
     } finally {
+      clearPortalStorage();
       window.location.assign("/portal/login");
     }
   };
@@ -389,7 +402,7 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center space-x-2 font-medium text-[#2D3E35]">
             <span className="inline-block w-2 h-2 rounded-full bg-[#C07D63]" />
-            <span className="font-serif font-semibold text-xs">12–14 Guest Cap</span>
+            <span className="font-serif font-semibold text-xs">Places taken</span>
           </div>
 
           <div className="flex items-center space-x-2 overflow-x-auto py-0.5">
@@ -407,7 +420,7 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
                       : "bg-white/80 border-[#E5DDD0] text-[#2D3E35]"
                   }`}
                 >
-                  <span className="font-semibold">{c.title.split(" ")[0]}</span>
+                  <span className="font-semibold">{c.title}</span>
                   <span className="text-[#5C6B5E]">
                     {(c.crm_confirmed_count ?? 0) + c.staged_count}/{c.capacity_limit}
                   </span>

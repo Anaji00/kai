@@ -1,4 +1,4 @@
-import { backendOrigin } from "@/lib/backend-origin";
+import { apiOrigin } from "@/lib/backend-origin";
 import { authFetch } from "@/lib/auth-fetch";
 
 export interface MilestoneSweepCohortResult {
@@ -39,7 +39,7 @@ export async function triggerPreDepartureMilestoneSweep(options?: {
   target_slug?: string;
   reference_date?: string;
 }): Promise<MilestoneSweepResponse> {
-  const res = await authFetch(`${backendOrigin()}/api/v1/sidecar/crm/run-milestone-sweep`, {
+  const res = await authFetch(`${apiOrigin()}/api/v1/sidecar/crm/run-milestone-sweep`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(options || { dry_run: false }),

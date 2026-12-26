@@ -21,9 +21,10 @@ import {
 interface ParsedVoucherResult {
   voucher_ref: string;
   sanctuary_slug: string;
-  check_in: string;
-  check_out: string;
-  total_amount: number;
+  check_in: string | null;
+  check_out: string | null;
+  total_amount: number | null;
+  currency: string | null;
   identified_room_codes: string[];
   raw_text_snippet: string;
 }
@@ -211,13 +212,15 @@ export default function ReconciliationPage() {
                 <div className="flex justify-between p-2 bg-white rounded border border-[#E5DDD0]">
                   <span className="text-[#5C6B5E]">Check-In / Out Dates:</span>
                   <span className="font-semibold text-[#2D3E35]">
-                    {parsedVoucherResult.check_in} &rarr; {parsedVoucherResult.check_out}
+                    {parsedVoucherResult.check_in || "Not found"} &rarr; {parsedVoucherResult.check_out || "Not found"}
                   </span>
                 </div>
                 <div className="flex justify-between p-2 bg-white rounded border border-[#E5DDD0]">
                   <span className="text-[#5C6B5E]">Total Contract Rate:</span>
                   <span className="font-bold text-[#C07D63]">
-                    ${parsedVoucherResult.total_amount.toLocaleString()} USD
+                    {parsedVoucherResult.total_amount === null
+                      ? "Not found"
+                      : `${parsedVoucherResult.total_amount.toLocaleString()} ${parsedVoucherResult.currency ?? ""}`}
                   </span>
                 </div>
                 <div className="p-2 bg-white rounded border border-[#E5DDD0] space-y-1">

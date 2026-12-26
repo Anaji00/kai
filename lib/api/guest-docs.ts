@@ -1,4 +1,4 @@
-import { backendOrigin } from "@/lib/backend-origin";
+import { apiOrigin } from "@/lib/backend-origin";
 import { authFetch } from "@/lib/auth-fetch";
 
 export type GuestDocumentType = "passport" | "travel_insurance" | "medical_clearance";
@@ -25,7 +25,8 @@ export interface GuestDocumentUploadResponse {
 }
 
 export function guestDocumentDownloadUrl(clientId: string, docId: string): string {
-  return `${backendOrigin()}/api/v1/sidecar/crm/clients/${encodeURIComponent(clientId)}/documents/${encodeURIComponent(docId)}`;
+  // Relative on the server too, so the link does not change when the page loads in the browser.
+  return `/api/v1/sidecar/crm/clients/${encodeURIComponent(clientId)}/documents/${encodeURIComponent(docId)}`;
 }
 
 export async function verifyGuestDocument(
@@ -35,7 +36,7 @@ export async function verifyGuestDocument(
   notes?: string
 ): Promise<{ success: boolean; document: UploadedGuestDocument; uploaded_documents: UploadedGuestDocument[] }> {
   const res = await authFetch(
-    `${backendOrigin()}/api/v1/sidecar/crm/clients/${encodeURIComponent(clientId)}/documents/${encodeURIComponent(docId)}/verify`,
+    `${apiOrigin()}/api/v1/sidecar/crm/clients/${encodeURIComponent(clientId)}/documents/${encodeURIComponent(docId)}/verify`,
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -65,7 +66,7 @@ export async function uploadGuestSelfServiceDocument(
     formData.append("token", magicToken);
   }
 
-  const res = await authFetch(`${backendOrigin()}/api/v1/sidecar/guest-portal/upload-document`, {
+  const res = await authFetch(`${apiOrigin()}/api/v1/sidecar/guest-portal/upload-document`, {
     method: "POST",
     body: formData,
   });

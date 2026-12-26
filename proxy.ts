@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { backendOrigin } from "./lib/backend-origin";
 
 // Gatekeeper for the operator portal and guest companion. It checks that a session token is
 // well signed and unexpired so pages redirect quickly; the backend remains the authority and
@@ -9,7 +8,6 @@ import { backendOrigin } from "./lib/backend-origin";
 
 const ACCESS_COOKIE = "kai_access_token";
 const REFRESH_COOKIE = "kai_refresh_token";
-const CSRF_COOKIE = "kai_csrf_token";
 const GUEST_COOKIE = "kai_guest_session";
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -68,30 +66,6 @@ function redirectToLogin(request: NextRequest, loginPath: string): NextResponse 
   return withSecurityHeaders(NextResponse.redirect(url));
 }
 
-// Rotates the session for a full page navigation and passes the new cookies to the browser.
-// Only navigations do this: parallel prefetches would present the same refresh token and trip replay detection.
-async function refreshedResponse(request: NextRequest): Promise<NextResponse | null> {
-  const csrf = request.cookies.get(CSRF_COOKIE)?.value;
-  if (!csrf) return null;
-  try {
-    const res = await fetch(`${backendOrigin()}/api/auth/operator/refresh`, {
-      method: "POST",
-      headers: { cookie: request.headers.get("cookie") ?? "", "X-KAI-CSRF-Token": csrf },
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
-    const next = NextResponse.next();
-    for (const cookie of res.headers.getSetCookie()) next.headers.append("set-cookie", cookie);
-    return next;
-  } catch {
-    return null;
-  }
-}
-
-function isDocumentNavigation(request: NextRequest): boolean {
-  return request.headers.get("sec-fetch-mode") === "navigate" && !request.headers.has("next-router-prefetch");
-}
-
 export async function proxy(request: NextRequest) {
   const response = await route(request);
   // Private areas stay out of search results, without naming them in the public robots.txt.
@@ -126,8 +100,10 @@ async function route(request: NextRequest): Promise<NextResponse> {
         if (signedIn && !searchParams.has("next")) return withSecurityHeaders(NextResponse.redirect(new URL("/portal", request.url)));
       } else if (!signedIn) {
         if (!request.cookies.has(REFRESH_COOKIE)) return redirectToLogin(request, "/portal/login");
-        if (!isDocumentNavigation(request)) return withSecurityHeaders(NextResponse.next()); // the client refreshes on its first API 401
-        return withSecurityHeaders((await refreshedResponse(request)) ?? redirectToLogin(request, "/portal/login"));
+        // The page holds no guest data itself. Its first API call gets a 401 and lib/auth-fetch.ts renews the session,
+        // or sends the person to sign in. Renewing here as well would race the browser's other tabs: the server
+        // treats a second use of the same refresh token as theft and signs everyone out.
+        return withSecurityHeaders(NextResponse.next());
       }
     } else if (pathname !== "/my-retreat/login") {
       // A magic link (?token=) is exchanged by the page, and proposal links (?ref=) carry their own reference.
