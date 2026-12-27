@@ -22,6 +22,8 @@ interface InteractiveSanctuaryMapProps {
 
 // Sanctuary fallback center coordinates
 const SANCTUARY_CENTERS: Record<string, [number, number]> = {
+  cozumel: [20.4230, -86.9223],
+  "puerto-vallarta": [20.7356, -105.3887],
   nosara: [9.9806, -85.6667],
   amalfi: [40.6340, 14.6027],
   bali: [-8.5069, 115.2625],
@@ -171,7 +173,7 @@ export default function InteractiveSanctuaryMap({
         mainPolyline.bindPopup(`
           <div style="font-family: serif; padding: 4px;">
             <div style="font-size: 11px; font-weight: bold; color: #C07D63; text-transform: uppercase;">
-              Dynamic Road Route
+              Driving route
             </div>
             <div style="font-size: 14px; font-weight: bold; color: #2D3E35; margin-top: 2px;">
               ${activeRoute.origin_name} &rarr; ${activeRoute.destination_name}
@@ -187,7 +189,7 @@ export default function InteractiveSanctuaryMap({
 
         routeCoords.forEach((pt) => allLatLngs.push(pt));
 
-        // 2. Departure Gateway Airport Marker
+        // 2. Departure Airport Marker
         const airportIcon = L.divIcon({
           className: "custom-airport-pin",
           html: `
@@ -215,9 +217,9 @@ export default function InteractiveSanctuaryMap({
         L.marker([activeRoute.origin_lat, activeRoute.origin_lon], { icon: airportIcon })
           .bindPopup(`
             <div style="font-family: serif; padding: 2px;">
-              <span style="font-size: 10px; font-weight: bold; color: #C07D63; text-transform: uppercase;">Arrival Gateway</span>
+              <span style="font-size: 10px; font-weight: bold; color: #C07D63; text-transform: uppercase;">Airport</span>
               <div style="font-size: 13px; font-weight: bold; color: #2D3E35;">${activeRoute.origin_name}</div>
-              <p style="font-size: 11px; color: #5C6B5E; margin-top: 2px;">Private tarmac greeting & luxury chauffeur escort.</p>
+              <p style="font-size: 11px; color: #5C6B5E; margin-top: 2px;">Your driver meets you here.</p>
             </div>
           `)
           .addTo(layerGroup);
@@ -252,9 +254,9 @@ export default function InteractiveSanctuaryMap({
         L.marker([activeRoute.destination_lat, activeRoute.destination_lon], { icon: villaIcon })
           .bindPopup(`
             <div style="font-family: serif; padding: 2px;">
-              <span style="font-size: 10px; font-weight: bold; color: #C07D63; text-transform: uppercase;">KAI Sanctuary Haven</span>
+              <span style="font-size: 10px; font-weight: bold; color: #C07D63; text-transform: uppercase;">Retreat</span>
               <div style="font-size: 14px; font-weight: bold; color: #2D3E35;">${activeRoute.destination_name}</div>
-              <p style="font-size: 11px; color: #5C6B5E; margin-top: 2px;">Intimate restorative retreat group & private somatic pavilion.</p>
+              <p style="font-size: 11px; color: #5C6B5E; margin-top: 2px;">Where the group stays.</p>
             </div>
           `)
           .addTo(layerGroup);
@@ -312,7 +314,7 @@ export default function InteractiveSanctuaryMap({
               ${poi.description}
             </p>
             <div style="background: #FAF7F2; padding: 6px; border-radius: 6px; border: 1px solid #E5DDD0; margin-top: 6px; font-size: 11px; color: #2D3E35;">
-              <strong style="color: #C07D63;">$"Nervous System Calm":</strong>
+              <strong style="color: #C07D63;">Why it is worth it:</strong>
               <div style="margin-top: 2px;">${poi.vagus_nerve_benefit}</div>
             </div>
             <div style="font-size: 10px; color: #5C6B5E; margin-top: 5px;">
@@ -362,7 +364,7 @@ export default function InteractiveSanctuaryMap({
                 ${transfer.status.replace(/_/g, " ")}
               </span>
               <div style="font-size: 13px; font-weight: bold; color: #2D3E35;">
-                Chauffeur: ${transfer.chauffeur_name}
+                Driver: ${transfer.chauffeur_name}
               </div>
               <div style="font-size: 11px; color: #5C6B5E; margin-top: 2px;">
                 ${transfer.vehicle_type} &middot; Guest: ${transfer.guest_name}
@@ -416,9 +418,9 @@ export default function InteractiveSanctuaryMap({
               ? "bg-[#2D3E35] text-white shadow-2xs"
               : "text-[#5C6B5E] hover:text-[#2D3E35]"
           }`}
-          title="Warm Paper CartoDB Map"
+          title="Map"
         >
-          Parchment
+          Map
         </button>
         <button
           onClick={() => setActiveTileType("satellite")}
@@ -434,7 +436,7 @@ export default function InteractiveSanctuaryMap({
         <button
           onClick={handleResetCenter}
           className="p-1.5 text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#FAF7F2] rounded-lg transition-colors"
-          title="Reset Sanctuary View"
+          title="Reset the map"
         >
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
@@ -452,15 +454,15 @@ export default function InteractiveSanctuaryMap({
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[#2D3E35]" />
-            <span>Gateway Airport</span>
+            <span>Airport</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[#C07D63]" />
-            <span>Sanctuary Villa</span>
+            <span>Retreat</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-4 h-1 rounded-full bg-[#2D3E35]" />
-            <span>Official Road Route</span>
+            <span>Driving route</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[#0284c7]" />
@@ -468,15 +470,15 @@ export default function InteractiveSanctuaryMap({
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[#d97706]" />
-            <span>Sunset Bluff</span>
+            <span>Viewpoint</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[#047857]" />
-            <span>Live Chauffeur Transfer</span>
+            <span>Transfer</span>
           </div>
         </div>
         <div className="text-[10px] text-[#5C6B5E]">
-          Powered by OpenStreetMap &amp; OSRM Road Geometry
+          Map and routes: OpenStreetMap, OSRM
         </div>
       </div>
     </div>

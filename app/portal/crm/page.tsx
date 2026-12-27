@@ -164,7 +164,7 @@ export default function NativeTravelCRMPage() {
       dataLoadedRef.current = true;
     } catch (err) {
       if (request !== loadRequest.current) return;
-      console.error("Failed to load native CRM data:", err);
+      console.error("The guest records did not load:", err);
       setSyncError(failureText(err, "Database connection error"));
     } finally {
       if (request === loadRequest.current) {
@@ -545,7 +545,7 @@ export default function NativeTravelCRMPage() {
           ) : auditEvents === null ? (
             <p className="text-[#5C6B5E]">Loading…</p>
           ) : auditEvents.length === 0 ? (
-            <p className="text-[#5C6B5E]">No staff audit events recorded yet.</p>
+            <p className="text-[#5C6B5E]">Nothing recorded yet.</p>
           ) : (
             <div className="max-h-64 overflow-y-auto divide-y divide-[#E5DDD0]/60">
               {auditEvents.map((ev) => (
@@ -594,7 +594,7 @@ export default function NativeTravelCRMPage() {
               }`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-[#1A73E8]" />
-              <span>Roster</span>
+              <span>Guests</span>
             </button>
 
             <button
@@ -606,7 +606,7 @@ export default function NativeTravelCRMPage() {
               }`}
             >
               <Layers className="w-3.5 h-3.5 text-[#C07D63]" />
-              <span>Cohorts</span>
+              <span>Retreats</span>
             </button>
 
             <button

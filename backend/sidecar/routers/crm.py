@@ -127,7 +127,7 @@ def _clinical_access(db: Session, admin: Any, guest_name: Optional[str], action_
         record_clinical_access(db, admin, guest_name, action_type, details)
 
 
-router = APIRouter(prefix="/crm", tags=["KAI Sanctuary Travel CRM"])
+router = APIRouter(prefix="/crm", tags=["Guests and bookings"])
 
 
 @router.get("/clients")
@@ -240,7 +240,7 @@ def get_crm_client_detail(client_id: str, db: Session = Depends(get_db)):
     ).first()
 
     if not client:
-        raise HTTPException(status_code=404, detail="Client not found in native CRM")
+        raise HTTPException(status_code=404, detail="Guest not found")
 
     trips = db.query(CRMTrip).filter(CRMTrip.client_id == client.id).all()
     intakes = db.query(StagingIntake).filter(StagingIntake.email == client.email).all()
@@ -350,7 +350,7 @@ def log_crm_client_activity(
         or_(CRMClient.id == client_id, CRMClient.crm_contact_id == client_id, CRMClient.email == client_id.lower())
     ).populate_existing().with_for_update().first()
     if not client:
-        raise HTTPException(status_code=404, detail="Client not found in native CRM")
+        raise HTTPException(status_code=404, detail="Guest not found")
 
     now_iso = datetime.now(timezone.utc).isoformat()
     new_activity = {
@@ -616,7 +616,7 @@ def update_crm_client_profile(
         or_(CRMClient.id == client_id, CRMClient.crm_contact_id == client_id, CRMClient.email == client_id.lower())
     ).first()
     if not client:
-        raise HTTPException(status_code=404, detail="Client not found in native CRM")
+        raise HTTPException(status_code=404, detail="Guest not found")
 
     changes = payload.model_dump(exclude_unset=True)
     for field, value in changes.items():
@@ -843,8 +843,8 @@ def _create_trip(payload: CRMTripCreateRequest, db: Session, admin: AdminPrincip
     )
     default_blocks = payload.itinerary_blocks if payload.itinerary_blocks is not None else [
         {"day": 1, "time": "15:00", "title": "Airport Greeting & Villa Check-In", "description": "Private airport pickup, luggage transfer, and welcome refreshments."},
-        {"day": 2, "time": "08:30", "title": "Morning Movement & Guided Excursion", "description": "Morning yoga/stretching session followed by local excursion."},
-        {"day": 3, "time": "18:00", "title": "Evening Wellness & Group Dinner", "description": "Restorative spa session and chef-prepared group dinner."},
+        {"day": 2, "time": "08:30", "title": "Morning Class & Guided Outing", "description": "An optional morning class, then a guided outing nearby."},
+        {"day": 3, "time": "18:00", "title": "Spa Time & Group Dinner", "description": "Spa time and a group dinner."},
     ]
 
     initial_timeline = [
@@ -858,7 +858,7 @@ def _create_trip(payload: CRMTripCreateRequest, db: Session, admin: AdminPrincip
     ]
 
     cohort = find_cohort(db, payload.sanctuary_slug)
-    trip_title = payload.title or f"KAI Sanctuary — {payload.sanctuary_slug.replace('-', ' ').title()}"
+    trip_title = payload.title or f"KAI Retreat: {payload.sanctuary_slug.replace('-', ' ').title()}"
     trip = CRMTrip(
         id=str(uuid.uuid4()),
         crm_trip_id=f"kai_trp_{secrets.token_hex(6)}",
@@ -940,7 +940,7 @@ def update_crm_trip_itinerary_blocks(
     with serialized(db, "crm-ledger"):
         trip = load_trip_for_update(db, trip_id)
         if not trip:
-            raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+            raise HTTPException(status_code=404, detail="Booking not found")
 
         old_dates, old_slug, had_place = trip.dates, trip.sanctuary_slug, holds_place(trip.status)
         for slug in sorted({str(s).strip().lower() for s in (old_slug, payload.get("sanctuary_slug")) if s}):
@@ -1125,7 +1125,7 @@ def get_crm_trip_detail(trip_id: str, db: Session = Depends(get_db)):
     ).first()
 
     if not trip:
-        raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+        raise HTTPException(status_code=404, detail="Booking not found")
 
     client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
 
@@ -1309,7 +1309,7 @@ def update_trip_flight_delay(
         or_(CRMTrip.id == trip_id, CRMTrip.crm_trip_id == trip_id)
     ).first()
     if not trip:
-        raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+        raise HTTPException(status_code=404, detail="Booking not found")
 
     flight = dict(trip.smart_flight or {})
     flight["live_status"] = f"DELAYED (+{delay_minutes}m)"
@@ -1328,17 +1328,17 @@ def update_trip_flight_delay(
     )
 
     guest_name = trip.client_name
-    airline = flight.get("airline", "Partner Air")
-    flight_num = flight.get("flight_number", "VIP Air")
+    airline = flight.get("airline") or "Airline not on file"
+    flight_num = flight.get("flight_number") or "flight number not on file"
 
     content = (
-        f"URGENT: Flight Delay & Chauffeur Realignment for {guest_name}\n"
-        f"Sanctuary: {trip.title}\n"
-        f"Carrier: {airline} ({flight_num})\n"
-        f"Original Schedule Disrupted: +{delay_minutes} min delay\n"
-        f"Revised ETA: {new_eta} (Reason: {reason})\n\n"
-        f"Action for Chauffeur Desk: Adjust airport arrivals pickup time to {new_eta}. "
-        f"Ensure adaptogenic welcome refreshments remain chilled at arrivals curb."
+        f"Flight delay for {guest_name}\n"
+        f"Booking: {trip.title}\n"
+        f"Flight: {airline} ({flight_num})\n"
+        f"Delay: {delay_minutes} minutes\n"
+        f"New arrival time: {new_eta}\n"
+        f"Reason: {reason}\n\n"
+        f"Please move the airport pickup to {new_eta}."
     )
 
     draft = ActionDraft(
@@ -1359,7 +1359,7 @@ def update_trip_flight_delay(
 
     return {
         "success": True,
-        "message": f"Flight delay recorded (+{delay_minutes}m). Chauffeur alert staged.",
+        "message": f"Flight delay saved (+{delay_minutes} min). A note for the driver is waiting under To approve.",
         "draft_id": draft.id,
         "staged_draft_id": draft.id,
         "new_eta": new_eta,
@@ -1392,7 +1392,7 @@ def upgrade_trip_suite_tier(
     with serialized(db, "crm-ledger"):
         trip = load_trip_for_update(db, trip_id)
         if not trip:
-            raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+            raise HTTPException(status_code=404, detail="Booking not found")
 
         if (trip.status or "").upper() in FROZEN_TRIP_STATUSES | {"COMPLETED"}:
             raise HTTPException(
@@ -1428,22 +1428,20 @@ def upgrade_trip_suite_tier(
         _record_trip_timeline_event(
             trip,
             "SUITE_UPGRADE",
-            f"Suite Upgraded to {clean_tier}",
-            f"Investment adjusted from ${old_investment:,.2f} to ${rounded_new_total:,.2f}. Paid to date: ${total_paid:,.2f}. Remaining: ${actual_remaining:,.2f}.",
+            f"Room upgraded to {clean_tier}",
+            f"Trip price changed from ${old_investment:,.2f} to ${rounded_new_total:,.2f}. Paid to date: ${total_paid:,.2f}. Remaining: ${actual_remaining:,.2f}.",
             operator_name,
         )
 
         content = (
-            f"Suite Upgrade & Revised Payment Schedule for {trip.client_name}\n"
-            f"Sanctuary: {trip.title} ({trip.dates})\n"
-            f"Suite Upgraded: {old_tier} -> {clean_tier}\n"
-            f"Total Investment: ${rounded_new_total:,.2f} USD\n"
-            f"30% Sanctuary Deposit Requirement: ${new_deposit:,.2f} USD\n"
-            f"Collected via VAX / Wire to Date: ${total_paid:,.2f} USD\n"
-            f"Remaining Balance Due: ${actual_remaining:,.2f} USD\n\n"
-            f"Dear {trip.client_name},\n"
-            f"Your sanctuary suite has been upgraded to the {clean_tier}. "
-            f"Your updated payment schedule is reflected in your private sanctuary portal link."
+            f"Your room upgrade and new payment summary\n\n"
+            f"Dear {trip.client_name},\n\n"
+            f"Your room for {trip.title} ({trip.dates}) is now the {clean_tier}. It was the {old_tier}.\n\n"
+            f"New trip price: ${rounded_new_total:,.2f} USD\n"
+            f"Deposit (30%): ${new_deposit:,.2f} USD\n"
+            f"Paid so far: ${total_paid:,.2f} USD\n"
+            f"Still to pay: ${actual_remaining:,.2f} USD\n\n"
+            f"Warm regards,\nThe KAI team"
         )
 
         draft = ActionDraft(
@@ -1514,7 +1512,7 @@ _TRIAGE_DIRECTIVES: Dict[str, Any] = {
         ["Unverified Shared-Facility Communal Dining"],
     ),
     "ORTHOPEDIC_RESTRICTED": (
-        "MOBILITY NOTE: Assign ground-level sanctuary suite; eliminate steep coastal trail walks.",
+        "MOBILITY NOTE: Assign a ground-floor room; eliminate steep coastal trail walks.",
         ["Steep Coastal Trail Treks & Heavy Axial Weight-Bearing"],
     ),
 }
@@ -1542,7 +1540,7 @@ def triage_client_clinical_profile(
         or_(CRMClient.id == client_id, CRMClient.crm_contact_id == client_id, CRMClient.email == client_id.lower())
     ).first()
     if not client:
-        raise HTTPException(status_code=404, detail="Client not found in native CRM")
+        raise HTTPException(status_code=404, detail="Guest not found")
 
     extra_notes = ""
     if payload and isinstance(payload, dict):
@@ -1587,10 +1585,10 @@ def triage_client_clinical_profile(
         guest_name=client.full_name,
         recipient_email=client.email,
         content=(
-            f"Nurse-Led Clinical Triage Review for {client.full_name}\n"
-            f"Safety Category: {', '.join(flagged)}\n"
-            f"Contraindicated Modalities: {', '.join(blocked_modalities) if blocked_modalities else 'None'}\n"
-            f"Clinical Protocol Directives: {'; '.join(contraindications) if contraindications else 'Full somatic clearance'}"
+            f"Nurse review for {client.full_name}\n"
+            f"Health flags: {', '.join(flagged)}\n"
+            f"Activities to hold until a nurse has cleared the guest: {', '.join(blocked_modalities) if blocked_modalities else 'None'}\n"
+            f"Instructions: {'; '.join(contraindications) if contraindications else 'Nothing in the health notes needs a hold.'}"
         ),
         status="pending_review",
     )
@@ -1635,7 +1633,7 @@ def freeze_trip_medical_emergency(
     with serialized(db, "crm-ledger"):
         trip = load_trip_for_update(db, trip_id)
         if not trip:
-            raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+            raise HTTPException(status_code=404, detail="Booking not found")
 
         status = (trip.status or "").upper()
         if status in CANCELLED_STATUSES | {"COMPLETED", "FORCE_MAJEURE_POSTPONED"}:
@@ -1645,9 +1643,9 @@ def freeze_trip_medical_emergency(
 
         event_desc = clinical_event
         if payload and isinstance(payload, dict):
-            event_desc = payload.get("reason") or payload.get("physician_note") or event_desc or "Acute clinical medical event"
+            event_desc = payload.get("reason") or payload.get("physician_note") or event_desc or "Medical emergency"
         if not event_desc:
-            event_desc = "Acute medical escalation requiring itinerary freeze"
+            event_desc = "Medical emergency; trip on hold"
 
         slug = (trip.sanctuary_slug or "").lower()
         if not local_facility:
@@ -1656,7 +1654,7 @@ def freeze_trip_medical_emergency(
             elif "nosara" in slug:
                 local_facility = "Hospital Metropolitano & Nosara Red Cross Emergency Base (+506 2682 0405)"
             else:
-                local_facility = "Regional Accredited Trauma Center & Global Air Ambulance Liaison"
+                local_facility = "No hospital on file for this location. Confirm the nearest emergency hospital."
 
         trip.status = "MEDICAL_FREEZE"
         record = trip.cancellation_record if isinstance(trip.cancellation_record, dict) else {}
@@ -1675,7 +1673,7 @@ def freeze_trip_medical_emergency(
         _record_trip_timeline_event(
             trip,
             "MEDICAL_FREEZE",
-            "Emergency Medical Freeze & Handover",
+            "Trip on hold for a medical emergency",
             f"Clinician: {attending_clinician}. Reason: {event_desc}. Local facility: {local_facility}",
             attending_clinician,
         )
@@ -1688,19 +1686,20 @@ def freeze_trip_medical_emergency(
         contact_phone = emergency_contact.get("phone", client.phone if client else "N/A")
 
         content = (
-            f"CRITICAL MEDICAL ESCALATION & CLINICAL FREEZE\n"
-            f"Sanctuary: {trip.title} ({trip.dates})\n"
-            f"Guest: {trip.client_name} (DOB: {client.date_of_birth if client else 'On File'})\n"
-            f"Attending Nurse / Clinician: {attending_clinician}\n"
-            f"Clinical Event Trigger: {event_desc}\n"
-            f"Designated Emergency Center: {local_facility}\n"
-            f"Sanctuary Credit Voucher Code: {voucher_code}\n"
-            f"Next of Kin / Emergency Contact: {contact_name} ({contact_phone})\n\n"
-            f"Clinical Handover Notes:\n"
-            f"- Known Health Flags: {client.tags if client else 'None'}\n"
-            f"- Known Allergies / Diet: {client.dietary_requirements if client else 'None'}\n"
-            f"- Baseline Somatic Notes: {client.health_notes if client else 'None'}\n\n"
-            f"Action Dispatched: MedEvac transport pre-notified. Retreat activities for guest frozen with 100% financial credit protection."
+            f"MEDICAL EMERGENCY: TRIP ON HOLD\n"
+            f"Booking: {trip.title} ({trip.dates})\n"
+            f"Guest: {trip.client_name} (date of birth: {(client.date_of_birth if client else None) or 'not on file'})\n"
+            f"Nurse or doctor in charge: {attending_clinician}\n"
+            f"What happened: {event_desc}\n"
+            f"Hospital: {local_facility}\n"
+            f"Credit voucher: {voucher_code}\n"
+            f"Emergency contact: {contact_name} ({contact_phone})\n\n"
+            f"Health information on file:\n"
+            f"- Health flags: {client.tags if client else 'None'}\n"
+            f"- Allergies and diet: {client.dietary_requirements if client else 'None'}\n"
+            f"- Health notes: {client.health_notes if client else 'None'}\n\n"
+            f"The trip is on hold and the guest's payments are kept as a credit. "
+            f"Nobody has been called yet: phone the hospital and the emergency contact yourself."
         )
 
         draft = ActionDraft(
@@ -1728,7 +1727,7 @@ def freeze_trip_medical_emergency(
             "attending_clinician": attending_clinician,
             "local_facility": local_facility,
             "draft_id": draft.id,
-            "message": f"Clinical freeze enacted for {trip.client_name}. Hospital liaison staged [Draft #{draft.id}]."
+            "message": f"{trip.client_name}'s trip is on hold. A hospital handover note is waiting under To approve (#{draft.id})."
         }
 
 
@@ -1793,7 +1792,7 @@ def cancel_trip_with_refund_policy(
     with serialized(db, "crm-ledger"):
         trip = load_trip_for_update(db, trip_id)
         if not trip:
-            raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+            raise HTTPException(status_code=404, detail="Booking not found")
         previous_status = (trip.status or "").upper()
         if previous_status in CANCELLED_STATUSES or previous_status == "COMPLETED":
             raise HTTPException(
@@ -1844,22 +1843,20 @@ def cancel_trip_with_refund_policy(
         released_bookings = _release_cohort_place(db, trip)
 
         content = (
-            f"KAI WELLNESS RETREATS - OFFICIAL CANCELLATION & INSURANCE CLAIM STATEMENT\n"
-            f"Sanctuary: {trip.title} ({trip.dates})\n"
+            f"KAI Wellness Retreats: cancellation statement\n"
+            f"Booking: {trip.title} ({trip.dates})\n"
             f"Guest: {trip.client_name} | Reference: {trip.crm_trip_id}\n"
-            f"Date of Notice: {datetime.now(timezone.utc).strftime('%B %d, %Y')} ({days_prior_to_departure} days prior)\n"
-            f"Policy Tier Applied: {tier_label}\n"
-            f"Cancellation Reason: {cancellation_reason}\n\n"
-            f"FINANCIAL SETTLEMENT BREAKDOWN:\n"
-            f"- Total Scheduled Investment: ${total:,.2f} USD\n"
-            f"- Processed Cash Refund: ${cash_refund:,.2f} USD (Issued to original payment method)\n"
-            f"- Retained Sanctuary Concierge Credit: ${credit_amount:,.2f} USD (Valid 18 months)\n"
-            f"- Non-Refundable Retained Cancellation Fee: ${forfeiture:,.2f} USD\n\n"
-            + (f"Earlier voucher {voided_voucher} is void and replaced by this settlement.\n\n" if voided_voucher else "")
-            + f"INSURANCE CLAIMS MEMORANDUM:\n"
-            f"This document serves as the formal carrier & host agency itemized loss statement "
-            f"for filing with credit card benefit providers (Chase Sapphire Reserve, Amex Centurion) "
-            f"or third-party travel underwriters (Allianz Global Assistance, Travel Guard)."
+            f"Date of notice: {datetime.now(timezone.utc).strftime('%B %d, %Y')} ({days_prior_to_departure} days before the trip)\n"
+            f"Cancellation terms applied: {tier_label}\n"
+            f"Reason: {cancellation_reason}\n\n"
+            f"PAYMENT SUMMARY\n"
+            f"- Trip price: ${total:,.2f} USD\n"
+            f"- Refund: ${cash_refund:,.2f} USD (to the original payment method)\n"
+            f"- Credit toward a future trip: ${credit_amount:,.2f} USD (valid 18 months)\n"
+            f"- Cancellation fee kept: ${forfeiture:,.2f} USD\n\n"
+            + (f"Earlier voucher {voided_voucher} is no longer valid; this statement replaces it.\n\n" if voided_voucher else "")
+            + f"FOR YOUR INSURANCE CLAIM\n"
+            f"You can send this statement to your travel insurer or credit card company as proof of what you paid and lost."
         )
 
         draft = ActionDraft(
@@ -1985,7 +1982,7 @@ def record_trip_split_payment(
     with serialized(db, "crm-ledger"):
         trip = load_trip_for_update(db, trip_id)
         if not trip:
-            raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+            raise HTTPException(status_code=404, detail="Booking not found")
 
         if (trip.status or "").upper() in FROZEN_TRIP_STATUSES:
             raise HTTPException(
@@ -2170,17 +2167,17 @@ def get_sanctuary_dietary_manifest(
 
         if any(w in combined for w in ["vegan", "plant-based", "ayurvedic", "sattvic"]):
             flags.append("VEGAN_AYURVEDIC")
-            protocols.append("Zero animal derivatives; organic seasonal vegetables, cold-pressed oils, no heavy alliums if sattvic.")
+            protocols.append("No animal products. If the guest eats sattvic food, no onion or garlic.")
             category_counts["VEGAN_AYURVEDIC"] += 1
 
         if any(w in combined for w in ["histamine", "anti-inflammatory", "nightshade"]):
             flags.append("LOW_HISTAMINE_ANTI_INFLAMMATORY")
-            protocols.append("Same-day catch/harvest only; zero aged/fermented foods; eliminate tomatoes, peppers, eggplants.")
+            protocols.append("Fresh food only, nothing aged or fermented. No tomatoes, peppers or eggplant.")
             category_counts["LOW_HISTAMINE_ANTI_INFLAMMATORY"] += 1
 
         if any(w in combined for w in ["pescatarian", "fish only"]):
             flags.append("PESCATARIAN_CLEAN")
-            protocols.append("Wild-caught sustainable fish, coastal botanical herbs, light olive oils.")
+            protocols.append("Fish and seafood are fine. No meat or poultry.")
             category_counts["PESCATARIAN_CLEAN"] += 1
 
         if not raw_diet.strip():
@@ -2189,7 +2186,7 @@ def get_sanctuary_dietary_manifest(
             category_counts["DIET_NOT_PROVIDED"] += 1
         elif not flags:
             flags.append("STANDARD_GOURMET_WELLNESS")
-            protocols.append("Organic farm-to-table gourmet wellness menu.")
+            protocols.append("No special diet noted. Serve the regular menu.")
             category_counts["STANDARD_GOURMET"] += 1
 
         guest_manifest.append({
@@ -2219,8 +2216,8 @@ def handle_aviation_divert(
     scheduled_airport: str = Query(..., description="Original arrival airport code e.g. PVR"),
     diverted_airport: str = Query(..., description="Diverted airport code e.g. GDL or ZLO"),
     reason: str = Query(..., description="Weather, mechanical, or air traffic diversion reason"),
-    estimated_delay_minutes: int = Query(..., ge=0, description="Additional minutes until arrival at sanctuary"),
-    ground_plan: str = "Dispatch luxury VIP SUV fleet from alternate airfield",
+    estimated_delay_minutes: int = Query(..., ge=0, description="Extra minutes until the guest reaches the hotel"),
+    ground_plan: str = "Send a car to the new airport",
     db: Session = Depends(get_db),
     admin: AdminPrincipal = Depends(get_current_admin),
 ):
@@ -2233,7 +2230,7 @@ def handle_aviation_divert(
         or_(CRMTrip.id == trip_id, CRMTrip.crm_trip_id == trip_id)
     ).first()
     if not trip:
-        raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+        raise HTTPException(status_code=404, detail="Booking not found")
 
     flight = dict(trip.smart_flight or {})
     flight["flight_status"] = "DIVERTED"
@@ -2246,16 +2243,18 @@ def handle_aviation_divert(
     trip.smart_flight = flight
 
     content = (
-        f"CRITICAL AVIATION CONTINGENCY: FLIGHT DIVERTED TO {diverted_airport.upper()}\n"
-        f"Guest: {trip.client_name} | Sanctuary: {trip.title}\n"
-        f"Scheduled Airfield: {scheduled_airport.upper()} -> Diverted Airfield: {diverted_airport.upper()}\n"
-        f"Diversion Reason: {reason}\n"
-        f"Estimated In-Transit Impact: +{estimated_delay_minutes} minutes\n"
-        f"Ground Operations Directive: {ground_plan}\n\n"
-        f"Concierge Desk Checklist:\n"
-        f"1. Cancel PVR chauffeur; reposition executive ground driver to {diverted_airport.upper()} private aviation FBO.\n"
-        f"2. Notify resort hospitality host of delayed evening arrival.\n"
-        f"3. Prepare quiet-hours private villa dining and warm herbal infusion upon late arrival."
+        f"Flight diverted to {diverted_airport.upper()}\n"
+        f"Guest: {trip.client_name}\n"
+        f"Booking: {trip.title}\n"
+        f"Planned airport: {scheduled_airport.upper()}\n"
+        f"New airport: {diverted_airport.upper()}\n"
+        f"Reason: {reason}\n"
+        f"Expected delay: {estimated_delay_minutes} minutes\n"
+        f"Transfer plan: {ground_plan}\n\n"
+        f"To do:\n"
+        f"1. Cancel the pickup at {scheduled_airport.upper()} and send a driver to {diverted_airport.upper()}.\n"
+        f"2. Tell the hotel the guest will arrive late.\n"
+        f"3. Ask the hotel to keep a late meal ready."
     )
 
     draft = ActionDraft(
@@ -2315,8 +2314,8 @@ def _reservation_trip(
         client_name=name,
         client_email=client.email,
         sanctuary_slug=cohort.slug if cohort else slug.strip().lower(),
-        title=f"KAI Sanctuary - {slug.title()}",
-        dates="Upcoming Cohort 2027",
+        title=cohort.title if cohort else f"KAI Retreat: {slug.replace('-', ' ').title()}",
+        dates=(cohort.dates if cohort else None) or "Dates to be confirmed",
         room_tier=room,
         status=status,
         total_investment=4850.0,
@@ -2324,7 +2323,7 @@ def _reservation_trip(
         deposit_status="PENDING_CLIENT_AUTHORIZATION",
         final_balance=3395.0,
         final_balance_status="SCHEDULED",
-        created_by="KAI Concierge Engine",
+        created_by="KAI Assistant",
     )
 
 
@@ -2404,7 +2403,7 @@ def atomic_reserve_cohort(
                 return {
                     "allocated": False,
                     "status": "WAITLIST",
-                    "message": f"{clean_name} is already registered on the VIP Waitlist for {sanctuary_slug}.",
+                    "message": f"{clean_name} is already on the waitlist for {sanctuary_slug}.",
                     "cohort_count": active_count,
                     "waitlist_position": position or max(1, existing_waitlist_count),
                     "intake_id": intake_id,
@@ -2426,7 +2425,7 @@ def atomic_reserve_cohort(
                 },
                 status="WAITLIST",
                 consultation_thesis={
-                    "sympathetic_tone_hypothesis": "High-intent guest placed on VIP Waitlist due to cohort saturation.",
+                    "sympathetic_tone_hypothesis": "On the waitlist because the retreat is full.",
                     "clinical_flags": ["WAITLIST_PRIORITY"],
                     "recommended_sanctuary": sanctuary_slug,
                     "recommended_room_tier": room_preference,
@@ -2442,14 +2441,11 @@ def atomic_reserve_cohort(
             refresh_client_totals(db, client)
 
             content = (
-                f"KAI SANCTUARY WAITLIST CONFIRMATION\n"
-                f"Sanctuary: {sanctuary_slug.upper()} (Capacity: {active_count}/{cohort_capacity})\n"
-                f"Guest: {full_name} ({email})\n"
-                f"VIP Waitlist Priority Position: #{waitlist_position}\n\n"
-                f"Dear {full_name},\n"
-                f"The sanctuary cohort is currently at full capacity ({cohort_capacity} guests). "
-                f"You have been granted VIP Waitlist status. In the event of a suite upgrade, "
-                f"rescheduling, or cancellation, your priority placement will automatically activate."
+                f"You are on the waitlist\n\n"
+                f"Dear {full_name},\n\n"
+                f"The {sanctuary_slug.replace('-', ' ').title()} retreat is full at the moment ({cohort_capacity} guests). "
+                f"You are number {waitlist_position} on the waitlist. If a place opens, we will write to you.\n\n"
+                f"Warm regards,\nThe KAI team"
             )
 
             draft = ActionDraft(
@@ -2469,7 +2465,7 @@ def atomic_reserve_cohort(
             return {
                 "allocated": False,
                 "status": "WAITLIST",
-                "message": f"Sanctuary cohort is currently full ({cohort_capacity}/{cohort_capacity}). {full_name} has been placed on the VIP Waitlist at Position #{waitlist_position}.",
+                "message": f"The retreat is full ({cohort_capacity}/{cohort_capacity}). {full_name} is number {waitlist_position} on the waitlist.",
                 "cohort_count": active_count,
                 "waitlist_position": waitlist_position,
                 "intake_id": intake.id,
@@ -2482,7 +2478,7 @@ def atomic_reserve_cohort(
         booking = Booking(
             reference_code=ref_code,
             retreat_id=sanctuary_slug,
-            retreat_title=f"KAI Sanctuary - {sanctuary_slug.title()}",
+            retreat_title=cohort.title if cohort else f"KAI Retreat: {sanctuary_slug.replace('-', ' ').title()}",
             full_name=full_name.strip(),
             email=email.strip().lower(),
             phone=phone.strip(),
@@ -2501,13 +2497,14 @@ def atomic_reserve_cohort(
         refresh_client_totals(db, client)
 
         content = (
-            f"KAI SANCTUARY CONFIRMATION & WELCOME DOSSIER\n"
-            f"Sanctuary: {sanctuary_slug.upper()} | Reference: {ref_code}\n"
-            f"Guest: {full_name} ({clean_email})\n"
-            f"Suite Reserved: {room_preference}\n"
-            f"Cohort Capacity Allocated: {active_count + 1}/{cohort_capacity}\n\n"
-            f"Welcome to KAI Sanctuary. Your place in this intimate {cohort_capacity}-guest cohort is being held for you. "
-            f"A deposit of ${trip.deposit_amount:,.2f} USD confirms it; our team will contact you to arrange payment."
+            f"Your place is being held\n\n"
+            f"Dear {full_name},\n\n"
+            f"We are holding a place for you on the {trip.title} retreat.\n\n"
+            f"Booking reference: {ref_code}\n"
+            f"Dates: {trip.dates}\n"
+            f"Room: {room_preference}\n\n"
+            f"A deposit of ${trip.deposit_amount:,.2f} USD confirms your place. We will contact you to arrange the payment.\n\n"
+            f"Warm regards,\nThe KAI team"
         )
 
         draft = ActionDraft(
@@ -2568,7 +2565,7 @@ def postpone_cohort_force_majeure(
         bookings = db.query(Booking).filter(slug_equals(Booking.retreat_id, norm_slug)).all()
         cohort = db.query(SanctuaryCohort).filter(slug_equals(SanctuaryCohort.slug, norm_slug)).first()
         if not (trips or bookings or cohort):
-            raise HTTPException(status_code=404, detail=f"No cohort named '{sanctuary_slug}'. Use the full cohort name, for example 'puerto-vallarta-2027'.")
+            raise HTTPException(status_code=404, detail=f"No retreat named '{sanctuary_slug}'. Use the full name, for example 'puerto-vallarta-2027'.")
         if cohort:
             cohort.status = "POSTPONED_FORCE_MAJEURE"
 
@@ -2617,18 +2614,13 @@ def postpone_cohort_force_majeure(
 
             # Auto-stage crisis liaison draft
             content = (
-                f"KAI SANCTUARY CRISIS LIAISON & FORCE MAJEURE POSTPONEMENT\n"
-                f"Sanctuary: {norm_slug.upper()} | Guest: {trip.client_name} ({trip.client_email})\n"
-                f"Event Notice: {reason}\n"
-                f"Voucher Credit Issued: ${credit_amount:,.2f} USD (100% Protection - Zero Forfeiture Penalty)\n"
-                f"Guaranteed Voucher Reference: {voucher_code}\n"
-                f"Rebooking Guarantee Window: {rebooking_window_months} Months\n\n"
+                f"Your retreat has been postponed\n\n"
                 f"Dear {trip.client_name},\n\n"
-                f"Due to extreme force majeure conditions affecting our {norm_slug.title()} sanctuary, "
-                f"your upcoming cohort has been safely postponed. Your investment is 100% protected under our "
-                f"Sanctuary Guarantee. Voucher {voucher_code} has been issued with zero forfeiture penalty and "
-                f"is valid for {rebooking_window_months} months across any KAI sanctuary.\n\n"
-                f"Our concierge team is available around the clock to adjust private aviation or commercial flight credits."
+                f"We have had to postpone your {trip.title} retreat. Reason: {reason}.\n\n"
+                f"Everything you have paid (${credit_amount:,.2f} USD) is kept as a credit, with no fee. "
+                f"Your voucher is {voucher_code}. You can use it for any KAI retreat within {rebooking_window_months} months.\n\n"
+                f"Reply to this email and we will help you choose new dates and change your flights.\n\n"
+                f"Warm regards,\nThe KAI team"
             )
 
             draft = ActionDraft(
@@ -2691,7 +2683,7 @@ class SomaticPulseTriagePayload(BaseModel):
     vagal_tone_descriptor: Optional[str] = "Calm & Grounded"
     reported_symptoms: Optional[str] = None
     private_reflection_notes: Optional[str] = None
-    operator_name: str = "Clinical Lead"
+    operator_name: str = "Nurse on duty"
 
 
 @router.post("/somatic-pulse/triage")
@@ -2766,18 +2758,17 @@ def triage_somatic_pulse_telemetry(
             client.tags = tags
 
         content = (
-            f"URGENT CLINICAL TRIAGE: ACUTE AUTONOMIC DYSAUTONOMIA SPIKE\n"
-            f"Guest: {guest_name} ({guest_email}) | Sanctuary: {payload.sanctuary_slug.upper()}\n"
-            f"Retreat Day: {payload.day_number} | Phase: {payload.phase}\n"
-            f"Somatic Telemetry: Restorative Sleep = {payload.restorative_sleep_score}/10, "
-            f"Nervous System Ease = {payload.nervous_system_ease}/10\n"
-            f"Vagal Descriptor: {payload.vagal_tone_descriptor}\n"
-            f"Reported Symptoms: {payload.reported_symptoms or 'Acute subjective dysregulation'}\n\n"
-            f"IMMEDIATE ACTIONS REQUIRED:\n"
-            f"1. On-site registered nurse bedside check within 15 minutes.\n"
-            f"2. Check orthostatic vitals: supine vs. standing BP, resting HR, and peripheral oxygen saturation.\n"
-            f"3. PROTOCOL PAUSE: Immediately withhold cryotherapy/cold plunge and active holotropic breathwork.\n"
-            f"4. Administer warm organic electrolyte hydration and initiate 1:1 restorative vagal nerve downregulation."
+            f"URGENT: NURSE CHECK NEEDED\n"
+            f"Guest: {guest_name} ({guest_email})\n"
+            f"Retreat: {payload.sanctuary_slug.replace('-', ' ').title()}, day {payload.day_number}\n"
+            f"Sleep: {payload.restorative_sleep_score}/10. Feeling at ease: {payload.nervous_system_ease}/10\n"
+            f"In the guest's words: {payload.vagal_tone_descriptor}\n"
+            f"Symptoms: {payload.reported_symptoms or 'None described'}\n\n"
+            f"DO NOW:\n"
+            f"1. A registered nurse sees the guest within 15 minutes.\n"
+            f"2. Check blood pressure lying down and standing, resting heart rate and blood oxygen.\n"
+            f"3. No cold plunge and no intense breathwork until the nurse clears the guest.\n"
+            f"4. Offer warm electrolyte drinks and a quiet place to rest."
         )
 
         draft = ActionDraft(
@@ -2837,7 +2828,7 @@ class FlightDisruptionItem(BaseModel):
 
 class BatchFlightDisruptionRequest(BaseModel):
     disruptions: List[FlightDisruptionItem]
-    operator_name: str = "Curbside Fleet Dispatcher"
+    operator_name: str = "Travel desk"
 
 
 @router.post("/cohorts/{sanctuary_slug}/batch-flight-disruption")
@@ -2937,18 +2928,13 @@ def resequence_cohort_flight_disruptions(
         vehicle_clusters.append(current_cluster)
 
     assigned_fleet = []
-    vehicle_types = ["Cadillac Escalade ESV (Private)", "Mercedes-Benz Sprinter Executive", "Lincoln Navigator L"]
-    chauffeurs = ["Mateo Calderón", "Diego Morales", "Alvaro Santos", "Carlos Vega"]
-
     for idx, cluster in enumerate(vehicle_clusters):
-        v_type = vehicle_types[idx % len(vehicle_types)]
-        driver = chauffeurs[idx % len(chauffeurs)]
         pickup_eta = cluster[-1]["arrival_time"]
 
         assigned_fleet.append({
             "run_id": f"RUN-{norm_slug.upper()[:3]}-{idx+1:02d}",
-            "vehicle_type": v_type,
-            "chauffeur_name": driver,
+            "vehicle_type": "Car to be confirmed",
+            "chauffeur_name": "Driver to be confirmed",
             "estimated_departure_time": pickup_eta,
             "passenger_count": len(cluster),
             "passengers": [
@@ -2960,36 +2946,34 @@ def resequence_cohort_flight_disruptions(
                 }
                 for c in cluster
             ],
-            "vehicle_amenities": "Chilled young coconut water, eucalyptus cold towels, ambient acoustic frequencies"
         })
 
     manifest_lines = []
     for run in assigned_fleet:
-        manifest_lines.append(f"[{run['run_id']}] {run['vehicle_type']} | Chauffeur: {run['chauffeur_name']}")
-        manifest_lines.append(f"  Curbside Staging Time: {run['estimated_departure_time']}")
+        manifest_lines.append(f"{run['run_id']}: {run['vehicle_type']}, {run['chauffeur_name']}")
+        manifest_lines.append(f"  Pickup time: {run['estimated_departure_time']}")
         for pax in run["passengers"]:
-            manifest_lines.append(f"   * Guest: {pax['name']} | Flight: {pax['flight']} @ {pax['arrival']} ({pax['terminal']})")
+            manifest_lines.append(f"   - {pax['name']}, flight {pax['flight']}, lands {pax['arrival']} ({pax['terminal']})")
         manifest_lines.append("")
 
     cancelled_lines = ""
     if cancelled_passengers:
-        cancelled_lines = "\nCANCELLED FLIGHTS (EMERGENCY AIR LIAISON REQUIRED):\n" + "\n".join(
+        cancelled_lines = "\nCancelled flights (these guests need a new flight):\n" + "\n".join(
             f"   * {c['name']} ({c['email']}) - Flight {c['flight']}" for c in cancelled_passengers
         )
 
     content = (
-        f"KAI SANCTUARY - RE-SEQUENCED AIRPORT CHAUFFEUR FLEET MANIFEST\n"
-        f"Sanctuary Cohort: {norm_slug.upper()} | Coordinated by: {payload.operator_name}\n"
-        f"Total Disrupted Inbounds: {len(payload.disruptions)} | Rescheduled Fleet Runs: {len(assigned_fleet)}\n\n"
-        f"DISPATCH RUN SCHEDULE:\n"
+        f"Updated airport pickup plan\n"
+        f"Retreat: {norm_slug.replace('-', ' ').title()}\n"
+        f"Prepared by: {payload.operator_name}\n"
+        f"Changed flights: {len(payload.disruptions)}. Pickups needed: {len(assigned_fleet)}\n\n"
         + "\n".join(manifest_lines)
-        + f"{cancelled_lines}\n\n"
-        f"All vehicles stocked with chilled coconut water, cold towels, and private terminal paging tablets."
+        + cancelled_lines
     )
 
     draft = ActionDraft(
         type="chauffeur_fleet_manifest",
-        guest_name=f"Cohort {norm_slug.title()} Fleet",
+        guest_name=f"{norm_slug.replace('-', ' ').title()} drivers",
         recipient_email="ground-logistics@kaisanctuary.com",
         content=content,
         status="pending_review",
@@ -3019,7 +3003,7 @@ class AllergenQuarantineRequest(BaseModel):
     allergen_category: str = "TREE_NUT"
     safe_alternative: str = "Organic Raw Sunflower Seed Butter & Tahini"
     action_notes: Optional[str] = "Sanitize blender carafes, wipe prep surfaces, check epi-pens"
-    operator_name: str = "Executive Chef & Nurse Concierge"
+    operator_name: str = "Kitchen and nurse"
 
 
 @router.post("/cohorts/{sanctuary_slug}/allergen-quarantine-protocol")
@@ -3071,26 +3055,27 @@ def trigger_allergen_quarantine_protocol(
             precautionary_guests.append(guest_info)
 
     high_risk_lines = "\n".join(
-        f"   * [HIGH RISK] {g['guest_name']} ({g['room_tier']}) - Notes: {g['dietary_notes']}"
+        f"   - {g['guest_name']} ({g['room_tier']}): {g['dietary_notes']}"
         for g in high_risk_guests
-    ) if high_risk_guests else "   * None identified in primary cohort"
+    ) if high_risk_guests else "   - Nobody on this retreat has an allergy on file"
 
     content = (
-        f"EMERGENCY KITCHEN QUARANTINE DIRECTIVE: ALLERGEN CROSS-CONTAMINATION\n"
-        f"Sanctuary: {norm_slug.upper()} | Authorized by: {payload.operator_name}\n"
-        f"Contaminated Inbound Item: {payload.contaminated_item} ({payload.allergen_category})\n"
-        f"Mandated Safe Substitution: {payload.safe_alternative}\n\n"
-        f"IMMEDIATE PROTOCOL MANDATES:\n"
-        f"1. Immediately seize and quarantine batch '{payload.contaminated_item}' from villa pantry.\n"
-        f"2. Sanitize all Vitamix carafes, cutting boards, and cold prep surfaces with food-grade sanitizing wash.\n"
-        f"3. High-Risk Guests with Anaphylaxis / Tree Nut Sensitivities:\n"
-        f"{high_risk_lines}\n\n"
-        f"4. On-site RN Kareena Islam alerted to verify medical readiness and epinephrine availability."
+        f"KITCHEN ALLERGY ALERT\n"
+        f"Retreat: {norm_slug.replace('-', ' ').title()}\n"
+        f"Reported by: {payload.operator_name}\n"
+        f"Unsafe item: {payload.contaminated_item} ({payload.allergen_category})\n"
+        f"Use instead: {payload.safe_alternative}\n\n"
+        f"DO NOW:\n"
+        f"1. Take '{payload.contaminated_item}' out of the kitchen and keep it apart.\n"
+        f"2. Wash blenders, cutting boards and counters with food-safe sanitizer.\n"
+        f"3. Protect these guests with allergies:\n"
+        f"{high_risk_lines}\n"
+        f"4. Tell the nurse, and check that epinephrine is at hand."
     )
 
     draft = ActionDraft(
         type="kitchen_allergen_quarantine_alert",
-        guest_name=f"Cohort {norm_slug.title()} Kitchen Brigade",
+        guest_name=f"{norm_slug.replace('-', ' ').title()} kitchen",
         recipient_email="executive-chef@kaisanctuary.com",
         content=content,
         status="pending_review",
@@ -3117,12 +3102,12 @@ def trigger_allergen_quarantine_protocol(
 # ──── Scenario 26: Private Air Charter Manifest & Crew Rest Compliance ────
 
 class PrivateCharterManifestRequest(BaseModel):
-    aircraft_type: str = "Gulfstream G650ER"
-    tail_number: str = "N889KJ"
-    operator_name: str = "NetJets VIP Flight Operations"
+    aircraft_type: str = "Aircraft to be confirmed"
+    tail_number: str = "To be confirmed"
+    operator_name: str = "Charter company to be confirmed"
     origin_icao: str = "KTEB"
     destination_icao: str = "MMPR"
-    fbo_handling_agent: str = "Aerotron FBO Puerto Vallarta"
+    fbo_handling_agent: str = "To be confirmed"
     departure_time: str = "To be confirmed"
     estimated_arrival_time: str = "To be confirmed"
     passenger_count: int = Field(4, ge=0, le=100)
@@ -3147,7 +3132,7 @@ def process_private_charter_manifest(
     """
     trip = load_trip_for_update(db, trip_id)
     if not trip:
-        raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+        raise HTTPException(status_code=404, detail="Booking not found")
 
     max_payload_lbs = 2500.0 if "g650" in payload.aircraft_type.lower() else 1800.0
     passenger_weight_lbs = payload.passenger_count * 185.0
@@ -3176,17 +3161,18 @@ def process_private_charter_manifest(
     trip.smart_flight = {**(trip.smart_flight if isinstance(trip.smart_flight, dict) else {}), **flight_info}
 
     content = (
-        f"PRIVATE AVIATION CHARTER BRIEFING & FBO TARMAC MANIFEST\n"
-        f"Guest / Group Lead: {trip.client_name} | Trip: {trip.title}\n"
-        f"Aircraft: {payload.aircraft_type} ({payload.tail_number}) | Operator: {payload.operator_name}\n"
-        f"Flight Route: {payload.origin_icao} -> {payload.destination_icao}\n"
-        f"Scheduled Touchdown: {payload.estimated_arrival_time}\n"
-        f"FBO Handling: {payload.fbo_handling_agent}\n"
-        f"Gross Payload: {gross_payload_lbs:.1f} lbs / {max_payload_lbs:.1f} lbs limit "
-        f"({'CLEARED' if weight_balance_cleared else 'EXCEEDED'})\n"
-        f"Crew Part 135 Duty Status: {crew_status} ({payload.pilot_duty_hours:.1f} hrs)\n\n"
-        f"TARMAC PROTOCOL: Chauffeur vehicle cleared for airside tarmac escort. "
-        f"Luggage assistance for {payload.total_luggage_weight_lbs} lbs baggage + {payload.cargo_equipment_weight_lbs} lbs somatic equipment."
+        f"Private charter details\n"
+        f"Guest: {trip.client_name}\n"
+        f"Booking: {trip.title}\n"
+        f"Aircraft: {payload.aircraft_type} ({payload.tail_number}), operated by {payload.operator_name}\n"
+        f"Route: {payload.origin_icao} to {payload.destination_icao}\n"
+        f"Landing: {payload.estimated_arrival_time}\n"
+        f"Airport handling: {payload.fbo_handling_agent}\n"
+        f"Weight: {gross_payload_lbs:.0f} lbs of {max_payload_lbs:.0f} lbs allowed "
+        f"({'within the limit' if weight_balance_cleared else 'OVER THE LIMIT'})\n"
+        f"Crew hours: {payload.pilot_duty_hours:.1f} of 14 allowed "
+        f"({'within the limit' if crew_duty_cleared else 'OVER THE LIMIT, a relief crew is needed'})\n"
+        f"Luggage: {payload.total_luggage_weight_lbs:.0f} lbs, plus {payload.cargo_equipment_weight_lbs:.0f} lbs of equipment"
     )
 
     draft = ActionDraft(
@@ -3275,16 +3261,12 @@ def resolve_room_allocation_conflict(
         client_b.tags = tags
 
     content = (
-        f"KAI SANCTUARY - VIP COMPLIMENTARY SUITE UPGRADE & WELCOME NOTICE\n"
-        f"Guest: {secondary_trip.client_name} ({secondary_trip.client_email})\n"
-        f"Sanctuary: {norm_slug.upper()} | Coordinated by Founder: {payload.operator_name}\n\n"
+        f"Your room has been upgraded\n\n"
         f"Dear {secondary_trip.client_name},\n\n"
-        f"To ensure you have extra space and quiet privacy during your upcoming retreat, "
-        f"our founders have upgraded your accommodation to our premier {payload.upgrade_room_tier} "
-        f"with our compliments (Value: +$4,350.00 complimentary upgrade).\n\n"
-        f"In addition, we have credited ${payload.complimentary_spa_credit:,.2f} USD to your personal sanctuary folio "
-        f"for restorative bodywork and private hydrotherapy sessions.\n\n"
-        f"We look forward to welcoming you into deep stillness."
+        f"We have moved you to the {payload.upgrade_room_tier} for your {secondary_trip.title} retreat, at no extra cost.\n\n"
+        f"We have also added a ${payload.complimentary_spa_credit:,.2f} USD spa credit to your stay.\n\n"
+        f"We look forward to welcoming you.\n\n"
+        f"Warm regards,\nThe KAI team"
     )
 
     draft = ActionDraft(
@@ -3341,14 +3323,14 @@ def _moved_indoors(block: Any, indoor_versions: Dict[str, str], first_day: Optio
             return block
     elif not outdoor:
         return block
-    moved = {**block, "location": "Indoor Geodesic Sanctuary Dome", "weather_note": f"Moved indoors: {event}"}
+    moved = {**block, "location": "Indoors (room to be confirmed)", "weather_note": f"Moved indoors: {event}"}
     if activity:
         moved["activity"] = indoor_versions.get(activity, activity)
     return moved
 
 
 class WeatherItineraryPivotRequest(BaseModel):
-    weather_event: str = "Tropical Rain Squall & 40kt Coastal Wind Shift"
+    weather_event: str = "Heavy rain and strong wind"
     precipitation_probability: float = 95.0
     wind_gust_kmh: float = 48.0
     severity: str = "SEVERE_WEATHER_ALERT"
@@ -3378,10 +3360,10 @@ def pivot_cohort_weather_itinerary(
     affected_day = parse_date(payload.affected_date)
 
     itinerary_pivot_map = {
-        "Sunrise Banderas Bay Beach Pranayama": "Geodesic Sanctuary Dome Breathwork & 432Hz Sound Immersion",
-        "Outdoor Ocean Hydrotherapy Circuit": "Indoor Thermal Magnesium Flotation & Infrared Vitality Circuit",
-        "Coastal Cliffside Walking Meditation": "Pavilion Somatic Psoas Release & Guided Restorative Nidra",
-        "Open-Air Starlight Terrace Dining": "Candlelit Hacienda Glass Conservatory Dining",
+        "Sunrise Banderas Bay Beach Pranayama": "Morning breathwork, indoors",
+        "Outdoor Ocean Hydrotherapy Circuit": "Indoor pool and sauna",
+        "Coastal Cliffside Walking Meditation": "Guided stretching and rest, indoors",
+        "Open-Air Starlight Terrace Dining": "Dinner indoors",
     }
 
     updated_trips_count = 0
@@ -3395,24 +3377,18 @@ def pivot_cohort_weather_itinerary(
         updated_trips_count += 1
 
     content = (
-        f"KAI SANCTUARY - MICROCLIMATE WEATHER ADAPTATION & RETREAT SCHEDULE PIVOT\n"
-        f"Sanctuary: {norm_slug.upper()} | Date: {payload.affected_date}\n"
-        f"Telemetry Notice: {payload.weather_event} (Precipitation: {payload.precipitation_probability}%, Gusts: {payload.wind_gust_kmh} km/h)\n"
-        f"Guidance by Founders: {payload.operator_name}\n\n"
-        f"Dear Guests,\n\n"
-        f"Due to morning coastal squalls across the bay, we have moved our morning sessions inside to our "
-        f"climate-controlled Geodesic Sanctuary Dome and heated Magnesium Flotation Suites.\n\n"
-        f"REVISED DAILY FLOW:\n"
-        f" • 07:30 AM — Geodesic Sanctuary Dome Breathwork & 432Hz Crystal Sound Immersion\n"
-        f" • 10:30 AM — Thermal Magnesium Hydrotherapy & Infrared Sauna\n"
-        f" • 02:00 PM — Restorative Somatic Psoas Release with Nurse Kareena\n"
-        f" • 07:00 PM — Candlelit Glass Conservatory Farm-to-Table Gastronomy\n\n"
-        f"Hot botanical adaptogen teas and warm cashmere wraps are staged in the main pavilion."
+        f"Change of plan because of the weather\n\n"
+        f"Dear guests,\n\n"
+        f"The forecast for {payload.affected_date} is: {payload.weather_event} "
+        f"(chance of rain {payload.precipitation_probability:.0f}%, gusts up to {payload.wind_gust_kmh:.0f} km/h).\n\n"
+        f"We are moving that day's outdoor activities indoors. Times stay the same unless we tell you otherwise, "
+        f"and we will confirm the room on the day.\n\n"
+        f"Warm regards,\nThe KAI team"
     )
 
     draft = ActionDraft(
         type="weather_itinerary_pivot_announcement",
-        guest_name=f"Cohort {norm_slug.title()} Guests",
+        guest_name=f"{norm_slug.replace('-', ' ').title()} guests",
         recipient_email="concierge@kaisanctuary.com",
         content=content,
         status="pending_review",
@@ -3493,16 +3469,15 @@ def ingest_review_with_sentiment_triage(
             client.tags = tags
 
         content = (
-            f"FOUNDER RED-ALERT: POST-RETREAT EXPERIENCE RECOVERY OUTREACH\n"
-            f"Guest: {payload.guest_name} ({clean_email}) | Sanctuary: {norm_slug.upper()}\n"
-            f"Reported Rating: {payload.overall_rating}/5.0 (Quietude: {payload.quietude_score}%, Sleep: {payload.deep_sleep_score}%)\n"
-            f"Flagged Grievance: '{payload.review_text}'\n"
-            f"Pre-Approved Service Recovery Voucher: ${1500.00:,.2f} USD ({recovery_voucher})\n\n"
-            f"FOUNDER ACTION REQUIRED (Kareena Islam, BSN, RN):\n"
-            f"1. Conduct personal phone call to {payload.guest_name} within 4 hours.\n"
-            f"2. Acknowledge and apologize for the acoustic/session disruption.\n"
-            f"3. Offer 1:1 complimentary clinical musculoskeletal evaluation if physical strain reported.\n"
-            f"4. Extend $1,500 future retreat credit ({recovery_voucher}) toward any 2027 sanctuary."
+            f"UNHAPPY GUEST: PLEASE CALL\n"
+            f"Guest: {payload.guest_name} ({clean_email})\n"
+            f"Retreat: {norm_slug.replace('-', ' ').title()}\n"
+            f"Rating: {payload.overall_rating}/5 (quiet: {payload.quietude_score}%, sleep: {payload.deep_sleep_score}%)\n"
+            f"What they wrote: '{payload.review_text}'\n\n"
+            f"SUGGESTED STEPS:\n"
+            f"1. Call {payload.guest_name} today and apologize.\n"
+            f"2. If they mention an injury or pain, ask Kareena to speak with them.\n"
+            f"3. If you want to offer a credit, code {recovery_voucher} is reserved for ${1500.00:,.2f} USD off a future trip."
         )
 
         draft = ActionDraft(
@@ -3518,13 +3493,11 @@ def ingest_review_with_sentiment_triage(
         recovery_voucher = None
 
         content = (
-            f"KAI SANCTUARY - POST-RETREAT INTEGRATION & CONTINUITY GRATITUDE\n"
-            f"Guest: {payload.guest_name} | Sanctuary: {norm_slug.upper()}\n"
-            f"Reflection: '{payload.review_text}'\n\n"
-            f"Dear {payload.guest_name},\n"
-            f"Thank you for sharing your restorative journey with us. Your words embody the stillness "
-            f"we strive to cultivate. As you transition into your 30-day post-retreat continuity arc, "
-            f"remember to maintain your morning 4-7-8 vagal breathwork and evening blue-light dampening."
+            f"Thank you for your kind words\n\n"
+            f"Dear {payload.guest_name},\n\n"
+            f"Thank you for telling us about your {norm_slug.replace('-', ' ').title()} trip. It means a lot to the whole team.\n\n"
+            f"We would love to welcome you again.\n\n"
+            f"Warm regards,\nThe KAI team"
         )
 
         draft = ActionDraft(
@@ -3600,7 +3573,7 @@ def handle_lost_luggage_emergency(
         or_(CRMTrip.id == trip_id, CRMTrip.crm_trip_id == trip_id)
     ).first()
     if not trip:
-        raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+        raise HTTPException(status_code=404, detail="Booking not found")
 
     client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
     if client:
@@ -3624,24 +3597,24 @@ def handle_lost_luggage_emergency(
     trip.smart_flight = flight_dict
 
     capsule_items = [
-        f"2x Organic Bamboo Ribbed Yoga Sets ({payload.guest_top_size} Top / {payload.guest_bottom_size} Bottom)",
-        f"1x Italian Pure Linen Evening Lounge Set in {payload.preferred_colors[0] if payload.preferred_colors else 'Linen'}",
-        f"1x Botanical Washed Organic Cotton Bathrobe & Sleepwear",
-        f"1x Natural Jute Resort Slides (Size {payload.guest_shoe_size})",
-        "1x Luxury Botanical Skincare Kit (Reef-Safe SPF 50+, Botanical Bug Spray, Adaptogenic Face Mist)",
+        f"2 comfortable outfits ({payload.guest_top_size} top / {payload.guest_bottom_size} bottom)",
+        f"1 evening outfit{' in ' + payload.preferred_colors[0] if payload.preferred_colors else ''}",
+        "1 bathrobe and sleepwear",
+        f"1 pair of sandals (size {payload.guest_shoe_size})",
+        "Toiletries, sunscreen and bug spray",
     ]
 
     content = (
-        f"KAI SANCTUARY - LOST LUGGAGE CONCIERGE & COMPLIMENTARY WARDROBE PROVISION\n"
-        f"Guest: {trip.client_name} ({trip.client_email}) | Trip: {trip.title}\n"
-        f"Missing Baggage Claim: {payload.baggage_claim_tag} ({payload.carrier_airline} {payload.flight_number})\n"
-        f"Courier Tracking: {payload.courier_tracking_url or 'Pending carrier handover'}\n"
-        f"Coordinated by: {payload.operator_name}\n\n"
-        f"COMPLIMENTARY BOUTIQUE CAPSULE WARDROBE STAGED ($0.00 Folio Waiver):\n"
-        + "\n".join(f" • {item}" for item in capsule_items)
-        + f"\n\nRESORT COURIER CLEARANCE:\n"
-        f"Front gate security instructed to receive courier package for claim {payload.baggage_claim_tag} "
-        f"24/7 and deliver immediately to suite {trip.room_tier}."
+        f"Lost luggage\n"
+        f"Guest: {trip.client_name} ({trip.client_email})\n"
+        f"Booking: {trip.title}\n"
+        f"Airline and flight: {payload.carrier_airline} {payload.flight_number}\n"
+        f"Bag claim number: {payload.baggage_claim_tag}\n"
+        f"Tracking: {payload.courier_tracking_url or 'not available yet'}\n"
+        f"Handled by: {payload.operator_name}\n\n"
+        f"Items to get for the guest, at no charge:\n"
+        + "\n".join(f" - {item}" for item in capsule_items)
+        + f"\n\nAsk the front desk to accept the bag at any hour and take it to the guest's room ({trip.room_tier})."
     )
 
     draft = ActionDraft(
@@ -3682,7 +3655,7 @@ class ThermalShockEscalationRequest(BaseModel):
     core_temp_c: float = Field(35.4, ge=20, le=45, allow_inf_nan=False)
     shivering_duration_minutes: int = Field(25, ge=0, le=1440)
     reported_symptoms: str = "Extreme peripheral shivering, blue-tinged lips, shortness of breath after 3-minute cold plunge"
-    operator_name: str = "Nurse Concierge Station"
+    operator_name: str = "Nurse on duty"
 
 
 @router.post("/somatic-pulse/thermal-shock-escalation")
@@ -3733,23 +3706,24 @@ def triage_thermal_shock_escalation(
     db.add(pulse)
 
     vitals = (
-        f"Guest: {guest_name} ({clean_email}) | Sanctuary: {payload.sanctuary_slug.upper()}\n"
-        f"Retreat Day: {payload.day_number} | Triage Officer: {payload.operator_name}\n\n"
+        f"Guest: {guest_name} ({clean_email})\n"
+        f"Retreat: {payload.sanctuary_slug.replace('-', ' ').title()}, day {payload.day_number}\n"
+        f"Reported by: {payload.operator_name}\n\n"
         f"READINGS:\n"
-        f" • Blood Oxygen (SpO2): {payload.spo2_percent}%{' (below 90%)' if payload.spo2_percent < 90.0 else ''}\n"
-        f" • Resting Heart Rate: {payload.resting_hr_bpm} bpm\n"
-        f" • Core Body Temp: {payload.core_temp_c}°C{' (below 35.5°C)' if payload.core_temp_c < 35.5 else ''}\n"
-        f" • Shivering Duration: {payload.shivering_duration_minutes} minutes\n"
+        f" • Blood oxygen (SpO2): {payload.spo2_percent}%{' (below 90%)' if payload.spo2_percent < 90.0 else ''}\n"
+        f" • Resting heart rate: {payload.resting_hr_bpm} bpm\n"
+        f" • Core body temperature: {payload.core_temp_c}°C{' (below 35.5°C)' if payload.core_temp_c < 35.5 else ''}\n"
+        f" • Shivering for: {payload.shivering_duration_minutes} minutes\n"
         f" • Symptoms: '{payload.reported_symptoms}'\n\n"
     )
     content = (
-        f"CRITICAL CLINICAL ESCALATION: ACUTE THERMAL SHOCK & HYPOTHERMIA ALERT\n"
+        f"URGENT: GUEST DANGEROUSLY COLD (HYPOTHERMIA OR LOW OXYGEN)\n"
         f"{vitals}"
-        f"MANDATORY CLINICAL ACTIONS (Kareena Islam, BSN, RN):\n"
-        f"1. PROTOCOL LOCK: Immediately lock out guest from cold plunge, ice baths, and ocean swimming.\n"
-        f"2. Wrap in warm infrared thermal blanket and administer heated magnesium foot immersion.\n"
-        f"3. Administer 2L/min nasal cannula supplemental oxygen until SpO2 stabilizes >= 96%.\n"
-        f"4. Provide warm cinnamon, ginger, and turmeric organic vasodilating infusion."
+        f"DO NOW (nurse in charge: Kareena Islam, RN):\n"
+        f"1. No cold plunge, ice bath or ocean swimming for this guest.\n"
+        f"2. Wrap the guest in a warm blanket and give a warm foot bath.\n"
+        f"3. Nurse only: oxygen at 2 L/min by nasal tube until blood oxygen (SpO2) stays at 96% or above.\n"
+        f"4. Give a warm drink, such as ginger tea."
     ) if is_critical_thermal_shock else (
         f"NURSE REVIEW: MILD THERMAL DISCOMFORT\n"
         f"{vitals}"
@@ -3832,6 +3806,7 @@ def settle_multi_guest_split_folio(
     if abs(total_pct - 100.0) > 0.01:
         raise HTTPException(status_code=400, detail=f"Split percentages must total exactly 100.0% (Current sum: {total_pct:.2f}%)")
 
+    cohort = find_cohort(db, norm_slug)
     emails = [r.guest_email.strip().lower() for r in payload.split_records]
     if len(set(emails)) != len(emails):
         raise HTTPException(status_code=422, detail="Each co-occupant needs a different email address.")
@@ -3885,8 +3860,8 @@ def settle_multi_guest_split_folio(
                     client_name=split.guest_name,
                     client_email=clean_email,
                     sanctuary_slug=norm_slug,
-                    title=f"KAI Sanctuary - {payload.villa_tier} (Share)",
-                    dates="Upcoming Cohort 2027",
+                    title=f"KAI Retreat: {payload.villa_tier} (shared)",
+                    dates=(cohort.dates if cohort else None) or "Dates to be confirmed",
                     room_tier=payload.villa_tier,
                     status="PROPOSED_ITINERARY",
                     deposit_status="PENDING_CLIENT_AUTHORIZATION",
@@ -3933,24 +3908,24 @@ def settle_multi_guest_split_folio(
             _record_trip_timeline_event(
                 trip,
                 "FOLIO_SPLIT",
-                f"Suite Folio Split: {split.percentage_share:g}% Share",
-                f"Share of {payload.villa_tier}: ${share_amount:,.2f}. Paid to date: ${total_paid:,.2f}. Balance due: ${balance_due:,.2f}.",
+                f"Room cost split: {split.percentage_share:g}% share",
+                f"Share of {payload.villa_tier}: ${share_amount:,.2f}. Paid so far: ${total_paid:,.2f}. Still to pay: ${balance_due:,.2f}.",
                 payload.operator_name,
             )
             refresh_client_totals(db, client)
 
             payment_line = (
-                f"Payment Received: {split.payment_method.upper()} | Reference: {clean_ref}\n" if split.payment_received else ""
+                f"Payment received: {split.payment_method}, reference {clean_ref}\n" if split.payment_received else ""
             )
             content = (
-                f"KAI WELLNESS RETREATS - SHARED SUITE STATEMENT\n"
-                f"Villa Accommodation: {payload.villa_tier} | Sanctuary: {norm_slug.upper()}\n"
-                f"Co-Occupant: {split.guest_name} ({clean_email})\n"
-                f"Allocated Share: {split.percentage_share:.1f}% (${share_amount:,.2f} USD of ${payload.total_stay_investment:,.2f} USD master villa stay)\n"
+                f"Your share of the room\n\n"
+                f"Dear {split.guest_name},\n\n"
+                f"Room: {payload.villa_tier}\n"
+                f"Your share: {split.percentage_share:g}%, ${share_amount:,.2f} of ${payload.total_stay_investment:,.2f} USD\n"
                 f"{payment_line}"
-                f"Paid to Date: ${total_paid:,.2f} USD\n"
-                f"Balance Due: ${balance_due:,.2f} USD\n"
-                f"Folio Status: {'SETTLED IN FULL' if balance_due == 0 else 'BALANCE DUE'}"
+                f"Paid so far: ${total_paid:,.2f} USD\n"
+                f"Still to pay: {'nothing, thank you' if balance_due == 0 else f'${balance_due:,.2f} USD'}\n\n"
+                f"Warm regards,\nThe KAI team"
             )
 
             draft = ActionDraft(
@@ -4001,7 +3976,7 @@ class PassportValidityCheckRequest(BaseModel):
     passport_expiry_date: str = "2027-04-10"
     retreat_arrival_date: str = "2027-02-18"
     retreat_departure_date: str = "2027-02-25"
-    operator_name: str = "Grand Travel Concierge Desk"
+    operator_name: str = "Travel desk"
 
 
 @router.post("/trips/{trip_id}/passport-validity-check")
@@ -4022,7 +3997,7 @@ def verify_passport_immigration_validity(
         or_(CRMTrip.id == trip_id, CRMTrip.crm_trip_id == trip_id)
     ).first()
     if not trip:
-        raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
+        raise HTTPException(status_code=404, detail="Booking not found")
 
     client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
 
@@ -4061,22 +4036,21 @@ def verify_passport_immigration_validity(
             client.tags = tags
 
         validity_summary = (
-            f"EXPIRED ({expiry_dt.isoformat()})"
+            f"expired on {expiry_dt.isoformat()}"
             if is_expired
-            else f"{days_remaining} Days — Minimum Required: 180 Days"
+            else f"{days_remaining} days left on arrival"
         )
         content = (
-            f"URGENT IMMIGRATION ADVISORY: PASSPORT EXPIRATION WITHIN 6 MONTHS\n"
-            f"Guest: {trip.client_name} ({trip.client_email}) | Trip: {trip.title}\n"
-            f"Passport Country: {payload.passport_country} | Number ending: {(payload.passport_number or '')[-4:] or 'not on file'}\n"
-            f"Passport Expiration: {expiry_dt.isoformat()}\n"
-            f"Retreat Arrival: {arrival_dt.isoformat()} (Validity Remaining: {validity_summary})\n\n"
-            f"IMMIGRATION HAZARD:\n"
-            f"International border authorities and commercial airlines will deny boarding if passport "
-            f"validity is under 6 months upon entry into Costa Rica / Mexico.\n\n"
-            f"IMMEDIATE ACTION MANDATED:\n"
-            f"1. Enroll in 24-48 hour expedited courier passport renewal (Travisa / It's Easy / RushMyPassport).\n"
-            f"2. Dedicated concierge liaison assigned to monitor passport issuance and update airline PNR."
+            f"Please renew your passport before you travel\n\n"
+            f"Dear {trip.client_name},\n\n"
+            f"The {payload.passport_country} passport on your booking for {trip.title} "
+            f"(number ending {(payload.passport_number or '')[-4:] or 'not on file'}) needs renewing.\n\n"
+            f"Passport expires: {expiry_dt.isoformat()}\n"
+            f"You arrive: {arrival_dt.isoformat()} ({validity_summary})\n\n"
+            f"We ask for at least 6 months left on the passport when you arrive, because an airline may refuse boarding with less. "
+            f"Please apply for a renewal now, and use the expedited service if your trip is close. "
+            f"Send us the new number and expiry date when you have them.\n\n"
+            f"Warm regards,\nThe KAI team"
         )
 
         draft = ActionDraft(
@@ -4098,10 +4072,11 @@ def verify_passport_immigration_validity(
             client.tags = [t for t in (client.tags or []) if t != "PASSPORT_EXPEDITED_RENEWAL_REQUIRED"]
 
         content = (
-            f"KAI SANCTUARY - TRAVEL DOCUMENT CLEARANCE CONFIRMATION\n"
-            f"Guest: {trip.client_name} | Document: {payload.passport_country} Passport\n"
-            f"Passport validity verified: {days_remaining} days remaining beyond arrival date. "
-            f"Complies with international 6-month validity standards."
+            f"Your passport is fine for this trip\n\n"
+            f"Dear {trip.client_name},\n\n"
+            f"Your {payload.passport_country} passport has {days_remaining} days left when you arrive, "
+            f"which is more than the 6 months we ask for. There is nothing you need to do.\n\n"
+            f"Warm regards,\nThe KAI team"
         )
 
         draft = ActionDraft(
@@ -4138,7 +4113,7 @@ def verify_passport_immigration_validity(
 
 class BodyworkSessionBookingRequest(BaseModel):
     practitioner_name: str = "Kareena Islam, BSN, RN"
-    practitioner_service: str = "1:1 Somatic Vagal Nerve Release & Myofascial Psoas Calibration"
+    practitioner_service: str = "One-to-one massage and bodywork"
     client_name: str
     client_email: str
     session_date: str = "Date to be confirmed"

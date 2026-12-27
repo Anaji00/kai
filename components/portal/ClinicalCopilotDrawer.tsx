@@ -364,7 +364,7 @@ export default function ClinicalCopilotDrawer({
                 KAI Advisor Assistant
               </h2>
               <p className="text-[11px] text-[#5C6B5E] truncate">
-                {activeGuestName ? `Focused on ${activeGuestName}` : "Live CRM & guest concierge helper"}
+                {activeGuestName ? `Focused on ${activeGuestName}` : "Answers from your guest records"}
               </p>
             </div>
           </div>

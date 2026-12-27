@@ -16,7 +16,7 @@ from backend.sidecar.services.continuity_service import generate_continuity_mile
 
 logger = logging.getLogger("kai_continuity_router")
 
-router = APIRouter(prefix="/continuity", tags=["30-Day Post-Sanctuary Continuity"])
+router = APIRouter(prefix="/continuity", tags=["Follow-up emails after a trip"])
 
 
 @router.post("/generate-arc", response_model=ContinuityArcResponse)
@@ -25,14 +25,11 @@ def generate_post_retreat_continuity_arc(
     db: Session = Depends(get_db)
 ):
     """
-    30-Day Post-Sanctuary Continuity of Care Journey Generator.
-    Creates 4 personalized post-retreat integration milestones (Day 3 Grounding,
-    Day 7 Blue Zone Nutrition, Day 14 432Hz Sound Immersion, Day 28 Priority Circle).
-    Stages all milestones into ActionDrafts with status pending_review (Zero Autonomous Writes).
+    Writes the four follow-up emails for the days 3, 7, 14 and 28 after a trip. Each waits for review.
     """
     intake = db.query(StagingIntake).filter(StagingIntake.id == payload.intake_id).first()
     if not intake:
-        raise HTTPException(status_code=404, detail=f"Staged intake '{payload.intake_id}' not found.")
+        raise HTTPException(status_code=404, detail=f"Inquiry not found.")
 
     departure_dt = None
     if payload.departure_date:
@@ -93,7 +90,7 @@ def generate_post_retreat_continuity_arc(
         departure_date=departure_dt.strftime("%Y-%m-%d"),
         milestones=staged_milestones,
         staged_draft_count=len(staged_milestones),
-        message=f"Successfully generated 4-milestone post-retreat continuity arc for {intake.client_name}. All 4 integration drafts staged for review."
+        message=f"Four follow-up emails for {intake.client_name} are waiting under To approve."
     )
 
 

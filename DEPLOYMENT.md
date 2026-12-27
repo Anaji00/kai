@@ -32,12 +32,16 @@ Doing it on neon.tech directly works too. Copy the **pooled** connection string 
 | `GROQ_API_KEY` | from https://console.groq.com/keys |
 | `NEXT_PUBLIC_SITE_URL` | `https://kaiwellnessretreats.com` |
 | `KAREENA_ROUTING_EMAIL` | `kareena@grandtravelcruise.com` |
+| `ARMAAN_ROUTING_EMAIL` | `armaan@grandtravelcruise.com` |
+| `CRON_SECRET` | 32+ random characters. Vercel sends it with the daily reminder run (`/api/cron/milestones`, 14:00 UTC); without it that run is refused |
 
 **Delete `FASTAPI_BACKEND_URL` if you added it earlier.** The site now finds the backend on its own
 deployment, and the old value points at an `api.` address that no longer exists.
 
 With `ENVIRONMENT=production`, the API refuses to serve if any secret above is empty or a repo
-default. The function log names the missing ones.
+default. The function log names the missing ones. Add every secret above before you switch `ENVIRONMENT`
+to `production`. While it is anything else, webhooks answer 503 until `WEBHOOK_HMAC_SECRET` and
+`WHATSAPP_WEBHOOK_VERIFY_TOKEN` are set.
 
 Then **Deployments → Redeploy**.
 
@@ -45,7 +49,9 @@ Then **Deployments → Redeploy**.
 `https://kaiwellnessretreats.com/api/v1/health` must show `"databasePersistent": true`. If it shows `false`,
 the function is still using temporary storage: check `DATABASE_URL`, then redeploy.
 
-Tables, the retreat list and the first operator account are created automatically at startup.
+Tables, the retreat list and the first operator account are created automatically at startup. Startup also
+corrects older records once: sample texts written by earlier versions get their current wording, and made-up
+reviews and transfers are marked `SAMPLE` and hidden. Text that staff have edited is left alone.
 `ADMIN_PASSWORD` is only read when no operator exists, so changing it later does not change the password.
 
 Don't run `synthetic_data_seeder` against the live database: it adds made-up guests and leads to the real CRM.
@@ -89,7 +95,8 @@ disconnect it under **Website → Settings → Domains**, then delete the preset
 - [ ] `https://kaiwellnessretreats.com/api/v1/health` → 200 (Python function is live).
 - [ ] `/portal` redirects to `/portal/login`, and after signing in the drafts list loads.
 - [ ] `https://kaiwellnessretreats.com/api/v1/drafts/stats` with no session returns 401.
-- [ ] A test booking on `/book` succeeds.
+- [ ] `/portal` pages load after signing in, and *Guests & Bookings* shows the right number of open places.
+- [ ] A test booking on `/book` succeeds. Delete it afterwards: it takes a place.
 
 The old records had a 4-hour TTL, so some visitors may see Squarespace for up to 4 hours after the switch.
 

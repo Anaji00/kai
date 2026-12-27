@@ -198,7 +198,10 @@ def validate_guest_token(token: str, db: Optional[Session] = None) -> Optional[D
 
 
 def revoke_guest_token(token_or_hash: str, db: Optional[Session] = None) -> bool:
-    """Revokes a magic-link token, or a signed-in guest session given its id, immediately."""
+    """
+    Ends a guest's access at once, given a private link or a session id. An opened link has already been exchanged for a
+    session of its own, so every link and session of that guest for the same booking ends with it.
+    """
     import re
     # SHA-256 hex hashes are exactly 64 lowercase hex characters.
     # secrets.token_urlsafe(48) also produces 64 chars but contains base64url chars (-, _)
@@ -212,6 +215,10 @@ def revoke_guest_token(token_or_hash: str, db: Optional[Session] = None) -> bool
         ).first()
         if rec:
             rec.is_revoked = True
+            if rec.intake_id:
+                s.query(GuestPortalSession).filter(
+                    GuestPortalSession.intake_id == rec.intake_id, GuestPortalSession.email == rec.email
+                ).update({"is_revoked": True}, synchronize_session=False)
             s.commit()
             return True
         return False

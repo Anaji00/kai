@@ -29,14 +29,14 @@ from backend.sidecar.services.thesis_rag import (
 )
 from backend.sidecar.services.clinical_governance_engine import clinical_hold_conflict, screen_intake
 from backend.sidecar.services.crm_client import crm_client
-from backend.sidecar.services.cohort_capacity import CLOSED_COHORT_STATUSES, DEFAULT_CAPACITY, holds_place, occupied_places
+from backend.sidecar.services.cohort_capacity import CLOSED_COHORT_STATUSES, DEFAULT_CAPACITY, holds_place, occupied_places, retreat_names
 from backend.sidecar.services.crm_ledger import serialized, slug_equals
 from backend.sidecar.services.voice_transcriber import extract_entities_from_transcript
 from backend.sidecar.services.llm_service import transcribe_audio, LLMServiceError
 from backend.dependencies.auth import get_current_admin
 from backend.services.auth_service import AdminPrincipal, record_audit, record_clinical_access
 
-router = APIRouter(prefix="/intakes", tags=["KAI Sanctuary CRM: Guest Inquiries & Guides"])
+router = APIRouter(prefix="/intakes", tags=["Inquiries"])
 
 
 def _clean_intake_text(val: Optional[str]) -> str:
@@ -62,7 +62,7 @@ def create_staged_intake(
     clean_email = str(payload.email).strip().lower()
     clean_name = _clean_intake_text(payload.client_name) or "Valued Guest"
     clean_phone = _clean_intake_text(payload.phone) or None
-    clean_room = _clean_intake_text(payload.room_tier) or "Private Ocean Canopy Villa"
+    clean_room = _clean_intake_text(payload.room_tier) or "Not chosen yet"
 
     existing = db.query(StagingIntake).filter(
         func.lower(StagingIntake.email) == clean_email,
@@ -121,7 +121,7 @@ def create_staged_intake(
     draft = ActionDraft(
         type="guest_intake",
         guest_name=clean_name,
-        content=f"{draft_prefix}Restorative guest intake staged for {clean_name} ({target_slug}). Status: PENDING_APPROVAL. Awaiting founder review and Sanctuary CRM commitment.",
+        content=f"{draft_prefix}New inquiry from {clean_name} for {target_slug.replace('-', ' ').title()}. Approve it to add the guest and a proposed booking to the CRM.",
         target_entity_type="staging_intakes",
         target_entity_id=str(intake.id),
         target_entity_version_hash=intake_occ_hash,
@@ -243,10 +243,10 @@ def stage_intake_from_voice_memo(
         guest_name=extracted["client_name"],
         recipient_email="kareena@grandtravelcruise.com, armaan@grandtravelcruise.com",
         content=(
-            f"Automated Voice-to-Record Flight & Transfer Task for {extracted['client_name']}\n"
-            f"Sanctuary: {extracted['sanctuary_slug']}\n"
-            f"Departure Airport: {extracted['flight_request'].get('departure_airport') or 'not given'}\n"
-            f"Room Suite: {extracted['room_tier']}"
+            f"Flight and transfer request for {extracted['client_name']} (from a voice note)\n"
+            f"Retreat: {extracted['sanctuary_slug'].replace('-', ' ').title()}\n"
+            f"Flying from: {extracted['flight_request'].get('departure_airport') or 'not given'}\n"
+            f"Room: {extracted['room_tier'] or 'not chosen yet'}"
         ),
         status="pending_review"
     )
@@ -256,7 +256,7 @@ def stage_intake_from_voice_memo(
 
     return VoiceMemoResponse(
         success=True,
-        message=f"Voice memo transcribed and staged as StagingIntake for {extracted['client_name']}. Action draft #{action_draft.id} staged with pending_review.",
+        message=f"The voice note was saved as an inquiry from {extracted['client_name']}. A welcome email is waiting under To approve.",
         intake_id=intake.id,
         action_draft_id=action_draft.id,
         extracted_data=extracted,
@@ -279,7 +279,7 @@ def list_staged_intakes(
     if status and isinstance(status, str):
         query = query.filter(StagingIntake.status == status)
     if sanctuary_slug and isinstance(sanctuary_slug, str):
-        query = query.filter(StagingIntake.sanctuary_slug == sanctuary_slug)
+        query = query.filter(func.lower(StagingIntake.sanctuary_slug).in_(retreat_names(sanctuary_slug)))
     
     return query.order_by(StagingIntake.created_at.desc()).all()
 
@@ -461,7 +461,7 @@ def get_staged_intake(intake_id: str, db: Session = Depends(get_db)):
     """Retrieve details for a single staged intake including pre-call thesis."""
     intake = db.query(StagingIntake).filter(StagingIntake.id == intake_id).first()
     if not intake:
-        raise HTTPException(status_code=404, detail="Staged intake not found")
+        raise HTTPException(status_code=404, detail="Inquiry not found")
     return intake
 
 
@@ -478,7 +478,7 @@ def update_staged_intake(
     """
     intake = db.query(StagingIntake).filter(StagingIntake.id == intake_id).first()
     if not intake:
-        raise HTTPException(status_code=404, detail="Staged intake not found")
+        raise HTTPException(status_code=404, detail="Inquiry not found")
     if payload.status is not None and payload.status != intake.status and intake.crm_trip_id:
         raise HTTPException(status_code=409, detail="This guest is already in the CRM. Change their booking there.")
 
@@ -530,7 +530,7 @@ def generate_intake_thesis(
     """
     intake = db.query(StagingIntake).filter(StagingIntake.id == intake_id).first()
     if not intake:
-        raise HTTPException(status_code=404, detail="Staged intake not found")
+        raise HTTPException(status_code=404, detail="Inquiry not found")
 
     seed_sanctuary_knowledge(db)
 
@@ -564,13 +564,13 @@ def commit_intake_to_crm(
     with serialized(db, f"intake:{intake_id}"):
         intake = db.query(StagingIntake).filter(StagingIntake.id == intake_id).populate_existing().with_for_update().first()
         if not intake:
-            raise HTTPException(status_code=404, detail="Staged intake not found")
+            raise HTTPException(status_code=404, detail="Inquiry not found")
 
         # Idempotency Guard: Repeated clicks on 1-Click CRM Commit must not duplicate CRMTrip rows
         if intake.status == "CONFIRMED_IN_CRM" and intake.crm_trip_id and intake.crm_contact_id:
             return CrmCommitResponse(
                 success=True,
-                message="Intake was already committed to KAI Sanctuary CRM (idempotent replay).",
+                message="This inquiry is already in the CRM.",
                 intake_id=intake.id,
                 crm_contact_id=intake.crm_contact_id,
                 crm_trip_id=intake.crm_trip_id,
@@ -630,7 +630,7 @@ def commit_intake_to_crm(
 
         return CrmCommitResponse(
             success=True,
-            message="Successfully authorized and committed intake into KAI Sanctuary CRM with clinical tags.",
+            message="Added to the CRM.",
             intake_id=intake.id,
             crm_contact_id=sync_result["crm_contact_id"],
             crm_trip_id=sync_result["crm_trip_id"],
@@ -658,7 +658,7 @@ def override_clinical_hold(
         raise HTTPException(status_code=404, detail="Intake not found")
     evaluation = screen_intake(intake)  # The clearance is recorded against what the guest says now.
     if not evaluation:
-        raise HTTPException(status_code=409, detail="This intake has no active clinical hold.")
+        raise HTTPException(status_code=409, detail="This inquiry has no health hold.")
 
     cleared_at = datetime.now(timezone.utc).isoformat()
     thesis = dict(intake.consultation_thesis)

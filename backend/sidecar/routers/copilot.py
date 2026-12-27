@@ -141,7 +141,7 @@ def chat_with_copilot(
         )
     except Exception as e:
         logger.error(f"Error processing copilot chat: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Copilot processing failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"The assistant could not answer: {str(e)}")
 
 
 @router.post("/chat/stream")

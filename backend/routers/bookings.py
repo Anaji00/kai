@@ -125,14 +125,13 @@ def process_booking_sidecar_background(
             target_entity_version_hash=HITLDraftConcurrencyGuard.compute_entity_hash(snapshot),
             staged_patch_json=json.dumps({"base": snapshot}, default=str),
             content=(
-                f"{'[CLINICAL HOLD] ' if clinical_report.hard_hold else ''}Booking Hold Request: {data_dict['fullName']} [{ref_code}]\n"
-                f"Routed To: kareena@grandtravelcruise.com & armaan@grandtravelcruise.com\n"
-                f"Sanctuary: {retreat_title} ({retreat_id})\n"
-                f"Room Tier: {data_dict.get('roomPreference')}\n"
-                f"Liability Waiver E-Signature: {waiver_signed_by} (Signed at {waiver_signed_at})\n"
-                f"Health Notes: {data_dict.get('healthNotes') or 'None specified'}\n"
-                f"Intentions: {data_dict.get('intentions') or 'None specified'}\n\n"
-                f"Approving this draft authorizes the reservation hold and initiates Sanctuary CRM guest profile creation."
+                f"{'[CLINICAL HOLD] ' if clinical_report.hard_hold else ''}Booking request: {data_dict['fullName']} [{ref_code}]\n"
+                f"Retreat: {retreat_title}\n"
+                f"Room: {data_dict.get('roomPreference')}\n"
+                f"Waiver signed by: {waiver_signed_by} ({waiver_signed_at})\n"
+                f"Health notes: {data_dict.get('healthNotes') or 'none given'}\n"
+                f"Wants from the trip: {data_dict.get('intentions') or 'none given'}\n\n"
+                f"Approving adds the guest and the booking to the CRM."
             ),
             status="pending_review"
         )

@@ -447,6 +447,16 @@ def _apply_schema(engine):
     except Exception as e:
         logger.warning(f"Retreat airport correction notice: {e}")
 
+    # 4b3. Destinations and suppliers seeded in the old wording, and the invented reviews and transfers that came with them.
+    try:
+        from backend.sidecar.services.plain_wording import refresh_seeded_texts
+        with SessionLocal() as db:
+            changed = refresh_seeded_texts(db)
+            if changed:
+                logger.info(f"Brought {changed} seeded row(s) to the plain wording.")
+    except Exception as e:
+        logger.warning(f"Plain wording notice: {e}")
+
     # 4c. Website intakes used to copy all health notes into the diet field, which kitchens and hotels are shown.
     # Those copies are cut down to food and allergy details. The full text stays in health_notes.
     try:

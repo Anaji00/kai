@@ -37,13 +37,13 @@ from backend.database import SessionLocal, init_db
 from backend.config import settings
 from backend.models import Booking, FlightConciergeRequest, CustomGroupInquiry, ActionDraft
 from backend.sidecar.models import (
+    GroundTransferRecord,
     StagingIntake,
     StagedLead,
     SmsDispatch,
     WebhookEventLog,
     SanctuaryRoute,
     SomaticPointOfInterest,
-    GroundTransferRecord,
     CuratedDiningSpot,
     DestinationReview,
     DestinationGuide,
@@ -233,6 +233,13 @@ def test_autonomous_tarmac_chauffeur_rerouting():
     assert route_data["distance_km"] > 0
     assert route_data["estimated_minutes"] > 0
     assert "recommended_vehicle" in route_data
+
+    with SessionLocal() as db:
+        db.add(GroundTransferRecord(
+            sanctuary_slug="nosara", guest_name="Route Test Guest", pickup_location="LIR", dropoff_location="Hotel",
+            pickup_time=datetime.now(timezone.utc), chauffeur_name="Driver to be confirmed", vehicle_type="Car to be confirmed",
+        ))
+        db.commit()
 
     transfers_res = client.get("/api/v1/sidecar/travel/transfers?sanctuary_slug=nosara")
     assert transfers_res.status_code == 200

@@ -30,24 +30,22 @@ import {
 } from "@/lib/sidecar-api";
 import { notify } from "@/lib/portal-dialog";
 import { onFormFill, FormFillProposal } from "@/lib/portal-form-bus";
+import { STAFF_PLACES } from "@/lib/staff-retreats";
 
 const CATEGORIES = [
   { id: "ALL", label: "All Suppliers" },
-  { id: "TRANSPORTATION_CHAUFFEUR", label: "Chauffeur & Tarmac" },
+  { id: "TRANSPORTATION_CHAUFFEUR", label: "Drivers and transfers" },
   { id: "AIR_CHARTER", label: "Air & Flight Desk" },
-  { id: "ORGANIC_CATERING", label: "Organic Catering" },
-  { id: "WELLNESS_SOMATIC", label: "Somatic & Sound" },
+  { id: "ORGANIC_CATERING", label: "Catering" },
+  { id: "WELLNESS_SOMATIC", label: "Yoga and sound" },
   { id: "MEDICAL_EMERGENCY", label: "Medical & Urgent Care" },
-  { id: "TOUR_EXCURSION", label: "Sacred Excursions" },
+  { id: "TOUR_EXCURSION", label: "Excursions" },
   { id: "LODGING_VILLA", label: "Villas & Lodging" },
 ];
 
 const SANCTUARIES = [
-  { id: "all", label: "All Sanctuaries" },
-  { id: "nosara", label: "Nosara, Costa Rica" },
-  { id: "amalfi", label: "Amalfi Coast, Italy" },
-  { id: "bali", label: "Ubud, Bali" },
-  { id: "riviera-maya", label: "Riviera Maya, Mexico" },
+  { id: "all", label: "All retreats" },
+  ...STAFF_PLACES.map((r) => ({ id: r.slug, label: r.name })),
 ];
 
 export default function VendorSuppliersRegistry() {
@@ -72,7 +70,7 @@ export default function VendorSuppliersRegistry() {
     booking_url_or_code: "",
     commission_rate: 10.0,
     commission_type: "PERCENTAGE",
-    payment_terms: "Direct Client Card Authorization",
+    payment_terms: "Card payment by the guest",
     lead_time_days: 7,
     preferred_tier: "PREFERRED_PARTNER",
     service_description: "",
@@ -112,7 +110,7 @@ export default function VendorSuppliersRegistry() {
           booking_url_or_code: (fields.booking_url_or_code as string) || "",
           commission_rate: (fields.commission_rate as number) ?? 10.0,
           commission_type: (fields.commission_type as string) || "PERCENTAGE",
-          payment_terms: (fields.payment_terms as string) || "Direct Client Card Authorization",
+          payment_terms: (fields.payment_terms as string) || "Card payment by the guest",
           lead_time_days: (fields.lead_time_days as number) ?? 7,
           preferred_tier: (fields.preferred_tier as string) || "PREFERRED_PARTNER",
           service_description: (fields.service_description as string) || "",
@@ -189,14 +187,13 @@ export default function VendorSuppliersRegistry() {
           <div>
             <div className="flex items-center gap-2 text-xs uppercase tracking-widest text-[#829e86] font-semibold mb-1">
               <Briefcase className="w-4 h-4" />
-              KAI Sanctuary Vendor & Supplier Directory
+              Vendors and suppliers
             </div>
             <h1 className="text-3xl font-serif text-[#1e2922] tracking-tight">
               Preferred Vendors & Suppliers
             </h1>
             <p className="text-sm text-[#6b6255] max-w-2xl mt-1">
-              Centralized supplier contracts, commission structures, and wellness certifications managed directly within 
-              <span className="font-semibold text-[#1e2922]"> KAI Sanctuary Platform</span>.
+              Who we work with, what they cost and how to reach them.
             </p>
           </div>
 
@@ -217,7 +214,7 @@ export default function VendorSuppliersRegistry() {
               className="px-5 py-2.5 rounded-xl bg-[#1e2922] hover:bg-[#2d3b32] text-[#fcfbf9] text-sm font-medium transition flex items-center gap-2 shadow-sm"
             >
               <Plus className="w-4 h-4" />
-              Register Supplier
+              Add supplier
             </button>
           </div>
         </div>
@@ -283,7 +280,7 @@ export default function VendorSuppliersRegistry() {
         <div className="bg-white border border-dashed border-[#d6cfc4] rounded-2xl p-12 text-center">
           <Briefcase className="w-10 h-10 text-[#c5a880] mx-auto mb-3 opacity-60" />
           <h3 className="text-lg font-serif text-[#1e2922]">No suppliers match this filter</h3>
-          <p className="text-xs text-[#6b6255] mt-1">Try switching sanctuary or category, or ask Copilot to register a new vendor.</p>
+          <p className="text-xs text-[#6b6255] mt-1">Try another retreat or category, or add a new vendor.</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -297,7 +294,7 @@ export default function VendorSuppliersRegistry() {
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>
                     <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold tracking-wide uppercase bg-[#f4ede4] text-[#8c6b43] mb-1.5">
-                      {vendor.category.replace(/_/g, " ")}
+                      {CATEGORIES.find((c) => c.id === vendor.category)?.label ?? vendor.category.replace(/_/g, " ")}
                     </span>
                     <h3 className="text-base font-serif text-[#1e2922] font-semibold leading-snug">
                       {vendor.name}
@@ -326,7 +323,7 @@ export default function VendorSuppliersRegistry() {
                   <div className="bg-[#faf8f5] border border-[#eee6db] rounded-xl p-3 mb-4">
                     <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[#829e86] uppercase tracking-wide mb-1">
                       <Heart className="w-3 h-3" />
-                      Founder Kareena Rationale
+                      Why we use them
                     </div>
                     <p className="text-[11px] text-[#554e42] leading-normal italic">
                       "{vendor.clinical_relevance}"
@@ -339,7 +336,7 @@ export default function VendorSuppliersRegistry() {
                   <div>
                     <span className="text-[#8c8273] block text-[10px]">Commission</span>
                     <span className="font-semibold text-[#1e2922]">
-                      {vendor.commission_rate}% ({vendor.commission_type})
+                      {vendor.commission_type === "NON_COMMISSIONABLE" ? "None" : `${vendor.commission_rate}%${vendor.commission_type === "PERCENTAGE" ? "" : ` (${vendor.commission_type.replace(/_/g, " ").toLowerCase()})`}`}
                     </span>
                   </div>
                   <div>
@@ -355,7 +352,7 @@ export default function VendorSuppliersRegistry() {
                     </span>
                   </div>
                   <div>
-                    <span className="text-[#8c8273] block text-[10px]">Sanctuary</span>
+                    <span className="text-[#8c8273] block text-[10px]">Retreat</span>
                     <span className="font-semibold text-[#1e2922] capitalize">
                       {vendor.sanctuary_slug}
                     </span>
@@ -399,7 +396,7 @@ export default function VendorSuppliersRegistry() {
               <div className="pt-3 border-t border-[#f0ece4] flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[#2d5236] inline-flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Verified Supplier Dossier</span>
+                  <span>Supplier details</span>
                 </span>
 
                 <button
@@ -443,7 +440,7 @@ export default function VendorSuppliersRegistry() {
               <div className="bg-[#eaf2ec] border border-[#c4dcce] rounded-xl p-3 mb-5 flex items-center gap-2.5 text-xs text-[#22442b]">
                 <Sparkles className="w-4 h-4 text-[#3c784e] shrink-0" />
                 <span>
-                  <strong>Founder Proposal Authorized:</strong> Pre-populated from your Copilot conversation. Review and confirm to commit to Sanctuary CRM.
+                  <strong>Filled in by the assistant.</strong> Check the details, then save.
                 </span>
               </div>
             )}
@@ -458,41 +455,40 @@ export default function VendorSuppliersRegistry() {
                     value={formData.name}
                     onChange={e => setFormData({ ...formData, name: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-[#d6cfc4] bg-white text-xs focus:ring-2 focus:ring-[#829e86]/40 outline-none"
-                    placeholder="e.g. Pacific Coast Chauffeur"
+                    placeholder="e.g. Pacific Coast Transfers"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-[#1e2922] mb-1">Sanctuary Supplier Category *</label>
+                  <label className="block font-semibold text-[#1e2922] mb-1">Category *</label>
                   <select
                     value={formData.category}
                     onChange={e => setFormData({ ...formData, category: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-[#d6cfc4] bg-white text-xs focus:ring-2 focus:ring-[#829e86]/40 outline-none"
                   >
-                    <option value="TRANSPORTATION_CHAUFFEUR">Transportation & Chauffeur</option>
+                    <option value="TRANSPORTATION_CHAUFFEUR">Drivers and transfers</option>
                     <option value="AIR_CHARTER">Air Charter & Flight Desk</option>
                     <option value="ORGANIC_CATERING">Organic Catering & Farm</option>
-                    <option value="WELLNESS_SOMATIC">Wellness & Somatic Instruments</option>
+                    <option value="WELLNESS_SOMATIC">Yoga and sound</option>
                     <option value="MEDICAL_EMERGENCY">Medical & Emergency Care</option>
-                    <option value="TOUR_EXCURSION">Tours & Sacred Excursions</option>
-                    <option value="LODGING_VILLA">Lodging & Luxury Villas</option>
+                    <option value="TOUR_EXCURSION">Tours & Excursions</option>
+                    <option value="LODGING_VILLA">Hotels and villas</option>
                   </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block font-semibold text-[#1e2922] mb-1">Sanctuary</label>
+                  <label className="block font-semibold text-[#1e2922] mb-1">Retreat</label>
                   <select
                     value={formData.sanctuary_slug}
                     onChange={e => setFormData({ ...formData, sanctuary_slug: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-[#d6cfc4] bg-white text-xs focus:ring-2 focus:ring-[#829e86]/40 outline-none"
                   >
-                    <option value="all">All Sanctuaries</option>
-                    <option value="nosara">Nosara, Costa Rica</option>
-                    <option value="amalfi">Amalfi Coast, Italy</option>
-                    <option value="bali">Ubud, Bali</option>
-                    <option value="riviera-maya">Riviera Maya, Mexico</option>
+                    <option value="all">All retreats</option>
+                    {STAFF_PLACES.map((r) => (
+                      <option key={r.slug} value={r.slug}>{r.name}</option>
+                    ))}
                   </select>
                 </div>
 
@@ -573,7 +569,7 @@ export default function VendorSuppliersRegistry() {
                     value={formData.payment_terms}
                     onChange={e => setFormData({ ...formData, payment_terms: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-[#d6cfc4] bg-white text-xs focus:ring-2 focus:ring-[#829e86]/40 outline-none"
-                    placeholder="Sanctuary Native Client Card Auth"
+                    placeholder="Card payment by the guest"
                   />
                 </div>
               </div>
@@ -586,18 +582,18 @@ export default function VendorSuppliersRegistry() {
                   value={formData.service_description}
                   onChange={e => setFormData({ ...formData, service_description: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-[#d6cfc4] bg-white text-xs focus:ring-2 focus:ring-[#829e86]/40 outline-none"
-                  placeholder="Detailed breakdown of luxury amenities, vehicle fleet, or organic culinary practices."
+                  placeholder="What they offer, such as vehicles, rooms or menus."
                 />
               </div>
 
               <div>
-                <label className="block font-semibold text-[#1e2922] mb-1">Founder Kareena Relevance</label>
+                <label className="block font-semibold text-[#1e2922] mb-1">Why we use them</label>
                 <textarea
                   rows={2}
                   value={formData.clinical_relevance || ""}
                   onChange={e => setFormData({ ...formData, clinical_relevance: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-[#d6cfc4] bg-white text-xs focus:ring-2 focus:ring-[#829e86]/40 outline-none"
-                  placeholder="Explain why this partner supports deep rest, peaceful quietude, or guest privacy."
+                  placeholder="What makes them a good fit for our guests."
                 />
               </div>
 

@@ -2,7 +2,6 @@ import logging
 import math
 import re
 from typing import List, Optional
-from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from backend.database import get_db
@@ -50,7 +49,6 @@ from backend.sidecar.services.dining_service import (
 from backend.sidecar.services.reviews_service import (
     get_sanctuary_reviews,
     process_inbound_review_webhook,
-    seed_default_reviews_if_empty,
     analyze_somatic_sentiment
 )
 from backend.sidecar.services.destination_service import (
@@ -73,6 +71,8 @@ def normalize_sanctuary_slug(slug: Optional[str]) -> Optional[str]:
     s = slug.lower().strip().replace("_", "-")
     if "puerto" in s or "vallarta" in s or "marival" in s:
         return "puerto-vallarta"
+    if "cozumel" in s:
+        return "cozumel"
     if "nosara" in s:
         return "nosara"
     if "amalfi" in s:
@@ -89,7 +89,7 @@ def normalize_sanctuary_slug(slug: Optional[str]) -> Optional[str]:
 # -----------------------------------------------------------------------------
 @router.get("/routes", response_model=List[SanctuaryRouteResponse])
 def get_sanctuary_routes(
-    sanctuary_slug: Optional[str] = Query(None, description="Filter by sanctuary (puerto-vallarta, nosara, amalfi, bali, riviera-maya)"),
+    sanctuary_slug: Optional[str] = Query(None, description="Filter by retreat (puerto-vallarta, nosara, amalfi, bali, riviera-maya)"),
     db: Session = Depends(get_db)
 ):
     """
@@ -179,7 +179,7 @@ def get_points_of_interest(
 # -----------------------------------------------------------------------------
 @router.get("/weather", response_model=WeatherForecastResponse)
 async def get_sanctuary_weather(
-    sanctuary_slug: str = Query("nosara", description="Sanctuary slug"),
+    sanctuary_slug: str = Query("nosara", description="Retreat"),
     lat: Optional[float] = Query(None),
     lon: Optional[float] = Query(None)
 ):
@@ -217,7 +217,7 @@ async def get_sanctuary_weather_post(
 
 @router.get("/weather/historical")
 async def get_sanctuary_historical_weather(
-    sanctuary_slug: str = Query("puerto-vallarta", description="Sanctuary slug"),
+    sanctuary_slug: str = Query("puerto-vallarta", description="Retreat"),
     start_md: Optional[str] = Query(None, description="Start month-day e.g. 01-28"),
     end_md: Optional[str] = Query(None, description="End month-day e.g. 01-31"),
 ):
@@ -297,7 +297,6 @@ def get_reviews(
     """
     Retrieves verified guest reviews with somatic sleep, quietude, and care scores.
     """
-    seed_default_reviews_if_empty(db)
     return get_sanctuary_reviews(db=db, sanctuary_slug=sanctuary_slug)
 
 
@@ -351,11 +350,11 @@ def submit_review(
         type="guest_reflection",
         guest_name=clean_guest,
         content=(
-            f"Submitted Guest Reflection ({clean_slug.title()} Sanctuary):\n"
-            f"Author: {clean_guest} ({clean_dates}) | Rating: {rev.overall_rating}★ ({label})\n"
-            f"Scores: Deep Sleep {sleep_s}/100, Quietude {quiet_s}/100, Attentiveness {care_s}/100\n"
+            f"New guest review ({clean_slug.replace('-', ' ').title()})\n"
+            f"Guest: {clean_guest} ({clean_dates})\n"
+            f"Rating: {rev.overall_rating}/5\n"
             f"Review: \"{clean_text}\"\n\n"
-            f"Approving this draft authorizes publishing this review to the live website."
+            f"Approving this publishes the review on the website."
         ),
         status="pending_review"
     )
@@ -425,43 +424,7 @@ def list_ground_transfers(
     norm_slug = normalize_sanctuary_slug(sanctuary_slug)
     if norm_slug:
         query = query.filter(GroundTransferRecord.sanctuary_slug == norm_slug)
-    transfers = query.order_by(GroundTransferRecord.pickup_time.asc()).all()
-
-    # Seed an active chauffeur arrival if table has no transfers for this destination
-    if not transfers:
-        target_slug = norm_slug or "puerto-vallarta"
-        if target_slug == "puerto-vallarta":
-            mock_transfer = GroundTransferRecord(
-                id=generate_uuid_str(),
-                sanctuary_slug="puerto-vallarta",
-                guest_name="Julian Sterling",
-                pickup_location="Licenciado Gustavo Díaz Ordaz International Airport (PVR) Private FBO",
-                dropoff_location="KAI Marival Harmony Sanctuary (Master Villa 1)",
-                flight_number="DL 1928",
-                pickup_time=datetime.now(timezone.utc),
-                chauffeur_name="Mateo Morales (Grand Travel Chauffeur)",
-                vehicle_type="Cadillac Escalade ESV VIP with Air-Ride Suspension",
-                status="ARRIVED_AT_TARMAC",
-                chilled_amenities=["Chilled Eucalyptus Towels", "Cold-Pressed Banderas Lime Elixir", "Trace-Mineral Water"]
-            )
-        else:
-            mock_transfer = GroundTransferRecord(
-                id=generate_uuid_str(),
-                sanctuary_slug=target_slug,
-                guest_name="Sarah Jenkins",
-                pickup_location="Liberia Airport (LIR) Private Jet Terminal",
-                dropoff_location="KAI Nosara Ocean Sanctuary (Villa 4)",
-                flight_number="AA 1244",
-                pickup_time=datetime.now(timezone.utc),
-                chauffeur_name="Carlos Mendez (Lead Sanctuary Chauffeur)",
-                vehicle_type="Luxury 4WD Suburban Executive",
-                status="ARRIVED_AT_TARMAC",
-                chilled_amenities=["Chilled Eucalyptus Towels", "Fresh Organic Young Coconut", "Air-Ride Suspension"]
-            )
-        db.add(mock_transfer)
-        db.commit()
-        db.refresh(mock_transfer)
-        transfers = [mock_transfer]
+    transfers = query.filter(GroundTransferRecord.status != "SAMPLE").order_by(GroundTransferRecord.pickup_time.asc()).all()
 
     return transfers
 
@@ -488,11 +451,13 @@ def update_transfer_status_webhook(
             type="flight_delay_chauffeur_update",
             guest_name=transfer.guest_name,
             content=(
-                f"Chauffeur Transfer Alert ({transfer.sanctuary_slug.title()} Fleet):\n"
-                f"Guest: {transfer.guest_name} | Flight: {transfer.flight_number or 'Private Transit'}\n"
-                f"Chauffeur: {transfer.chauffeur_name} ({transfer.vehicle_type})\n"
-                f"Status: {payload.status} | Note: {payload.chauffeur_notes or 'Schedule adjustment flagged'}\n\n"
-                f"Approving this draft alerts the sanctuary welcome desk and coordinates arrival timing adjustment."
+                f"Airport transfer update ({transfer.sanctuary_slug.replace('-', ' ').title()})\n"
+                f"Guest: {transfer.guest_name}\n"
+                f"Flight: {transfer.flight_number or 'not on file'}\n"
+                f"Driver: {transfer.chauffeur_name} ({transfer.vehicle_type})\n"
+                f"Status: {payload.status.replace('_', ' ').lower()}\n"
+                f"Note: {payload.chauffeur_notes or 'none'}\n\n"
+                f"Tell the hotel and the guest if the arrival time changes."
             ),
             status="pending_review"
         )

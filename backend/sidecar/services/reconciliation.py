@@ -203,7 +203,7 @@ def audit_manifest_diff(
         discrepancies.append({
             "type": "CAPACITY_VIOLATION",
             "severity": "CRITICAL",
-            "message": f"Sanctuary cohort limit of {cohort_cap} exceeded. External manifest contains {ext_count} guests (Sanctuary CRM staging: {confirmed_crm_count})."
+            "message": f"Over the limit of {cohort_cap} guests. Their list has {ext_count}, ours has {confirmed_crm_count}."
         })
 
     # The closest names are paired first, and each booking is used once, so two guests who share a name need two bookings.
@@ -254,7 +254,7 @@ def audit_manifest_diff(
                 "matched_crm_name": booking["client_name"],
                 "external_room": ext_room,
                 "crm_room": crm_room,
-                "message": f"Room discrepancy for {ext_names[i]}: External listed as '{ext_room}', Sanctuary CRM as '{crm_room}'."
+                "message": f"Different room for {ext_names[i]}: their list says '{ext_room}', ours says '{crm_room}'."
             })
 
     # Reverse audit: Flag active CRM guests MISSING from the external hotel/ground-operator manifest!
@@ -265,13 +265,13 @@ def audit_manifest_diff(
                 "severity": "HIGH",
                 "crm_name": crm_guest["client_name"],
                 "crm_room": crm_guest["room_tier"],
-                "message": f"Active KAI CRM guest '{crm_guest['client_name']}' ({crm_guest['room_tier']}) is MISSING from the external operator manifest!",
+                "message": f"'{crm_guest['client_name']}' ({crm_guest['room_tier']}) is booked with us but missing from their list.",
             })
 
     # Summary notes
     reconciliation_notes = (
-        f"Manifest diff complete. External count: {ext_count}, Sanctuary CRM staging count: {confirmed_crm_count}. "
-        f"Cohort cap: {cohort_cap}. Discrepancies flagged: {len(discrepancies)}."
+        f"Their list: {ext_count} guests. Ours: {confirmed_crm_count}. "
+        f"Places: {cohort_cap}. Differences found: {len(discrepancies)}."
     )
 
     diff_record = StagedVoucherDiff(
@@ -295,7 +295,7 @@ def audit_manifest_diff(
             disc_summary += f"\n... and {len(discrepancies) - 3} more. Open Guest List & Room Check to see them all."
         draft = ActionDraft(
             type="manifest_discrepancy",
-            guest_name=f"{sanctuary_slug.title()} Ground Manifest",
+            guest_name=f"{sanctuary_slug.replace('-', ' ').title()} guest list",
             content=(
                 f"Manifest Reconciliation Discrepancy ({sanctuary_slug.title()}):\n"
                 f"Document: {document_name} | Over Capacity: {over_capacity}\n"

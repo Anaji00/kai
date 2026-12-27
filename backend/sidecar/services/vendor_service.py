@@ -32,7 +32,7 @@ DEFAULT_SANCTUARY_SUPPLIERS = [
         "name": "Grand Travel & Cruise Flight Desk",
         "category": "AIR_CHARTER",
         "sanctuary_slug": "all",
-        "contact_name": "VIP Desk & Cirium Operations",
+        "contact_name": "Air desk",
         "email": "airdesk@grandtravel.com",
         "phone": "+1-800-555-0188",
         "website": "https://grandtravel.com/kai-partners",
@@ -42,17 +42,14 @@ DEFAULT_SANCTUARY_SUPPLIERS = [
         "payment_terms": "Direct Client Card Authorization",
         "lead_time_days": 14,
         "preferred_tier": "PREFERRED_PARTNER",
-        "service_description": (
-            "25+ years host agency legacy, Funjet 500 Club member. Coordinates guaranteed lie-flat seating, "
-            "private air charters, preferred transcontinental contracts, and Cirium 72-hour flight tracking."
-        ),
-        "clinical_relevance": "Eliminates airport navigation and travel anxiety for leaders with elevated baseline sympathetic tone."
+        "service_description": "Our partner travel agency. Books flights, seats and cruises, and follows flight changes.",
+        "clinical_relevance": None
     },
     {
-        "name": "Carlos Mendez VIP Chauffeurs & Private Aviation Transfer",
+        "name": "Carlos Mendez Airport Transfers",
         "category": "TRANSPORTATION_CHAUFFEUR",
         "sanctuary_slug": "nosara",
-        "contact_name": "Carlos Mendez (Lead Chauffeur)",
+        "contact_name": "Carlos Mendez",
         "email": "transfers@nosaraprivate.cr",
         "phone": "+506-8888-0192",
         "website": "https://nosaraprivate.cr",
@@ -62,11 +59,8 @@ DEFAULT_SANCTUARY_SUPPLIERS = [
         "payment_terms": "Direct Client Card Authorization",
         "lead_time_days": 3,
         "preferred_tier": "PREFERRED_PARTNER",
-        "service_description": (
-            "Private tarmac meet-and-greets at Liberia International Airport (LIR). Executive 4WD Suburbans "
-            "equipped with air-ride suspension, chilled organic eucalyptus towels, and fresh young coconut water."
-        ),
-        "clinical_relevance": "Prevents vestibular fatigue and bumpy road nausea over coastal unpaved terrain; immediate vagal soothing on tarmac."
+        "service_description": "Airport pickup and transfers from Liberia (LIR) to Nosara.",
+        "clinical_relevance": None
     },
     {
         "name": "Harmony Organic Farm & Botanical Kitchen",
@@ -82,17 +76,14 @@ DEFAULT_SANCTUARY_SUPPLIERS = [
         "payment_terms": "Direct Client Card Authorization",
         "lead_time_days": 5,
         "preferred_tier": "PREFERRED_PARTNER",
-        "service_description": (
-            "Biodynamic farm-to-table culinary team specializing in Ayurvedic digestive fire (Agni) support, "
-            "low-histamine preparations, fresh cold-pressed turmeric elixirs, and strictly organic gluten/dairy-free menus."
-        ),
-        "clinical_relevance": "Reduces gut microbiome inflammation and supports autonomous serotonin synthesis through nutrient-dense enteric meals."
+        "service_description": "Catering for groups, including gluten-free and dairy-free menus.",
+        "clinical_relevance": None
     },
     {
         "name": "Alchemy Sound & Crystal Bowls Institute",
         "category": "WELLNESS_SOMATIC",
         "sanctuary_slug": "bali",
-        "contact_name": "Wayan Putra & Somatic Sound Masters",
+        "contact_name": "Wayan Putra",
         "email": "sacredsound@ubudalchemy.id",
         "phone": "+62-361-9988-02",
         "website": "https://ubudalchemy.id",
@@ -102,11 +93,8 @@ DEFAULT_SANCTUARY_SUPPLIERS = [
         "payment_terms": "Direct Client Card Authorization",
         "lead_time_days": 7,
         "preferred_tier": "PREFERRED_PARTNER",
-        "service_description": (
-            "Masters of 432Hz harmonic acoustic attunement and 528Hz Solfeggio sound baths. Custom platinum and rose quartz "
-            "singing bowls positioned to entrain theta brainwave states during twilight somatic restorative sessions."
-        ),
-        "clinical_relevance": "Acoustic entrainment down-regulates sympathetic hyperarousal and induces deep REM sleep in high-stress executives."
+        "service_description": "Sound bath sessions for groups in Ubud.",
+        "clinical_relevance": None
     },
     {
         "name": "Ravello Ancient Herbal Apothecary",
@@ -122,11 +110,8 @@ DEFAULT_SANCTUARY_SUPPLIERS = [
         "payment_terms": "Direct Net 30",
         "lead_time_days": 10,
         "preferred_tier": "PREFERRED_PARTNER",
-        "service_description": (
-            "Organic biodynamic cliffside botanical garden preparing custom soothing tisanes, wild Roman chamomile, "
-            "cold-pressed lemon blossom mists, and non-toxic somatic oils for evening nervous system unloading."
-        ),
-        "clinical_relevance": "Aromatherapeutic terpenes stimulate olfactory-limbic pathways to lower baseline cortisol and accelerate melatonin onset."
+        "service_description": "Herbal teas and natural body products from Ravello.",
+        "clinical_relevance": None
     },
     {
         "name": "Clinica Nosara Medical Response & Urgent Care",
@@ -142,11 +127,8 @@ DEFAULT_SANCTUARY_SUPPLIERS = [
         "payment_terms": "Direct Net 30",
         "lead_time_days": 0,
         "preferred_tier": "PREFERRED_PARTNER",
-        "service_description": (
-            "24/7 bilingual emergency medical facility located 12 minutes from villa. Advanced cardiac monitoring, "
-            "minor trauma care, IV hydration protocols, and direct medevac helicopter transfer coordination to San José."
-        ),
-        "clinical_relevance": "Provides Nurse Kareena and retreat guests absolute peace of mind with vetted acute clinical escalation capabilities."
+        "service_description": "Emergency clinic in Nosara, open 24 hours.",
+        "clinical_relevance": "Emergency contact for guests staying in Nosara."
     },
     {
         "name": "Riviera Maya Cenote Biological Guides",
@@ -162,11 +144,8 @@ DEFAULT_SANCTUARY_SUPPLIERS = [
         "payment_terms": "Direct Client Card Authorization",
         "lead_time_days": 5,
         "preferred_tier": "PREFERRED_PARTNER",
-        "service_description": (
-            "Private access to sacred subterranean limestone cenotes with certified cavern biologsts. High mineral "
-            "freshwater floating and sensory depravation immersion free from commercial tourist crowds."
-        ),
-        "clinical_relevance": "Hydrostatic pressure and cool mineral immersion provide gentle vagal nerve stimulation and proprioceptive unloading."
+        "service_description": "Guided cenote visits for private groups.",
+        "clinical_relevance": None
     }
 ]
 

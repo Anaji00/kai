@@ -129,20 +129,20 @@ class TestVoiceAndContinuity(unittest.TestCase):
 
         # Verify Day 3
         self.assertEqual(milestones[0]["scheduled_date"], "2026-10-04")
-        self.assertIn("Grounding", milestones[0]["title"])
-        self.assertIn("Cassandra Cruz", milestones[0]["content"])
+        self.assertIn("Day 3", milestones[0]["title"])
+        self.assertIn("Dear Cassandra,", milestones[0]["content"])
 
         # Verify Day 7
         self.assertEqual(milestones[1]["scheduled_date"], "2026-10-08")
-        self.assertIn("Blue Zone Pantry", milestones[1]["title"])
+        self.assertIn("Day 7", milestones[1]["title"])
 
         # Verify Day 14
         self.assertEqual(milestones[2]["scheduled_date"], "2026-10-15")
-        self.assertIn("432Hz Sound Immersion", milestones[2]["title"])
+        self.assertIn("Day 14", milestones[2]["title"])
 
         # Verify Day 28
         self.assertEqual(milestones[3]["scheduled_date"], "2026-10-29")
-        self.assertIn("Priority Circle Invitation", milestones[3]["title"])
+        self.assertIn("Day 28", milestones[3]["title"])
 
     def test_post_continuity_arc_endpoint(self):
         """

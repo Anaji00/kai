@@ -21,6 +21,12 @@ import DestinationDossierTab from "./travel/DestinationDossierTab";
 
 const SANCTUARIES = [
   {
+    slug: "cozumel",
+    name: "Cozumel, Mexico (April 1 – 5, 2027)",
+    region: "Caribbean Sea • Dreams Cape Cozumel",
+    badge: "Next retreat"
+  },
+  {
     slug: "puerto-vallarta",
     name: "Puerto Vallarta, Mexico (Fall 2027)",
     region: "Banderas Bay • Marival Harmony (Armony)",
@@ -29,33 +35,33 @@ const SANCTUARIES = [
   {
     slug: "nosara",
     name: "Nosara, Costa Rica",
-    region: "Nicoya Peninsula • Blue Zone",
-    badge: "Coming Soon • Ocean & Prana"
+    region: "Nicoya Peninsula",
+    badge: "Coming soon"
   },
   {
     slug: "amalfi",
     name: "Amalfi Coast, Italy",
     region: "Campania • Mediterranean Sea",
-    badge: "Coming Soon • Cliffside Stillness"
+    badge: "Coming soon"
   },
   {
     slug: "bali",
     name: "Ubud, Bali",
-    region: "Gianyar • Sacred Valley",
-    badge: "Coming Soon • Sacred Water"
+    region: "Gianyar",
+    badge: "Coming soon"
   },
   {
     slug: "riviera-maya",
     name: "Riviera Maya, Mexico",
     region: "Quintana Roo • Caribbean Coast",
-    badge: "Past Cohort / Future TBA"
+    badge: "Past retreat"
   }
 ];
 
 type ActiveTab = "routes" | "weather" | "dining" | "reviews" | "destination";
 
 export default function TravelLogisticsMapView() {
-  const [selectedSlug, setSelectedSlug] = useState("puerto-vallarta");
+  const [selectedSlug, setSelectedSlug] = useState("cozumel");
   const [activeTab, setActiveTab] = useState<ActiveTab>("weather");
 
   useEffect(() => {
@@ -101,14 +107,14 @@ export default function TravelLogisticsMapView() {
                 <Compass className="w-5 h-5 text-[#C07D63]" />
               </span>
               <span className="text-[11px] font-semibold tracking-widest uppercase bg-[#E5DDD0] text-[#2D3E35] px-2.5 py-0.5 rounded-full">
-                Live Sanctuary Logistics &amp; Historical Weather Intelligence
+                Routes, weather and local tips
               </span>
             </div>
             <h1 className="font-serif text-3xl font-bold text-[#2D3E35] tracking-tight">
-              Scenic Travel &amp; Sanctuary Explorer
+              Destinations
             </h1>
             <p className="text-sm text-[#5C6B5E] mt-1 max-w-2xl">
-              Coordinated travel planning for Founders <strong>Kareena Islam, BSN, RN</strong> &amp; <strong>Armaan Islam</strong>. Live road transit calculations, 30-year historical weather models &amp; packing intelligence, nourishing dining, and verified guest rest metrics.
+              Driving routes, weather, restaurants, guest reviews and practical information for each retreat.
             </p>
           </div>
 
@@ -116,12 +122,12 @@ export default function TravelLogisticsMapView() {
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
             <div className="relative">
               <label className="block text-[10px] uppercase font-bold text-[#5C6B5E] tracking-wider mb-1">
-                Sanctuary Location
+                Retreat
               </label>
               <div className="relative">
                 <select
                   value={selectedSlug}
-                  aria-label="Select Sanctuary Location"
+                  aria-label="Select Retreat"
                   onChange={(e) => setSelectedSlug(e.target.value)}
                   className="appearance-none w-full sm:w-72 pl-9 pr-10 py-2.5 bg-white border border-[#E5DDD0] rounded-xl text-xs font-semibold text-[#2D3E35] focus:outline-none focus:ring-2 focus:ring-[#C07D63] shadow-sm cursor-pointer"
                 >
@@ -172,7 +178,7 @@ export default function TravelLogisticsMapView() {
           }`}
         >
           <Sun className={`w-4 h-4 ${activeTab === "weather" ? "text-amber-400" : "text-[#5C6B5E]"}`} />
-          <span>Weather Model, What to Pack &amp; Wear</span>
+          <span>Weather and packing</span>
         </button>
 
         <button
@@ -185,7 +191,7 @@ export default function TravelLogisticsMapView() {
           }`}
         >
           <Navigation className={`w-4 h-4 ${activeTab === "routes" ? "text-[#C07D63]" : "text-[#5C6B5E]"}`} />
-          <span>Scenic Routes &amp; Chauffeur Transit</span>
+          <span>Routes and transfers</span>
         </button>
 
         <button
@@ -198,7 +204,7 @@ export default function TravelLogisticsMapView() {
           }`}
         >
           <Utensils className={`w-4 h-4 ${activeTab === "dining" ? "text-[#C07D63]" : "text-[#5C6B5E]"}`} />
-          <span>Nourishing Dining</span>
+          <span>Restaurants</span>
         </button>
 
         <button
@@ -211,7 +217,7 @@ export default function TravelLogisticsMapView() {
           }`}
         >
           <Star className={`w-4 h-4 ${activeTab === "reviews" ? "text-amber-400" : "text-[#5C6B5E]"}`} />
-          <span>Guest Reflections &amp; Scores</span>
+          <span>Guest reviews</span>
         </button>
 
         <button
@@ -224,7 +230,7 @@ export default function TravelLogisticsMapView() {
           }`}
         >
           <BookOpen className={`w-4 h-4 ${activeTab === "destination" ? "text-[#C07D63]" : "text-[#5C6B5E]"}`} />
-          <span>Destination Guides &amp; Customs</span>
+          <span>Practical information</span>
         </button>
       </div>
 

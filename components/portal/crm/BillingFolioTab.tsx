@@ -101,7 +101,7 @@ export function BillingFolioTab({
     draft_id: number;
   } | null>(null);
 
-  // 2. Shared Villa Proportional Split Folio state (real guest selection)
+  // 2. Shared Villa Proportional Split the price state (real guest selection)
   const [splitSanctuary, setSplitSanctuary] = useState<string>("");
   const [splitRoom, setSplitRoom] = useState<string>("");
   const [splitTotalUsd, setSplitTotalUsd] = useState<number>(0);
@@ -257,7 +257,7 @@ export function BillingFolioTab({
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTrip) {
-      onNotify("Notice: Please sync or select an active trip first.");
+      onNotify("Notice: Choose a booking first.");
       return;
     }
     if (convertedUsdPreview <= 0) {
@@ -437,7 +437,7 @@ export function BillingFolioTab({
     const guestA = clients.find((c) => c.id === splitGuestAId);
     const guestB = clients.find((c) => c.id === splitGuestBId);
     if (!guestA || !guestB || guestA.id === guestB.id) {
-      onNotify("Notice: Please select two distinct guests to split the suite folio.");
+      onNotify("Notice: Choose two different guests to split the price.");
       return;
     }
     if (!splitSanctuary || !(splitTotalUsd > 0)) {
@@ -587,7 +587,7 @@ export function BillingFolioTab({
               disabled={!activeTrip || busy !== null}
               onClick={handlePrintReceipt}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] cursor-pointer"
-              title="Print itemized folio receipt"
+              title="Print the receipt"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Receipt</span>
@@ -616,7 +616,7 @@ export function BillingFolioTab({
               {(
                 [
                   { id: "payment", label: "Payment" },
-                  { id: "split", label: "Split Folio" },
+                  { id: "split", label: "Split the price" },
                   { id: "commission_calendar", label: "Commissions" },
                   { id: "cancellation", label: "Cancellation" },
                 ] as const
@@ -677,7 +677,7 @@ export function BillingFolioTab({
                   <div className="flex items-center space-x-2">
                     <Lock className="w-4 h-4 text-emerald-700" />
                     <h3 className="font-serif text-base font-bold text-[#2D3E35]">
-                      Log Offline VAX VacationAccess Card Authorization
+                      Record a card payment made in VAX
                     </h3>
                   </div>
                   <button
@@ -692,7 +692,7 @@ export function BillingFolioTab({
                 </div>
 
                 <p className="text-[11px] text-[#5C6B5E] bg-[#FAF7F2] border border-[#E5DDD0] rounded-lg px-3 py-2 mb-3.5">
-                  <strong>Offline Tracker Only:</strong> Cards are charged directly inside VAX VacationAccess / ALGV by Grand Travel &amp; Cruise. Record the last 4 digits and reference code here for audit &amp; folio tracking — never enter full card numbers or CVV.
+                  <strong>Offline Tracker Only:</strong> Cards are charged directly inside VAX VacationAccess / ALGV by Grand Travel &amp; Cruise. Record the last 4 digits and reference code here so the payment can be found again — never enter full card numbers or CVV.
                 </p>
 
                 <form onSubmit={handleCardAuthorization} className="space-y-3.5 text-xs">
@@ -809,7 +809,7 @@ export function BillingFolioTab({
                     </h3>
                   </div>
                   <span className="text-[10px] font-mono bg-emerald-50 text-emerald-900 border border-emerald-200 px-2 py-0.5 rounded">
-                    Advisor Ledger (USD)
+                    Commission (USD)
                   </span>
                 </div>
 
@@ -817,7 +817,7 @@ export function BillingFolioTab({
                   {/* 1-Click Quick Preset Chips */}
                   {activeTrip && (
                     <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0]">
-                      <span className="text-[10px] text-[#5C6B5E] font-medium mr-1">1-Click Amount:</span>
+                      <span className="text-[10px] text-[#5C6B5E] font-medium mr-1">Amount:</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -916,8 +916,8 @@ export function BillingFolioTab({
                         <option value="VAX VacationAccess / ALGV Card Payment">VAX VacationAccess / ALGV Card Payment</option>
                         <option value="Domestic Wire / ACH Transfer">Domestic Wire / ACH Transfer</option>
                         <option value="SWIFT International Wire">SWIFT International Wire</option>
-                        <option value="Corporate Executive Holding Wire">Corporate Holding Wire</option>
-                        <option value="HSA / Letter of Medical Necessity">HSA / Medical Card (Offline)</option>
+                        <option value="Corporate Executive Holding Wire">Company bank transfer</option>
+                        <option value="HSA / Letter of Medical Necessity">HSA card</option>
                       </select>
                     </div>
 
@@ -977,7 +977,7 @@ export function BillingFolioTab({
                 <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs space-y-2 animate-in fade-in">
                   <div className="flex items-center space-x-1.5 font-bold text-emerald-950">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>Card Authorization Logged</span>
+                    <span>Card payment recorded</span>
                   </div>
                   <div className="font-mono text-[11px] text-emerald-900 bg-emerald-100/50 p-2 rounded">
                     Ref: {cardAuthResult.auth_code}
@@ -1018,7 +1018,7 @@ export function BillingFolioTab({
               disabled={busy !== null || !splitGuestAId || !splitGuestBId || splitGuestAId === splitGuestBId}
               className="px-4 py-2 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] disabled:opacity-50 text-[#FAF7F2] text-xs font-semibold transition-colors cursor-pointer shrink-0"
             >
-              {busy === "splitfolio" ? "Calculating Shares..." : "Split Suite Folio"}
+              {busy === "splitfolio" ? "Calculating Shares..." : "Split the price"}
             </button>
           </div>
 
@@ -1101,7 +1101,7 @@ export function BillingFolioTab({
                 Ready to Split a Shared Suite
               </div>
               <p className="text-xs text-[#5C6B5E] max-w-md mx-auto">
-                Choose two guests above and click &quot;Split Suite Folio&quot; to allocate their balances cleanly.
+                Choose two guests above, then &quot;Split the price&quot;.
               </p>
             </div>
           )}
@@ -1346,7 +1346,7 @@ export function BillingFolioTab({
                     className="rounded border-[#E5DDD0] text-rose-700"
                   />
                   <span className="text-xs font-semibold text-[#2D3E35]">
-                    Physician Medical Certificate On File
+                    Doctor's certificate on file
                   </span>
                 </label>
               </div>
@@ -1392,7 +1392,7 @@ export function BillingFolioTab({
                   <strong className="text-emerald-800">${cancelResult.cash_refund.toLocaleString()} USD</strong>
                 </div>
                 <div className="p-2 bg-white rounded border border-rose-200">
-                  <span className="block text-[10px] text-[#5C6B5E]">Concierge Credit:</span>
+                  <span className="block text-[10px] text-[#5C6B5E]">Credit:</span>
                   <strong className="text-blue-800">${cancelResult.concierge_credit.toLocaleString()} USD</strong>
                 </div>
                 <div className="p-2 bg-white rounded border border-rose-200">

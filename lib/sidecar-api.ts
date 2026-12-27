@@ -103,7 +103,7 @@ export interface SmsDispatch {
   recipient_phone: string;
   recipient_name?: string;
   message_body: string;
-  dispatch_type: "OPERATIONAL_ALERT" | "GUEST_JOURNEY" | "CAMPAIGN_BROADCAST";
+  dispatch_type: "OPERATIONAL_ALERT" | "BROADCAST";
   status: "PENDING_APPROVAL" | "DISPATCHED" | "CANCELLED";
   dispatched_at?: string;
   authorized_by?: string;
@@ -215,15 +215,6 @@ export async function createStagedIntake(
   return await res.json();
 }
 
-export async function seedDemoIntakes(): Promise<StagingIntake[]> {
-  const res = await authFetch(`${getBaseUrl()}/intakes/seed-demo`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" }
-  });
-  if (!res.ok) throw await apiFailure(res, "Failed to seed demonstration records");
-  return await res.json();
-}
-
 export async function seedSyntheticData(): Promise<{
   status: string;
   message: string;
@@ -285,7 +276,7 @@ export async function commitIntakeToCrm(
       override_room_tier: overrideRoomTier
     })
   });
-  if (!res.ok) throw await apiFailure(res, "Failed to commit reservation to Sanctuary CRM");
+  if (!res.ok) throw await apiFailure(res, "The booking was not saved");
   return await res.json();
 }
 
@@ -588,128 +579,6 @@ export interface WhatsAppSimulationResponse {
   updated_intake?: Partial<StagingIntake>;
 }
 
-export async function fetchWhatsAppCard(intakeId: string): Promise<WhatsAppSimulationResponse> {
-  try {
-    const res = await authFetch(`${getBaseUrl()}/webhook/whatsapp/simulate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ intake_id: intakeId, action: "GET_CARD" })
-    });
-    if (!res.ok) throw await apiFailure(res, "Failed to fetch WhatsApp card");
-    return await res.json();
-  } catch (err) {
-    console.warn("Using offline fallback for WhatsApp card:", err);
-    return {
-      success: true,
-      card_payload: {
-        messaging_product: "whatsapp",
-        recipient_type: "individual",
-        to: "+17135550199",
-        type: "interactive",
-        interactive: {
-          type: "button",
-          body: {
-            text: `*KAI CONCIERGE DISPATCH*\n*Guest:* Sarah Jenkins (Burnout Score: 9/10)\n*Sanctuary:* Nosara Rainforest Reset\n*Room:* Private Villa Sanctuary | *VIP Air:* Business (MIA)\n\n*PRE-CALL CLINICAL THESIS:*\n• Sympathetic hyperarousal with insomnia & elevated evening cortisol.\n• Health Notes: Chronic exhaustion, waking at 3:00 AM.\n\n*Tags:* CORTISOL_RESET, VAGAL_DYSREGULATION, BLUE_ZONE_DIET\n\n*Quick Operator Actions:*`
-          },
-          action: {
-            buttons: [
-              { type: "reply", reply: { id: `approve_sync_${intakeId}`, title: "Approve & Sync" } },
-              { type: "reply", reply: { id: `view_dossier_${intakeId}`, title: "View Dossier" } },
-              { type: "reply", reply: { id: `route_flights_${intakeId}`, title: "Route Flights" } }
-            ]
-          }
-        },
-        metadata: {
-          intake_id: intakeId,
-          client_name: "Sarah Jenkins",
-          generated_at: new Date().toISOString()
-        }
-      }
-    };
-  }
-}
-
-export async function executeWhatsAppButtonAction(
-  intakeId: string,
-  buttonId: string,
-  operatorName: string = "Kareena Islam"
-): Promise<WhatsAppSimulationResponse> {
-  try {
-    const res = await authFetch(`${getBaseUrl()}/webhook/whatsapp/simulate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        intake_id: intakeId,
-        action: "CLICK_BUTTON",
-        button_id: buttonId,
-        operator_name: operatorName
-      })
-    });
-    if (!res.ok) throw await apiFailure(res, "Failed to execute WhatsApp action");
-    return await res.json();
-  } catch (err) {
-    console.warn("Using offline fallback for WhatsApp button action:", err);
-    const crmTripId = `kai_trp_${Math.random().toString(36).substring(2, 9)}`;
-    const crmContactId = `kai_cnt_${Math.random().toString(36).substring(2, 9)}`;
-    return {
-      success: true,
-      action_result: {
-        success: true,
-        action: "APPROVE_AND_SYNC",
-        intake_id: intakeId,
-        crm_trip_id: crmTripId,
-        reply_text: `*AUTHORIZED & COMMITTED TO KAI SANCTUARY CRM*\n*Guest:* Eleanor Vance\n*Trip ID:* \`${crmTripId}\`\n*Contact ID:* \`${crmContactId}\`\n*Clinical Tags:* CORTISOL_RESET, VAGAL_DYSREGULATION, BLUE_ZONE_DIET\n\n*Payments & Invoicing:* 100% Native KAI Card Vault\nProposal: /my-retreat?ref=${crmTripId}\nPayments: /portal?tab=crm&section=payments&trip_id=${crmTripId}`
-      },
-      updated_intake: {
-        id: intakeId,
-        status: "CONFIRMED_IN_CRM",
-        crm_trip_id: crmTripId,
-        crm_contact_id: crmContactId
-      }
-    };
-  }
-}
-
-export async function sendWhatsAppReplyText(
-  intakeId: string,
-  replyText: string
-): Promise<WhatsAppSimulationResponse> {
-  try {
-    const res = await authFetch(`${getBaseUrl()}/webhook/whatsapp/simulate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        intake_id: intakeId,
-        action: "SEND_REPLY",
-        reply_text: replyText
-      })
-    });
-    if (!res.ok) throw await apiFailure(res, "Failed to send WhatsApp reply");
-    return await res.json();
-  } catch (err) {
-    console.warn("Using offline fallback for WhatsApp reply:", err);
-    const isOcean = replyText.toLowerCase().includes("ocean");
-    const newTier = isOcean ? "Shared Ocean Pavilion" : "Private Villa Sanctuary";
-    return {
-      success: true,
-      parsed: {
-        raw_reply: replyText,
-        detected_intent: isOcean ? "UPDATE_ROOM_TIER" : "TAG_VIP",
-        updates: { room_tier: newTier, vip_status: true }
-      },
-      applied_changes: [
-        `Room tier set to '${newTier}'`,
-        "VIP Priority flag applied"
-      ],
-      reply_receipt: `*KAI SYSTEM ACKNOWLEDGEMENT*\nParsed operator instruction: *UPDATE_ROOM_TIER*\nChanges applied to intake:\n• Room tier set to '${newTier}'\n• VIP Priority flag applied`,
-      updated_intake: {
-        id: intakeId,
-        room_tier: newTier
-      }
-    };
-  }
-}
-
 // -----------------------------------------------------------------------------
 // Calendar Integration Types & API Methods
 // -----------------------------------------------------------------------------
@@ -730,76 +599,23 @@ export async function fetchCalendarEvents(
   sanctuarySlug?: string,
   category?: string
 ): Promise<CalendarEvent[]> {
-  try {
-    const params = new URLSearchParams();
-    if (sanctuarySlug && sanctuarySlug !== "ALL") params.append("sanctuary_slug", sanctuarySlug);
-    if (category && category !== "ALL") params.append("category", category);
+  const params = new URLSearchParams();
+  if (sanctuarySlug && sanctuarySlug !== "ALL") params.append("sanctuary_slug", sanctuarySlug);
+  if (category && category !== "ALL") params.append("category", category);
 
-    const res = await authFetch(`${getBaseUrl()}/calendar/events?${params.toString()}`);
-    if (!res.ok) throw await apiFailure(res, "Failed to fetch calendar events");
-    return await res.json();
-  } catch (err) {
-    console.warn("Using fallback calendar events:", err);
-    return [
-      {
-        id: "cohort_nosara_2027",
-        title: "Nosara Canopy & Ocean Somatic Alignment",
-        sanctuary_slug: "nosara",
-        category: "COHORT",
-        start_time: "2027-02-18T14:00:00Z",
-        end_time: "2027-02-24T11:00:00Z",
-        location: "Playa Guiones & Sacred Jungle Canopy, Nosara, Costa Rica",
-        notes: "14 guests max. Private villa buyout with Grand Travel & Cruise VIP tarmac transfer."
-      },
-      {
-        id: "consult_demo_01",
-        title: "20-Min Alignment Call: Sarah Jenkins",
-        sanctuary_slug: "nosara",
-        category: "CONSULTATION",
-        start_time: new Date(Date.now() + 86400000).toISOString(),
-        end_time: new Date(Date.now() + 86400000 + 1200000).toISOString(),
-        guest_name: "Sarah Jenkins",
-        location: "Google Meet / Phone (+1 713-555-0192)",
-        notes: "Review insomnia, elevated evening cortisol, and cold plunge hesitation."
-      },
-      {
-        id: "flight_arr_01",
-        title: "VIP Flight Arrival: DL 1928 (MIA -> LIR)",
-        sanctuary_slug: "nosara",
-        category: "FLIGHT_ARRIVAL",
-        start_time: "2027-02-18T13:45:00Z",
-        end_time: "2027-02-18T14:45:00Z",
-        guest_name: "Sarah Jenkins & Eleanor Vance",
-        location: "Liberia Guanacaste Airport (LIR)",
-        notes: "Grand Travel Flight Desk tracking active (Cirium). Chauffeur waiting with chilled adaptogenic elixirs."
-      }
-    ];
-  }
+  const res = await authFetch(`${getBaseUrl()}/calendar/events?${params.toString()}`);
+  if (!res.ok) throw await apiFailure(res, "The calendar did not load.");
+  return await res.json();
 }
 
 export async function createCalendarEvent(eventData: Partial<CalendarEvent>): Promise<CalendarEvent> {
-  try {
-    const res = await authFetch(`${getBaseUrl()}/calendar/events`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(eventData)
-    });
-    if (!res.ok) throw await apiFailure(res, "Failed to create calendar event");
-    return await res.json();
-  } catch (err) {
-    console.warn("Using fallback created calendar event:", err);
-    return {
-      id: `ev_${Date.now()}`,
-      title: eventData.title || "Consultation Call",
-      category: eventData.category || "CONSULTATION",
-      start_time: eventData.start_time || new Date().toISOString(),
-      end_time: eventData.end_time || new Date().toISOString(),
-      sanctuary_slug: eventData.sanctuary_slug || "nosara",
-      guest_name: eventData.guest_name,
-      location: eventData.location,
-      notes: eventData.notes
-    };
-  }
+  const res = await authFetch(`${getBaseUrl()}/calendar/events`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(eventData)
+  });
+  if (!res.ok) throw await apiFailure(res, "The call was not saved.");
+  return await res.json();
 }
 
 export function getCalendarIcsFeedUrl(): string {
@@ -1007,80 +823,6 @@ export async function transcribeCopilotVoice(
   return await res.json();
 }
 
-export async function fetchLaymanToolGuide(): Promise<{
-  guide: Record<string, LaymanToolGuideItem>;
-  total_tools: number;
-  founder_principles: string[];
-}> {
-  try {
-    const res = await authFetch(`${getBaseUrl()}/copilot/tool-guide`);
-    if (!res.ok) throw await apiFailure(res, "Failed to fetch layman tool guide");
-    return await res.json();
-  } catch (err) {
-    console.warn("Using fallback layman tool guide:", err);
-    return {
-      guide: {
-        founder_studio: {
-          title: "Founder Sanctuary Studio",
-          layman_summary: "Your executive home base. View intimate retreat spaces, guest inquiries, urgent clinical questions, and today's schedule at a glance.",
-          why_it_matters: "Gives you complete visibility into guest care and travel plans without overwhelming spreadsheets."
-        },
-        guest_planner: {
-          title: "Sanctuary Travel CRM & Itinerary Planner",
-          layman_summary: "Maintains guest dossiers, custom itineraries, and flights natively in KAI Sanctuary CRM. All published itineraries include secure credit card authorizations and payment schedules.",
-          why_it_matters: "Operates directly within KAI's native database with zero external subscription liability. Manages client authorizations, bank security, and waivers directly."
-        },
-        founder_approval: {
-          title: "Personalized Founder Approval (100% Founder-Approved)",
-          layman_summary: "A safety shield ensuring no information is sent to external travel platforms or guests without your direct review and approval.",
-          why_it_matters: "Protects your high-touch reputation and clinical standards—every proposal and message is reviewed by you."
-        },
-        concierge_inbox: {
-          title: "Concierge Inbox & Guest Messages",
-          layman_summary: "Gathers guest emails and inquiries from your contact forms and WhatsApp into one calm, organized inbox.",
-          why_it_matters: "Helps you respond to questions with empathetic, nurse-guided clarity in seconds."
-        },
-        guest_list_check: {
-          title: "Guest List & Booking Check",
-          layman_summary: "Compares your website registrations with confirmed confirmed sanctuary traveler records to catch any missing dietary needs or flight details.",
-          why_it_matters: "Ensures every single guest is accounted for and well looked after before arrival."
-        },
-        retreat_calendar: {
-          title: "Retreat & Alignment Calendar",
-          layman_summary: "Your complete timeline for retreat group dates, 20-minute consultation calls, and airport flight arrivals.",
-          why_it_matters: "Syncs directly into your personal iPhone or Google Calendar with a 1-click live calendar feed link."
-        },
-        partner_studios: {
-          title: "Partner Wellness Studios & Practices",
-          layman_summary: "A curated directory of high-end wellness practices, functional medicine clinics, and yoga studios who refer private clients to KAI.",
-          why_it_matters: "Builds referral relationships with aligned holistic doctors and teachers across major wellness hubs."
-        },
-        flight_desk: {
-          title: "Grand Travel Flight Desk & Cirium Tracker",
-          layman_summary: "Tracks guest flight bookings, lie-flat seat assignments, and real-time gate arrivals powered by Grand Travel & Cruise and Cirium.",
-          why_it_matters: "Alerts your private tarmac chauffeurs if a flight is delayed so guests are never left waiting."
-        },
-        public_forms: {
-          title: "Direct Guest Intake & Intake Forms",
-          layman_summary: "Instant shareable links to KAI native guest forms for intake, partner studio referrals, and travel preferences.",
-          why_it_matters: "Guests complete their information directly into KAI secure sanctuary database with zero manual copy-pasting."
-        },
-        integrations_webhooks: {
-          title: "External Travel & Service Connections",
-          layman_summary: "A visual hub showing real-time connections to KAI Sanctuary CRM, Expedia / Hotel PMS, Grand Travel Flight Desk, and WhatsApp.",
-          why_it_matters: "Keeps your systems in harmony so updates flow quietly in the background without technical headaches."
-        }
-      },
-      total_tools: 10,
-      founder_principles: [
-        "Native Card Vault: Zero custom payment liability, Sanctuary Card Vault handles authorizations.",
-        "Personalized Founder Approval: 100% human-in-the-loop review before any external message.",
-        "Intimate Group Safety: Strictly 12 to 14 guests max for nervous system sanctuary."
-      ]
-    };
-  }
-}
-
 // -----------------------------------------------------------------------------
 // Webhooks & Telemetry Types & API Methods
 // -----------------------------------------------------------------------------
@@ -1119,100 +861,6 @@ export interface CuratedHotel {
   hero_image: string;
   provider: string;
   affiliate_url: string;
-}
-
-export async function searchCuratedHotels(destination?: string): Promise<CuratedHotel[]> {
-  const allHotels: CuratedHotel[] = [
-    {
-      id: "hotel_sjo_01",
-      gateway: "sjo",
-      gateway_name: "San Jose, Costa Rica (SJO)",
-      name: "Finca Rosa Blanca Coffee Plantation Resort & Inn",
-      stars: 5,
-      luxury_tier: "Boutique Eco-Luxury",
-      nightly_rate_usd: 395,
-      distance_to_airport: "15 mins to SJO",
-      sanctuary_proximity: "Ideal for overnight before private morning transfer to Nosara",
-      amenities: ["Organic Coffee Farm", "Chemical-free Springfed Pool", "Farm-to-Table Dining", "Spa Treatments"],
-      hero_image: "https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1000&q=80",
-      provider: "Expedia EPS Rapid",
-      affiliate_url: "https://www.expedia.com/San-Jose-Hotels-Finca-Rosa-Blanca.h12345"
-    },
-    {
-      id: "hotel_lir_01",
-      gateway: "lir",
-      gateway_name: "Liberia Guanacaste (LIR)",
-      name: "Andaz Costa Rica Resort at Peninsula Papagayo",
-      stars: 5,
-      luxury_tier: "Ultra-Luxury Waterfront",
-      nightly_rate_usd: 750,
-      distance_to_airport: "30 mins to LIR",
-      sanctuary_proximity: "Direct scenic coastal drive to Nosara / Guiones",
-      amenities: ["Onda Spa", "Adults-Only Saltwater Pool", "Private Beach House", "Mixology & Ceviche Bar"],
-      hero_image: "https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1000&q=80",
-      provider: "Expedia EPS Rapid",
-      affiliate_url: "https://www.expedia.com/Liberia-Hotels-Andaz-Peninsula-Papagayo.h23456"
-    },
-    {
-      id: "hotel_nap_01",
-      gateway: "nap",
-      gateway_name: "Naples / Sorrento, Italy (NAP)",
-      name: "Grand Hotel Excelsior Vittoria (Sorrento)",
-      stars: 5,
-      luxury_tier: "Historic Cliffside Luxury",
-      nightly_rate_usd: 920,
-      distance_to_airport: "55 mins to NAP",
-      sanctuary_proximity: "Direct hydrofoil & private car gateway to Amalfi Sanctuary",
-      amenities: ["Michelin-Starred Dining", "Citrus Grove Pool", "Boutique Wellness Spa", "Panoramic Bay Views"],
-      hero_image: "https://images.unsplash.com/photo-1533105079780-92b9be482077?auto=format&fit=crop&w=1000&q=80",
-      provider: "Amadeus Hospitality GDS",
-      affiliate_url: "https://www.expedia.com/Sorrento-Hotels-Grand-Hotel-Excelsior-Vittoria.h34567"
-    },
-    {
-      id: "hotel_dps_01",
-      gateway: "dps",
-      gateway_name: "Denpasar / Seminyak, Bali (DPS)",
-      name: "The Legian Seminyak Bali",
-      stars: 5,
-      luxury_tier: "Oceanfront Sanctuary Suites",
-      nightly_rate_usd: 580,
-      distance_to_airport: "25 mins to DPS",
-      sanctuary_proximity: "Ideal 1-night acclimation before private ascent to Ubud & Sidemen",
-      amenities: ["Three-Tiered Infinity Pool", "Holistic Wellness Spa", "Sunset Beachfront Lounge", "Butler Service"],
-      hero_image: "https://images.unsplash.com/photo-1571896349842-33c89424de2d?auto=format&fit=crop&w=1000&q=80",
-      provider: "Expedia EPS Rapid",
-      affiliate_url: "https://www.expedia.com/Bali-Hotels-The-Legian.h45678"
-    },
-    {
-      id: "hotel_cun_01",
-      gateway: "cun",
-      gateway_name: "Cancun / Riviera Maya, Mexico (CUN)",
-      name: "Banyan Tree Mayakoba",
-      stars: 5,
-      luxury_tier: "Private Lagoon Pool Villas",
-      nightly_rate_usd: 850,
-      distance_to_airport: "35 mins to CUN",
-      sanctuary_proximity: "Adjacent to KAI Riviera Maya Sacred Cenote sanctuary",
-      amenities: ["Hydrothermal Rainforest Spa", "Private Heated Plunge Pools", "Saffron Thai Overwater Dining", "Eco-Boats"],
-      hero_image: "https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=1000&q=80",
-      provider: "Expedia EPS Rapid",
-      affiliate_url: "https://www.expedia.com/Riviera-Maya-Hotels-Banyan-Tree-Mayakoba.h56789"
-    }
-  ];
-
-  if (!destination) return allHotels;
-  const destLower = destination.toLowerCase();
-  return allHotels.filter(
-    h =>
-      h.gateway.toLowerCase().includes(destLower) ||
-      h.gateway_name.toLowerCase().includes(destLower) ||
-      h.name.toLowerCase().includes(destLower) ||
-      (destLower.includes("costa rica") && ["sjo", "lir"].includes(h.gateway)) ||
-      (destLower.includes("nosara") && ["sjo", "lir"].includes(h.gateway)) ||
-      (destLower.includes("amalfi") && h.gateway === "nap") ||
-      (destLower.includes("bali") && h.gateway === "dps") ||
-      (destLower.includes("riviera") && h.gateway === "cun")
-  );
 }
 
 // ----------------------------------------------------------------------------
@@ -1334,6 +982,8 @@ export interface HistoricalDayObservation {
 
 export interface HistoricalYearPattern {
   year: number;
+  /** Worked out from seasonal averages because no measurements were loaded. Never shown as a past year. */
+  estimated?: boolean;
   avg_high_c: number;
   avg_low_c: number;
   avg_high_f: number;
@@ -1386,7 +1036,7 @@ const CLIENT_SANCTUARY_COORDS: Record<
   }
 > = {
   "puerto-vallarta": {
-    name: "KAI Marival Harmony Sanctuary, Puerto Vallarta (Fall 2027)",
+    name: "Marival Armony, Puerto Vallarta (Fall 2027)",
     lat: 20.7356,
     lon: -105.3887,
     baseline_temp: 32.0,
@@ -1400,7 +1050,7 @@ const CLIENT_SANCTUARY_COORDS: Record<
     climate_model: "Approximate Banderas Bay mid-October averages",
   },
   "puerto-vallarta-2027": {
-    name: "KAI Marival Harmony Sanctuary, Puerto Vallarta (Fall 2027)",
+    name: "Marival Armony, Puerto Vallarta (Fall 2027)",
     lat: 20.7356,
     lon: -105.3887,
     baseline_temp: 32.0,
@@ -1413,8 +1063,22 @@ const CLIENT_SANCTUARY_COORDS: Record<
     target_window: "Fall 2027 (dates to be confirmed; weather shown for mid-October)",
     climate_model: "Approximate Banderas Bay mid-October averages",
   },
+  "cozumel-2027": {
+    name: "Dreams Cape Cozumel, Mexico",
+    lat: 20.423,
+    lon: -86.9223,
+    baseline_temp: 29.5,
+    baseline_low: 22.5,
+    baseline_hum: 75,
+    uv: 10.0,
+    ocean_temp_c: 27.0,
+    start_md: "04-01",
+    end_md: "04-05",
+    target_window: "April 1 – April 5, 2027",
+    climate_model: "Approximate Cozumel early-April averages",
+  },
   nosara: {
-    name: "KAI Nosara Ocean Sanctuary, Costa Rica",
+    name: "KAI Nosara, Costa Rica",
     lat: 9.9806,
     lon: -85.6667,
     baseline_temp: 31.0,
@@ -1428,7 +1092,7 @@ const CLIENT_SANCTUARY_COORDS: Record<
     climate_model: "NOAA Tropical Pacific Verano Trade-Wind Model",
   },
   amalfi: {
-    name: "KAI Amalfi Cliffside Sanctuary, Italy",
+    name: "KAI Amalfi, Italy",
     lat: 40.634,
     lon: 14.6027,
     baseline_temp: 23.3,
@@ -1442,7 +1106,7 @@ const CLIENT_SANCTUARY_COORDS: Record<
     climate_model: "ECMWF Tyrrhenian Azorean High Spring Model",
   },
   bali: {
-    name: "KAI Bali Sacred Water Sanctuary, Ubud",
+    name: "KAI Bali, Ubud",
     lat: -8.5069,
     lon: 115.2625,
     baseline_temp: 28.9,
@@ -1456,7 +1120,7 @@ const CLIENT_SANCTUARY_COORDS: Record<
     climate_model: "Australian Bureau & ECMWF Southeast Monsoon Dry-Season Model",
   },
   "riviera-maya": {
-    name: "KAI Riviera Maya Jungle Sanctuary, Mexico",
+    name: "KAI Riviera Maya, Mexico",
     lat: 20.2114,
     lon: -87.4654,
     baseline_temp: 28.9,
@@ -1477,6 +1141,8 @@ function resolveClientSanctuaryInfo(slug: string) {
     CLIENT_SANCTUARY_COORDS[clean] ||
     (clean.includes("vallarta")
       ? CLIENT_SANCTUARY_COORDS["puerto-vallarta"]
+      : clean.includes("cozumel")
+      ? CLIENT_SANCTUARY_COORDS["cozumel-2027"]
       : clean.includes("nosara")
       ? CLIENT_SANCTUARY_COORDS["nosara"]
       : clean.includes("amalfi")
@@ -1490,13 +1156,13 @@ function resolveClientSanctuaryInfo(slug: string) {
 }
 
 function wmoCodeToCondition(code: number): string {
-  if (code === 0) return "Clear Sunny Skies & Gentle Ocean Air";
-  if (code === 1 || code === 2) return "Soft Scattered Clouds & Warm Golden Light";
-  if (code === 3) return "Gentle Canopy Overcast & Mild Breeze";
-  if (code === 45 || code === 48) return "Morning Coastal Mist & Fresh Forest Dew";
-  if ([51, 53, 55, 61, 63].includes(code)) return "Refreshing Tropical Rain & High Negative Ions";
-  if ([80, 81, 82].includes(code)) return "Passing Warm Showers & Cooling Breezes";
-  return "Peaceful Coastal Breezes & Mild Climate";
+  if (code === 0) return "Clear and sunny";
+  if (code === 1 || code === 2) return "Partly cloudy";
+  if (code === 3) return "Cloudy";
+  if (code === 45 || code === 48) return "Fog";
+  if ([51, 53, 55, 61, 63].includes(code)) return "Rain";
+  if ([80, 81, 82].includes(code)) return "Showers";
+  return "Mixed weather";
 }
 
 export async function fetchSanctuaryWeather(
@@ -1516,7 +1182,7 @@ export async function fetchSanctuaryWeather(
     const res = await authFetch(`${getBaseUrl()}/travel/weather?${params.toString()}`, { cache: "no-store" });
     if (res.ok) {
       const data = await res.json();
-      return { ...data, api_source: "KAI Sidecar + Open-Meteo Live Telemetry" };
+      return { ...data, api_source: "Open-Meteo forecast" };
     }
   } catch {
     // Fallback to direct Open-Meteo Forecast API
@@ -1548,22 +1214,22 @@ export async function fetchSanctuaryWeather(
         conditions: wmoCodeToCondition(code),
         prana_breathwork_window:
           tempC > 28
-            ? "Early Morning 6:30 AM – 8:00 AM (Coolest ocean breeze, highest negative air ions)"
-            : "Mid-Morning 8:00 AM – 9:30 AM (Gentle warming sunlight, ideal for lung expansion)",
+            ? "Early Morning 6:30 AM – 8:00 AM (the coolest time of day)"
+            : "Mid-Morning 8:00 AM – 9:30 AM (warm but not hot)",
         sunset_sound_bath_recommendation:
-          "Twilight 5:30 PM – 6:30 PM (Ambient dusk temperatures soothing the nervous system)",
+          "Twilight 5:30 PM – 6:30 PM (cooler, around sunset)",
         nurse_somatic_guidance:
-          "Serene conditions for nervous system restoration. Enjoy outdoor coastal paths before 10 AM or after 3 PM with breathable linen layers and mineral hydration. Founders Kareena & Armaan recommend gentle evening pacing to support natural melatonin production.",
+          "Plan walks before 10 AM or after 3 PM, wear light clothes and drink plenty of water.",
         cached: false,
         fetched_at: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        api_source: "Open-Meteo Live Forecast API",
+        api_source: "Open-Meteo forecast",
       };
     }
   } catch {
     // Fallback to verified climatology baseline
   }
 
-  // 3. Verified Climatology Baseline Fallback
+  // 3. Usual weather for the season, when nothing live could be loaded
   return {
     sanctuary_slug: sanctuarySlug,
     location_name: info.name,
@@ -1572,16 +1238,16 @@ export async function fetchSanctuaryWeather(
     humidity: info.baseline_hum,
     uv_index: info.uv,
     wind_speed_kmh: 14.2,
-    conditions: "Clear Sunny Skies & Gentle Ocean Air",
+    conditions: "Typical for the season (live weather not loaded)",
     prana_breathwork_window:
-      "Early Morning 7:00 AM – 8:30 AM (Crisp coastal air & peak negative ions)",
+      "Early Morning 7:00 AM – 8:30 AM (cool, fresh air)",
     sunset_sound_bath_recommendation:
-      "Twilight 5:30 PM – 6:30 PM (432Hz crystal bowls at golden hour)",
+      "Twilight 5:30 PM – 6:30 PM (around sunset)",
     nurse_somatic_guidance:
-      "Serene conditions for nervous system restoration. Enjoy outdoor paths before 10 AM or after 3 PM with linen layers and mineral hydration. Founders Kareena & Armaan recommend gentle evening pacing to support natural melatonin production.",
+      "Plan walks before 10 AM or after 3 PM, wear light clothes and drink plenty of water.",
     cached: true,
-    fetched_at: "Verified 30-Yr Baseline",
-    api_source: "NOAA / ECMWF 30-Year Regional Climatology",
+    fetched_at: "Seasonal averages",
+    api_source: "Seasonal averages",
   };
 }
 
@@ -1712,7 +1378,7 @@ export async function fetchHistoricalWeatherPatterns(
         humidity: info.baseline_hum + ((idx % 2) * 2 - 1),
         uv_index: Math.round((info.uv + (idx % 2) * 0.2) * 10) / 10,
         condition:
-          precipMm === 0 ? "Clear Sunny Skies & Gentle Ocean Air" : "Passing Warm Coastal Breeze",
+          precipMm === 0 ? "Clear and sunny" : "Passing Warm Coastal Breeze",
       });
     }
     const avgHiC =
@@ -1721,6 +1387,7 @@ export async function fetchHistoricalWeatherPatterns(
       Math.round((daysList.reduce((acc, d) => acc + d.low_c, 0) / daysList.length) * 10) / 10;
     yearlyRecords.push({
       year: yr,
+      estimated: true,
       avg_high_c: avgHiC,
       avg_low_c: avgLoC,
       avg_high_f: Math.round(((avgHiC * 9) / 5 + 32) * 10) / 10,
@@ -1882,34 +1549,14 @@ export async function fetchDestinationReviews(sanctuarySlug?: string): Promise<D
   }
 }
 
-export async function submitDestinationReview(req: DestinationReviewCreateRequest): Promise<DestinationReview | null> {
-  try {
-    const res = await authFetch(`${getBaseUrl()}/travel/reviews`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req),
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (e) {
-    console.error("submitDestinationReview error:", e);
-    return null;
-  }
-}
-
-export async function simulateReviewWebhook(payload: InboundReviewWebhookPayload): Promise<DestinationReview | null> {
-  try {
-    const res = await authFetch(`${getBaseUrl()}/travel/reviews/webhook`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (e) {
-    console.error("simulateReviewWebhook error:", e);
-    return null;
-  }
+export async function submitDestinationReview(req: DestinationReviewCreateRequest): Promise<DestinationReview> {
+  const res = await authFetch(`${getBaseUrl()}/travel/reviews`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+  if (!res.ok) throw await apiFailure(res, "The review was not saved.");
+  return await res.json();
 }
 
 // ----------------------------------------------------------------------------
@@ -2498,18 +2145,6 @@ export async function generateGuestPortalToken(intakeId: string): Promise<GuestP
   if (!res.ok) throw await apiFailure(res, 'Failed to generate guest portal token');
   return await res.json();
 }
-
-export async function fetchGuestPortalDemoToken(): Promise<GuestPortalTokenResponse> {
-  const url = `${getApiBaseUrl()}/sidecar/guest-portal/demo-token`;
-  const res = await authFetch(url, {
-    method: 'POST',
-  });
-  if (!res.ok) throw await apiFailure(res, 'Failed to generate guest demo token');
-  return await res.json();
-}
-
-
-
 
 export interface StaffGeneratedRetreatPlanResponse {
   status: string;
@@ -3376,7 +3011,6 @@ export async function resequenceCohortFlightDisruptions(
       arrival: string;
       terminal: string;
     }>;
-    vehicle_amenities: string;
   }>;
   cancelled_passengers: Array<{
     name: string;

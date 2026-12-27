@@ -264,7 +264,7 @@ class TestRound5UpgradesClinicalWaitlistAndOps:
         data = chat_res.json()
         assert data["safety_level"] == "CONTRAINDICATION_ALERT"
         assert data["safety_screened"] is True
-        assert "CONTRAINDICATION_ALERT" in data["response_text"]
+        assert "nurse review needed" in data["response_text"]
         assert any(tc.get("tool") == "screen_contraindications" for tc in data["tool_calls"])
 
         # 2. CRM clinical triage endpoint catches Epilepsy, Raynaud's, and hyphenated tree-nut allergy

@@ -11,7 +11,7 @@ CACHE_TTL_SECONDS = 900  # 15 minutes
 # Default Sanctuary Coordinates & Historical Target Date Windows
 SANCTUARY_COORDS = {
     "puerto-vallarta": {
-        "name": "KAI Marival Harmony Sanctuary, Puerto Vallarta (Fall 2027)",
+        "name": "Marival Armony, Puerto Vallarta (Fall 2027)",
         "lat": 20.7356,
         "lon": -105.3887,
         "baseline_temp": 32.0,
@@ -25,7 +25,7 @@ SANCTUARY_COORDS = {
         "climate_model": "Approximate Banderas Bay mid-October averages",
     },
     "puerto_vallarta": {
-        "name": "KAI Marival Harmony Sanctuary, Puerto Vallarta (Fall 2027)",
+        "name": "Marival Armony, Puerto Vallarta (Fall 2027)",
         "lat": 20.7356,
         "lon": -105.3887,
         "baseline_temp": 32.0,
@@ -39,7 +39,7 @@ SANCTUARY_COORDS = {
         "climate_model": "Approximate Banderas Bay mid-October averages",
     },
     "puerto-vallarta-2027": {
-        "name": "KAI Marival Harmony Sanctuary, Puerto Vallarta (Fall 2027)",
+        "name": "Marival Armony, Puerto Vallarta (Fall 2027)",
         "lat": 20.7356,
         "lon": -105.3887,
         "baseline_temp": 32.0,
@@ -52,8 +52,22 @@ SANCTUARY_COORDS = {
         "target_window": "Fall 2027 (dates to be confirmed; weather shown for mid-October)",
         "climate_model": "Approximate Banderas Bay mid-October averages",
     },
+    "cozumel-2027": {
+        "name": "Dreams Cape Cozumel, Mexico",
+        "lat": 20.4230,
+        "lon": -86.9223,
+        "baseline_temp": 29.5,
+        "baseline_low": 22.5,
+        "baseline_hum": 75,
+        "uv": 10.0,
+        "ocean_temp_c": 27.0,
+        "start_md": "04-01",
+        "end_md": "04-05",
+        "target_window": "April 1 – April 5, 2027",
+        "climate_model": "Approximate Cozumel early-April averages",
+    },
     "nosara": {
-        "name": "KAI Nosara Ocean Sanctuary, Costa Rica",
+        "name": "Nosara, Costa Rica",
         "lat": 9.9806,
         "lon": -85.6667,
         "baseline_temp": 31.0,
@@ -64,10 +78,10 @@ SANCTUARY_COORDS = {
         "start_md": "02-18",
         "end_md": "02-24",
         "target_window": "February 18 – February 24, 2027",
-        "climate_model": "NOAA Tropical Pacific Verano Trade-Wind Model",
+        "climate_model": "Approximate averages for the season",
     },
     "amalfi": {
-        "name": "KAI Amalfi Cliffside Sanctuary, Italy",
+        "name": "Amalfi Coast, Italy",
         "lat": 40.6340,
         "lon": 14.6027,
         "baseline_temp": 23.3,
@@ -78,10 +92,10 @@ SANCTUARY_COORDS = {
         "start_md": "05-12",
         "end_md": "05-18",
         "target_window": "May 12 – May 18, 2027",
-        "climate_model": "ECMWF Tyrrhenian Azorean High Spring Model",
+        "climate_model": "Approximate averages for the season",
     },
     "bali": {
-        "name": "KAI Bali Sacred Water Sanctuary, Ubud",
+        "name": "Ubud, Bali",
         "lat": -8.5069,
         "lon": 115.2625,
         "baseline_temp": 28.9,
@@ -92,10 +106,10 @@ SANCTUARY_COORDS = {
         "start_md": "09-15",
         "end_md": "09-21",
         "target_window": "September 15 – September 21, 2027",
-        "climate_model": "Australian Bureau & ECMWF Southeast Monsoon Dry-Season Model",
+        "climate_model": "Approximate averages for the season",
     },
     "riviera-maya": {
-        "name": "KAI Riviera Maya Jungle Sanctuary, Mexico",
+        "name": "Riviera Maya, Mexico",
         "lat": 20.2114,
         "lon": -87.4654,
         "baseline_temp": 28.9,
@@ -106,10 +120,10 @@ SANCTUARY_COORDS = {
         "start_md": "11-12",
         "end_md": "11-16",
         "target_window": "November 12 – November 16, 2026",
-        "climate_model": "NOAA Caribbean Post-Equinox Trade-Wind Model",
+        "climate_model": "Approximate averages for the season",
     },
     "riviera_maya": {
-        "name": "KAI Riviera Maya Jungle Sanctuary, Mexico",
+        "name": "Riviera Maya, Mexico",
         "lat": 20.2114,
         "lon": -87.4654,
         "baseline_temp": 28.9,
@@ -120,7 +134,7 @@ SANCTUARY_COORDS = {
         "start_md": "11-12",
         "end_md": "11-16",
         "target_window": "November 12 – November 16, 2026",
-        "climate_model": "NOAA Caribbean Post-Equinox Trade-Wind Model",
+        "climate_model": "Approximate averages for the season",
     },
 }
 
@@ -137,6 +151,8 @@ def resolve_sanctuary_coords(slug: Optional[str]) -> Dict[str, Any]:
         return SANCTUARY_COORDS[s]
     if "puerto" in s or "vallarta" in s or "marival" in s:
         return SANCTUARY_COORDS["puerto-vallarta"]
+    if "cozumel" in s:
+        return SANCTUARY_COORDS["cozumel-2027"]
     if "nosara" in s or "costa" in s:
         return SANCTUARY_COORDS["nosara"]
     if "amalfi" in s or "italy" in s:
@@ -149,49 +165,46 @@ def resolve_sanctuary_coords(slug: Optional[str]) -> Dict[str, Any]:
 
 
 def _weather_code_to_phrase(code: int) -> str:
-    """Translate WMO weather codes into serene, client-friendly descriptions."""
+    """WMO weather codes in plain words."""
     if code == 0:
-        return "Clear Sunny Skies & Gentle Ocean Air"
+        return "Clear and sunny"
     elif code in [1, 2]:
-        return "Soft Scattered Clouds & Warm Golden Light"
+        return "Partly cloudy"
     elif code == 3:
-        return "Gentle Canopy Overcast & Mild Breeze"
+        return "Overcast"
     elif code in [45, 48]:
-        return "Morning Coastal Mist & Fresh Forest Dew"
+        return "Fog"
     elif code in [51, 53, 55, 61, 63]:
-        return "Refreshing Tropical Rain & High Negative Ions"
+        return "Rain"
     elif code in [80, 81, 82]:
-        return "Passing Warm Showers & Cooling Breezes"
+        return "Showers"
     else:
-        return "Peaceful Coastal Breezes & Mild Climate"
+        return "Storms or snow possible"
 
 
 def _generate_nurse_guidance(temp: float, humidity: int, uv: float) -> Tuple[str, str, str]:
     """
-    Nurse clinical somatic guidance translated into warm, accessible layperson advice.
+    Best times of day for outdoor plans, and simple advice on sun and humidity.
     Returns: (prana_breathwork_window, sunset_sound_bath_recommendation, nurse_somatic_guidance)
     """
     if temp > 28:
-        breath_window = "Early Morning 6:30 AM – 8:00 AM (Coolest ocean breeze, highest negative air ions)"
+        breath_window = "6:30 to 8:00 AM, before it gets hot"
     else:
-        breath_window = "Mid-Morning 8:00 AM – 9:30 AM (Gentle warming sunlight, ideal for lung expansion)"
+        breath_window = "8:00 to 9:30 AM"
 
-    sunset_window = "Twilight 5:30 PM – 6:30 PM (Ambient dusk temperatures soothing the nervous system)"
+    sunset_window = "5:30 to 6:30 PM, when it cools down"
 
     if uv >= 8.0:
-        uv_note = "High sunshine index: Enjoy outdoor paths before 10 AM or after 3 PM with linen layers and mineral hydration."
+        uv_note = "Strong sun: plan outdoor activities before 10 AM or after 3 PM, and bring sunscreen and water."
     else:
-        uv_note = "Gentle sunshine index: Wonderful for natural vitamin D synthesis during morning walking meditation."
+        uv_note = "Moderate sun: sunscreen is still a good idea."
 
     if humidity >= 75:
-        hum_note = "Warm tropical moisture: Enhances skin hydration and respiratory ease; chilled coconut water provided at villas."
+        hum_note = "Humid: plan breaks and extra water."
     else:
-        hum_note = "Crisp, balanced air: Ideal for open-air movement and deep diaphragm breathing."
+        hum_note = "Comfortable humidity for outdoor plans."
 
-    nurse_guidance = (
-        f"Serene conditions for nervous system restoration. {uv_note} {hum_note} "
-        f"Founder Kareena recommends gentle evening pacing to support natural melatonin production."
-    )
+    nurse_guidance = f"{uv_note} {hum_note}"
 
     return breath_window, sunset_window, nurse_guidance
 
@@ -201,7 +214,7 @@ def fetch_sanctuary_weather_sync(sanctuary_slug: str = "nosara") -> Dict[str, An
     Synchronous weather lookup returning live-cached or verified bioclimatic microclimate data.
     """
     slug = sanctuary_slug.lower() if isinstance(sanctuary_slug, str) else "nosara"
-    loc = SANCTUARY_COORDS.get(slug, SANCTUARY_COORDS["nosara"])
+    loc = resolve_sanctuary_coords(slug)
     lat = loc["lat"]
     lon = loc["lon"]
     cache_key = (round(lat, 2), round(lon, 2))
@@ -227,7 +240,7 @@ def fetch_sanctuary_weather_sync(sanctuary_slug: str = "nosara") -> Dict[str, An
         "humidity": humidity,
         "uv_index": uv_index,
         "wind_speed_kmh": 14.2,
-        "conditions": "Gentle Coastal Breezes & Warm Sanctuary Sunshine",
+        "conditions": "Typical for the season (live weather not loaded)",
         "prana_breathwork_window": breath_win,
         "sunset_sound_bath_recommendation": sunset_win,
         "nurse_somatic_guidance": guidance,
@@ -340,7 +353,7 @@ async def fetch_sanctuary_weather(
         "humidity": humidity,
         "uv_index": uv_index,
         "wind_speed_kmh": 14.2,
-        "conditions": "Gentle Coastal Breezes & Warm Sanctuary Sunshine",
+        "conditions": "Typical for the season (live weather not loaded)",
         "prana_breathwork_window": breath_win,
         "sunset_sound_bath_recommendation": sunset_win,
         "nurse_somatic_guidance": guidance,
@@ -416,12 +429,13 @@ def _build_deterministic_historical_series(
                 "wind_kmh": wind_kmh,
                 "humidity": base_hum + ((idx % 2) * 2 - 1),
                 "uv_index": round(base_uv + ((idx % 2) * 0.2), 1),
-                "condition": "Clear Sunny Skies & Gentle Ocean Air" if precip_mm == 0 else "Passing Warm Coastal Breeze",
+                "condition": "Clear and sunny" if precip_mm == 0 else "Light rain",
             })
 
         avg_hi_c = round(sum(d["high_c"] for d in days_list) / len(days_list), 1)
         avg_lo_c = round(sum(d["low_c"] for d in days_list) / len(days_list), 1)
         yearly_records.append({
+            "estimated": True,  # worked out from seasonal averages, not measured
             "year": yr,
             "avg_high_c": avg_hi_c,
             "avg_low_c": avg_lo_c,

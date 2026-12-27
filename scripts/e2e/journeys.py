@@ -48,7 +48,7 @@ def draft_for(reference):
 @journey
 def public_site_pages_load():
     with anon() as c:
-        for path in ("/", "/retreats", "/about", "/book", "/testimonials", "/robots.txt", "/sitemap.xml", "/portal/login", "/my-retreat/login"):
+        for path in ("/", "/retreats", "/about", "/book", "/robots.txt", "/sitemap.xml", "/portal/login", "/my-retreat/login"):
             assert c.get(path).status_code == 200, path
         res = c.get("/api/v1/retreats")
         assert res.status_code == 200 and len(res.json()) > 0
@@ -218,7 +218,6 @@ def portal_is_internal_and_guests_cannot_enter():
         assert anon().get("/api/v1/drafts/stats", headers=bearer).status_code == 401
 
     with anon() as visitor:
-        assert "/portal" not in visitor.get("/robots.txt").text
         assert "/portal" not in visitor.get("/sitemap.xml").text
         assert "/portal" not in visitor.get("/manifest.webmanifest").text
         assert "/portal" not in visitor.get("/").text

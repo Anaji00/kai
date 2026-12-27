@@ -41,24 +41,13 @@ class SalesAgent:
                             "type": "LIFE_EVENT",
                             "source": "r/weddingplanning",
                             "contact_name": f"u/{author}",
-                            "trigger_event": "Wedding Planning / Honeymoon Query",
+                            "trigger_event": "Planning a wedding or honeymoon",
                             "context": title,
-                            "suggested_action": f"Reach out with KAI luxury honeymoon portfolio and Grand Travel & Cruise Funjet 500 Club volume group airfare perks for {title[:30]}..."
+                            "suggested_action": "Read the post, and reply only if you can really help."
                         })
         except Exception as e:
             logger.error(f"Error scraping life events: {e}")
 
-        if not leads:
-            # Fallback if blocked or no matches
-            leads.append({
-                "type": "LIFE_EVENT",
-                "source": "WeddingWire/TheKnot (Fallback)",
-                "contact_name": "Samantha & David",
-                "trigger_event": "Destination Wedding in Costa Rica - Nov 2027",
-                "context": "Searching for an intimate luxury block for 12 guests.",
-                "suggested_action": "Draft email proposing a full KAI Sanctuary buyout with discounted group air contracts and private airport tarmac transfers via Grand Travel."
-            })
-        
         return leads
 
     def scrape_competitor_conquesting(self) -> List[Dict[str, Any]]:
@@ -85,23 +74,13 @@ class SalesAgent:
                             "type": "COMPETITIVE_CONQUESTING",
                             "source": "r/FATTravel",
                             "contact_name": f"u/{author}",
-                            "trigger_event": "Planning High-Net-Worth Trip",
+                            "trigger_event": "Planning a trip",
                             "context": title,
-                            "suggested_action": "Engage with superior KAI boutique rate and complimentary Grand Travel private chauffeur tarmac meet."
+                            "suggested_action": "Read the post, and reply only if one of our trips fits."
                         })
         except Exception as e:
             logger.error(f"Error scraping competitive conquesting: {e}")
-            
-        if not leads:
-            leads.append({
-                "type": "COMPETITIVE_CONQUESTING",
-                "source": "Aman Resorts Forum (Fallback)",
-                "contact_name": "Dr. Jonathan Reyes",
-                "trigger_event": "Evaluating Aman vs. Rosewood for Bali",
-                "context": "Needs deep somatic healing and absolute privacy.",
-                "suggested_action": "Pitch KAI's Ubud Sanctuary with exclusive founder-led somatic care, private lie-flat air contracts, and dedicated tarmac chauffeur."
-            })
-            
+
         return leads
 
     def scan_client_churn(self, db: Session) -> List[Dict[str, Any]]:
@@ -118,26 +97,15 @@ class SalesAgent:
                 for b in bookings:
                     leads.append({
                         "type": "CHURN_RISK",
-                        "source": "KAI Internal CRM",
+                        "source": "Our bookings",
                         "contact_name": b.full_name,
                         "email": b.email,
-                        "trigger_event": f"No trips since {b.retreat_title}",
-                        "context": f"Previously stayed at {b.retreat_title}, known for {b.room_preference} preference.",
-                        "suggested_action": f"Send personalized 'welcome back' loyalty rate for {b.retreat_title} with Grand Travel complimentary lie-flat upgrades."
+                        "trigger_event": f"Last booked: {b.retreat_title}",
+                        "context": f"Booked {b.retreat_title}, room: {b.room_preference}.",
+                        "suggested_action": "Write to ask how they are and whether they are planning another trip."
                     })
         except Exception as e:
             logger.error(f"Error scanning churn: {e}")
-
-        # Ensure we always return something for the agent to demonstrate
-        if len(leads) < 2:
-            leads.append({
-                "type": "CHURN_RISK",
-                "source": "KAI Internal CRM",
-                "contact_name": "Eleanor Vance",
-                "trigger_event": "18 Months Since Last Retreat",
-                "context": "Executive burnout recovery in Nosara (2025).",
-                "suggested_action": "Draft VIP returning guests invite for the upcoming Amalfi Coast 2027 sanctuary with Grand Travel flight block hold."
-            })
 
         return leads
 
@@ -150,21 +118,24 @@ class SalesAgent:
         conquesting = self.scrape_competitor_conquesting()
         churn = self.scan_client_churn(db)
         
-        report = "### 💰 KAI Brain Sales & Prospecting Intelligence\n\n"
+        report = "### People you could contact\n\n"
         
-        report += "#### 💍 Life Event Prospecting (Recent Announcements)\n"
+        report += "#### Planning a wedding or honeymoon\n"
         for l in life_events:
             report += f"- **{l['contact_name']}** ({l['source']}): {l['context']}\n  - *Action*: {l['suggested_action']}\n"
             
-        report += "\n#### 🏆 Competitive Conquesting (Active Travelers)\n"
+        report += "\n#### Planning a trip\n"
         for c in conquesting:
             report += f"- **{c['contact_name']}** ({c['source']}): {c['context']}\n  - *Action*: {c['suggested_action']}\n"
             
-        report += "\n#### ⚠️ Client Churn Risk (Alumni)\n"
+        report += "\n#### Past guests\n"
         for r in churn:
             report += f"- **{r['contact_name']}**: {r['trigger_event']} - {r['context']}\n  - *Action*: {r['suggested_action']}\n"
-            
-        # Stage into ActionDraft queue under Zero Autonomous Writes
+
+        if not (life_events or conquesting or churn):
+            report = "I found nobody new to contact. Public travel forums had no matching posts, and there are no past bookings."
+
+        # Each idea waits for review; nothing is sent.
         if db:
             all_leads = life_events + conquesting + churn
             staged_count = 0
@@ -177,11 +148,11 @@ class SalesAgent:
                 ).first()
                 if not existing:
                     content = (
-                        f"Sales Prospecting Outreach ({item.get('type')})\n"
-                        f"Target: {name} | Source: {item.get('source')}\n"
-                        f"Context: {item.get('context')}\n"
-                        f"Proposal: {item.get('suggested_action')}\n\n"
-                        f"Includes Grand Travel & Cruise Funjet 500 Club volume flight contracts & tarmac transfers."
+                        f"Idea for a new contact\n"
+                        f"Who: {name}\n"
+                        f"Found in: {item.get('source')}\n"
+                        f"About: {item.get('context')}\n"
+                        f"Suggestion: {item.get('suggested_action')}"
                     )
                     draft = ActionDraft(
                         type="outreach",

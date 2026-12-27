@@ -170,15 +170,15 @@ def simulate_whatsapp_interaction(
             profile = dict(intake.clinical_profile or {})
             profile["vip_priority"] = True
             intake.clinical_profile = profile
-            applied_changes.append("VIP Priority flag applied")
+            applied_changes.append("Marked as a priority guest")
             
         if "additional_note" in updates:
             profile = dict(intake.clinical_profile) if isinstance(intake.clinical_profile, dict) else {}
             existing = (profile.get("health_notes") or "").strip()
             profile["health_notes"] = (
-                f"{existing} | Operator note: {updates['additional_note']}"
+                f"{existing} | Staff note: {updates['additional_note']}"
                 if existing
-                else f"Operator note: {updates['additional_note']}"
+                else f"Staff note: {updates['additional_note']}"
             )
             intake.clinical_profile = profile
             applied_changes.append(f"Appended note: '{updates['additional_note']}'")
@@ -191,10 +191,10 @@ def simulate_whatsapp_interaction(
         db.refresh(intake)
 
         reply_receipt = (
-            f"📱 *KAI SYSTEM ACKNOWLEDGEMENT*\n"
-            f"Parsed operator instruction: *{parsed.get('detected_intent')}*\n"
-            f"Changes applied to intake:\n" +
-            ("\n".join([f"• {c}" for c in applied_changes]) if applied_changes else "• No state changes detected.")
+            f""
+            f"*Saved for {intake.client_name}*\n"
+            f"What changed:\n" +
+            ("\n".join([f"• {c}" for c in applied_changes]) if applied_changes else "• Nothing changed.")
         )
 
         return {

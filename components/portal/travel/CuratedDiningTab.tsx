@@ -36,7 +36,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
   // New Spot Form Modal State
   const [showAddModal, setShowAddModal] = useState(false);
   const [name, setName] = useState("");
-  const [cuisineType, setCuisineType] = useState("Organic Farm-to-Table & Botanical");
+  const [cuisineType, setCuisineType] = useState("Farm to table");
   const [dietaryTagsStr, setDietaryTagsStr] = useState("Gluten-Free, Dairy-Free, Organic");
   const [distKm, setDistKm] = useState("2.5");
   const [desc, setDesc] = useState("");
@@ -72,7 +72,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
         dietary_tags: tags,
         distance_from_villa_km: parseFloat(distKm) || 2.0,
         description: desc,
-        nurse_notes: nurseNotes || "Whole organic ingredients supporting restorative gut microbiomes.",
+        nurse_notes: nurseNotes || "Fresh local food.",
         price_tier: priceTier,
         reservation_required: "CONCIERGE_HANDLED"
       };
@@ -128,14 +128,14 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
     }
 
     if (!rowsHtml) {
-      rowsHtml = `<tr><td colspan="5" style="text-align:center;color:#5C6B5E;padding:24px;">No booked guests recorded for this sanctuary yet.</td></tr>`;
+      rowsHtml = `<tr><td colspan="5" style="text-align:center;color:#5C6B5E;padding:24px;">No booked guests for this retreat yet.</td></tr>`;
     }
 
     const htmlContent = `
 <!DOCTYPE html>
 <html>
 <head>
-  <title>KAI Sanctuary - Private Chef Dietary Banquet Matrix</title>
+  <title>KAI kitchen list</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #2D3E35; background: #FAF7F2; padding: 32px; line-height: 1.5; }
     h1 { font-family: Georgia, serif; font-size: 24px; margin-bottom: 4px; color: #2D3E35; }
@@ -156,14 +156,14 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
 <body>
   <div style="display:flex; justify-content:space-between; align-items:center;">
     <div>
-      <span class="badge">Chef Kitchen Dietary Sheet</span>
-      <h1>Live Guest Dietary &amp; Allergen Matrix</h1>
+      <span class="badge">For the kitchen</span>
+      <h1>Diets and allergies</h1>
       <p style="font-size: 13px; color: #5C6B5E; margin: 4px 0 0 0;">
-        Sanctuary: <strong>${escapeHtml(sanctuarySlug.replace(/-/g, " ").toUpperCase())}</strong> &middot; Guests: <strong>${guestCount}</strong> &middot; Printed: <strong>${new Date().toLocaleDateString()}</strong>
+        Retreat: <strong>${escapeHtml(sanctuarySlug.replace(/-/g, " ").toUpperCase())}</strong> &middot; Guests: <strong>${guestCount}</strong> &middot; Printed: <strong>${new Date().toLocaleDateString()}</strong>
       </p>
     </div>
     <div class="no-print">
-      <button onclick="window.print()" style="background:#2D3E35; color:#FAF7F2; border:none; padding:8px 16px; border-radius:6px; cursor:pointer; font-weight:600;">Print Matrix</button>
+      <button onclick="window.print()" style="background:#2D3E35; color:#FAF7F2; border:none; padding:8px 16px; border-radius:6px; cursor:pointer; font-weight:600;">Print</button>
     </div>
   </div>
 
@@ -178,7 +178,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
         <th>Guest Name</th>
         <th>Suite</th>
         <th>Dietary &amp; Allergen Notes</th>
-        <th>Kitchen Protocol</th>
+        <th>For the kitchen</th>
         <th>Oil Standard</th>
       </tr>
     </thead>
@@ -188,7 +188,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
   </table>
 
   <div class="footer">
-    KAI Wellness Retreats &copy; 2026–2027 &middot; Clinical Somatic Hospitality &middot; Kareena Islam, BSN, RN Executive Approval
+    KAI Wellness Retreats &copy; 2026–2027 &middot; Questions about an allergy: ask Kareena Islam, BSN, RN
   </div>
 </body>
 </html>
@@ -218,32 +218,32 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
             <span className="p-1.5 rounded-md bg-[#C07D63]/10 text-[#C07D63]">
               <Utensils className="w-4 h-4" />
             </span>
-            <h2 className="font-serif text-lg font-bold text-[#2D3E35]">Nourishing Dining & Organic Cafes</h2>
+            <h2 className="font-serif text-lg font-bold text-[#2D3E35]">Restaurants and cafes</h2>
           </div>
-          <p className="text-xs text-[#5C6B5E] mt-1">Farm-to-table dining, wild herbal teas, and soothing anti-inflammatory meals supporting deep sleep and easy digestion.</p>
+          <p className="text-xs text-[#5C6B5E] mt-1">Places to eat near the retreat, for the group or for guests on their own.</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handleExportDietaryMatrix}
             className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-[#2D3E35] bg-[#F2ECE4] hover:bg-[#EBE3D8] border border-[#E5DDD0] rounded-md transition-colors shadow-2xs"
-            title="Open printable Private Chef Dietary Banquet Matrix"
+            title="Open the printable kitchen list"
           >
             <Printer className="w-3.5 h-3.5 text-[#C07D63]" />
-            <span>Private Chef Matrix</span>
+            <span>Kitchen list</span>
           </button>
           <button
             onClick={() => setShowAddModal(true)}
             className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#2D3E35] hover:bg-[#1F2C25] rounded-md transition-colors shadow-2xs"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Nourishing Spot</span>
+            <span>Add a restaurant</span>
           </button>
           <button
             onClick={loadDining}
             disabled={loading}
             className="p-1.5 text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#F2ECE4] rounded-md transition-colors"
-            title="Refresh curated dining list"
+            title="Refresh the list"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
           </button>
@@ -254,7 +254,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
       <div className="flex flex-wrap items-center gap-1.5 bg-white p-3 rounded-xl border border-[#E5DDD0]">
         <span className="text-xs font-semibold text-[#5C6B5E] mr-2 flex items-center space-x-1">
           <Filter className="w-3 h-3 text-[#C07D63]" />
-          <span>Dietary Preference:</span>
+          <span>Diet:</span>
         </span>
         {DIETARY_FILTERS.map(tag => (
           <button
@@ -266,7 +266,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
                 : "bg-[#FAF7F2] text-[#5C6B5E] hover:bg-[#F2ECE4] hover:text-[#2D3E35] border border-[#E5DDD0]"
             }`}
           >
-            {tag === "ALL" ? "All Nourishing Spots" : tag}
+            {tag === "ALL" ? "All" : tag}
           </button>
         ))}
       </div>
@@ -274,7 +274,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
       {/* 3. Curated Dining Spot Cards */}
       {spots.length === 0 ? (
         <div className="p-12 text-center bg-white rounded-xl border border-[#E5DDD0] text-xs text-[#5C6B5E]">
-          No dining spots found matching &ldquo;{activeTag}&rdquo;. Click &ldquo;Add Nourishing Spot&rdquo; to register one.
+          {activeTag === "ALL" ? "No restaurants for this retreat yet." : `No restaurants marked ${activeTag}.`} Use &ldquo;Add a restaurant&rdquo; to add one.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -322,7 +322,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
               <div className="p-3 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-xs space-y-1">
                 <div className="font-semibold text-[#C07D63] text-[11px] flex items-center space-x-1.5">
                   <HeartPulse className="w-3.5 h-3.5" />
-                  <span>Wellness Gut Health & Digestion Note</span>
+                  <span>Food notes</span>
                 </div>
                 <p className="text-[11px] text-[#2D3E35] leading-normal">{spot.nurse_notes}</p>
               </div>
@@ -331,10 +331,10 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
               <div className="flex items-center justify-between text-[11px] pt-1 text-[#5C6B5E] border-t border-[#E5DDD0]/60">
                 <span className="flex items-center space-x-1">
                   <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                  <span>Concierge Table Reservations Included</span>
+                  <span>We can book a table</span>
                 </span>
                 <span className="text-emerald-800 font-semibold uppercase text-[10px] tracking-wider">
-                  Verified Local Partner
+                  Partner
                 </span>
               </div>
             </div>
@@ -342,7 +342,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
         </div>
       )}
 
-      {/* 4. Add Nourishing Spot Modal */}
+      {/* 4. Add a restaurant Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-[#E5DDD0] shadow-xl w-full max-w-lg p-6 space-y-4 animate-in fade-in zoom-in-95 duration-200">
@@ -350,7 +350,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
               <div className="flex items-center space-x-2">
                 <Leaf className="w-4 h-4 text-emerald-600" />
                 <h3 className="font-serif text-base font-bold text-[#2D3E35]">
-                  Add Curated Organic Dining Spot
+                  Add a restaurant
                 </h3>
               </div>
               <button
@@ -363,7 +363,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
 
             <form onSubmit={handleCreateSpot} className="space-y-3.5 text-xs">
               <div className="space-y-1">
-                <label className="font-semibold text-[#2D3E35]">Spot Name</label>
+                <label className="font-semibold text-[#2D3E35]">Name</label>
                 <input
                   type="text"
                   required
@@ -376,7 +376,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="font-semibold text-[#2D3E35]">Cuisine Type</label>
+                  <label className="font-semibold text-[#2D3E35]">Kind of food</label>
                   <input
                     type="text"
                     value={cuisineType}
@@ -385,7 +385,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="font-semibold text-[#2D3E35]">Distance from Villa (km)</label>
+                  <label className="font-semibold text-[#2D3E35]">Distance from the hotel (km)</label>
                   <input
                     type="text"
                     value={distKm}
@@ -407,24 +407,24 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
               </div>
 
               <div className="space-y-1">
-                <label className="font-semibold text-[#2D3E35]">Serene Atmosphere &amp; Farm Origin</label>
+                <label className="font-semibold text-[#2D3E35]">About the place</label>
                 <textarea
                   rows={2}
                   value={desc}
                   onChange={e => setDesc(e.target.value)}
                   className="w-full bg-[#FAF7F2] border border-[#E5DDD0] rounded-md p-2.5 text-[#2D3E35] focus:outline-none"
-                  placeholder="Describe the garden setting, local produce sources, and peaceful ambiance..."
+                  placeholder="What it is like and who it suits"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="font-semibold text-[#2D3E35]">Nurse Gut Health &amp; Digestive Note</label>
+                <label className="font-semibold text-[#2D3E35]">Food notes</label>
                 <textarea
                   rows={2}
                   value={nurseNotes}
                   onChange={e => setNurseNotes(e.target.value)}
                   className="w-full bg-[#FAF7F2] border border-[#E5DDD0] rounded-md p-2.5 text-[#2D3E35] focus:outline-none"
-                  placeholder="Clinical benefits of herbs, spices, or cooking methods for restorative digestion..."
+                  placeholder="Anything worth knowing about the food"
                 />
               </div>
 
@@ -442,7 +442,7 @@ export default function CuratedDiningTab({ sanctuarySlug }: CuratedDiningTabProp
                   className="inline-flex items-center space-x-1.5 px-4 py-1.5 text-xs font-bold text-white bg-[#2D3E35] hover:bg-[#1F2C25] rounded-md shadow-sm"
                 >
                   {adding ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                  <span>Save Dining Spot</span>
+                  <span>Save restaurant</span>
                 </button>
               </div>
             </form>

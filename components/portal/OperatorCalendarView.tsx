@@ -22,10 +22,32 @@ import {
   getCalendarIcsFeedUrl,
   CalendarEvent
 } from "@/lib/sidecar-api";
+import { failureText } from "@/lib/api-error";
+import { notify } from "@/lib/portal-dialog";
+import { STAFF_RETREATS, retreatName } from "@/lib/staff-retreats";
+
+// Staff are in Houston: calls are typed and shown in Houston time.
+const OFFICE_ZONE = "America/Chicago";
+const DATE_PARTS: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric", year: "numeric" };
+
+/** A call is a moment. Retreat dates and flight arrivals are the date and clock at the destination, so they never shift. */
+function eventText(ev: CalendarEvent, options: Intl.DateTimeFormatOptions): string {
+  const written = ev.category === "COHORT" || ev.category === "FLIGHT_ARRIVAL";
+  const moment = new Date(written ? `${ev.start_time.slice(0, 19)}Z` : ev.start_time);
+  return moment.toLocaleString("en-US", { timeZone: written ? "UTC" : OFFICE_ZONE, ...options });
+}
+
+/** "2027-03-01T10:00" typed as Houston time, as the moment it stands for. */
+function officeMoment(typed: string): Date {
+  const asUtc = new Date(`${typed}:00Z`);
+  const inHouston = new Date(`${asUtc.toLocaleString("sv-SE", { timeZone: OFFICE_ZONE }).replace(" ", "T")}Z`);
+  return new Date(asUtc.getTime() + (asUtc.getTime() - inHouston.getTime()));
+}
 
 export default function OperatorCalendarView() {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedSanctuary, setSelectedSanctuary] = useState("ALL");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [showAddModal, setShowAddModal] = useState(false);
@@ -34,7 +56,7 @@ export default function OperatorCalendarView() {
   // New Event Form State
   const [newTitle, setNewTitle] = useState("");
   const [newCategory, setNewCategory] = useState("CONSULTATION");
-  const [newSanctuary, setNewSanctuary] = useState("nosara");
+  const [newSanctuary, setNewSanctuary] = useState(STAFF_RETREATS[0].slug);
   const [newGuestName, setNewGuestName] = useState("");
   const [newStartTime, setNewStartTime] = useState("");
   const [newNotes, setNewNotes] = useState("");
@@ -45,8 +67,9 @@ export default function OperatorCalendarView() {
     try {
       const data = await fetchCalendarEvents(selectedSanctuary, selectedCategory);
       setEvents(data);
+      setLoadError(null);
     } catch (err) {
-      console.error("Error loading calendar events:", err);
+      setLoadError(failureText(err, "The calendar did not load."));
     } finally {
       setLoading(false);
     }
@@ -68,7 +91,7 @@ export default function OperatorCalendarView() {
     if (!newTitle.trim() || !newStartTime) return;
     setSubmitting(true);
     try {
-      const startDate = new Date(newStartTime);
+      const startDate = officeMoment(newStartTime);
       const endDate = new Date(startDate.getTime() + 20 * 60000); // 20 mins default
       await createCalendarEvent({
         title: newTitle,
@@ -78,7 +101,7 @@ export default function OperatorCalendarView() {
         start_time: startDate.toISOString(),
         end_time: endDate.toISOString(),
         notes: newNotes || undefined,
-        location: "Phone / Google Meet"
+        location: "Phone"
       });
       setShowAddModal(false);
       setNewTitle("");
@@ -87,7 +110,7 @@ export default function OperatorCalendarView() {
       setNewNotes("");
       await loadEvents();
     } catch (err) {
-      console.error(err);
+      notify(failureText(err, "The call was not saved."), "error");
     } finally {
       setSubmitting(false);
     }
@@ -99,21 +122,21 @@ export default function OperatorCalendarView() {
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800">
             <Users className="w-3 h-3" />
-            Retreat Group (12–14 Max)
+            Retreat
           </span>
         );
       case "CONSULTATION":
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 border border-amber-200 text-amber-900">
             <Clock className="w-3 h-3" />
-            Guest Alignment Call
+            Guest call
           </span>
         );
       case "FLIGHT_ARRIVAL":
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-50 border border-sky-200 text-sky-900">
             <Plane className="w-3 h-3" />
-            Guest Flight Arrival
+            Flight arrival
           </span>
         );
       default:
@@ -133,11 +156,11 @@ export default function OperatorCalendarView() {
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-serif font-bold text-[#2D3E35]">Retreat &amp; Call Calendar</h1>
             <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium">
-              Live Schedule
+              Calls in Houston time
             </span>
           </div>
           <p className="text-xs text-[#5C6B5E] mt-1">
-            Upcoming retreat cohorts, guest alignment calls, and booked airport arrivals.
+            Retreat dates, guest calls and flight arrivals.
           </p>
         </div>
 
@@ -147,7 +170,7 @@ export default function OperatorCalendarView() {
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#FAF7F2] hover:bg-[#F2ECE4] border border-[#E5DDD0] text-xs font-medium text-[#2D3E35] transition-colors cursor-pointer"
           >
             {copiedFeed ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5 text-[#5C6B5E]" />}
-            <span>{copiedFeed ? "iCal URL Copied!" : "Copy iCal Link"}</span>
+            <span>{copiedFeed ? "Copied" : "Copy calendar link"}</span>
           </button>
 
           <a
@@ -156,7 +179,7 @@ export default function OperatorCalendarView() {
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#FAF7F2] hover:bg-[#F2ECE4] border border-[#E5DDD0] text-xs font-medium text-[#2D3E35] transition-colors"
           >
             <Download className="w-3.5 h-3.5 text-[#5C6B5E]" />
-            <span>Download .ics</span>
+            <span>Download calendar</span>
           </a>
 
           <button
@@ -164,7 +187,7 @@ export default function OperatorCalendarView() {
             className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#2D3E35] hover:bg-[#1F2C25] text-[#FAF7F2] font-semibold text-xs transition-colors shadow-xs cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5 text-[#D9967E]" />
-            <span>Schedule Call</span>
+            <span>Add a call</span>
           </button>
         </div>
       </div>
@@ -174,7 +197,7 @@ export default function OperatorCalendarView() {
         <div className="flex flex-wrap items-center gap-1.5">
           <Filter className="w-3.5 h-3.5 text-[#5C6B5E]" />
           <span className="text-xs font-medium text-[#5C6B5E]">Retreat:</span>
-          {["ALL", "puerto-vallarta-2027", "nosara", "amalfi", "bali", "riviera-maya"].map(slug => (
+          {["ALL", ...STAFF_RETREATS.map(r => r.slug)].map(slug => (
             <button
               key={slug}
               onClick={() => setSelectedSanctuary(slug)}
@@ -184,11 +207,7 @@ export default function OperatorCalendarView() {
                   : "text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#F2ECE4]"
               }`}
             >
-              {slug === "ALL"
-                ? "All Retreats"
-                : slug === "puerto-vallarta-2027"
-                ? "Puerto Vallarta"
-                : slug.charAt(0).toUpperCase() + slug.slice(1).replace("-", " ")}
+              {slug === "ALL" ? "All retreats" : retreatName(slug).split(",")[0]}
             </button>
           ))}
         </div>
@@ -214,7 +233,17 @@ export default function OperatorCalendarView() {
       {/* Events Timeline */}
       {loading ? (
         <div className="p-12 text-center text-xs text-[#5C6B5E]">
-          Loading retreat schedule &amp; consultations…
+          Loading the calendar…
+        </div>
+      ) : loadError ? (
+        <div className="p-12 text-center text-xs text-[#5C6B5E] bg-white rounded-2xl border border-[#E5DDD0] space-y-3" role="alert">
+          <p>{loadError}</p>
+          <button
+            onClick={loadEvents}
+            className="px-3 py-1.5 rounded-lg bg-[#F2ECE4] hover:bg-[#EBE3D8] text-[#2D3E35] font-semibold cursor-pointer"
+          >
+            Try again
+          </button>
         </div>
       ) : events.length === 0 ? (
         <div className="p-12 text-center text-xs text-[#5C6B5E] bg-white rounded-2xl border border-[#E5DDD0]">
@@ -223,17 +252,11 @@ export default function OperatorCalendarView() {
       ) : (
         <div className="space-y-2.5">
           {events.map(ev => {
-            const startDate = new Date(ev.start_time);
-            const dateStr = startDate.toLocaleDateString("en-US", {
-              weekday: "short",
-              month: "short",
-              day: "numeric",
-              year: "numeric"
-            });
-            const timeStr = startDate.toLocaleTimeString("en-US", {
-              hour: "2-digit",
-              minute: "2-digit"
-            });
+            const dateStr = eventText(ev, DATE_PARTS);
+            const timeStr =
+              ev.category === "COHORT"
+                ? "first day"
+                : `at ${eventText(ev, { hour: "numeric", minute: "2-digit" })}${ev.category === "FLIGHT_ARRIVAL" ? " (local time there)" : ""}`;
 
             return (
               <div
@@ -243,10 +266,10 @@ export default function OperatorCalendarView() {
                 <div className="flex items-start gap-4">
                   <div className="w-12 h-12 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] flex flex-col items-center justify-center text-center shrink-0">
                     <span className="text-[10px] uppercase font-semibold text-[#C07D63]">
-                      {startDate.toLocaleDateString("en-US", { month: "short" })}
+                      {eventText(ev, { month: "short" })}
                     </span>
                     <span className="text-base font-bold text-[#2D3E35] leading-none">
-                      {startDate.getDate()}
+                      {eventText(ev, { day: "numeric" })}
                     </span>
                   </div>
 
@@ -259,7 +282,7 @@ export default function OperatorCalendarView() {
                     <div className="flex items-center gap-4 text-xs text-[#5C6B5E] flex-wrap">
                       <span className="flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5 text-[#C07D63]" />
-                        {dateStr} at {timeStr}
+                        {dateStr}, {timeStr}
                       </span>
                       {ev.location && (
                         <span className="flex items-center gap-1">
@@ -284,7 +307,7 @@ export default function OperatorCalendarView() {
 
                 <div className="shrink-0 flex items-center gap-2">
                   <span className="text-[11px] font-medium px-2.5 py-1 rounded-lg bg-[#FAF7F2] text-[#5C6B5E] border border-[#E5DDD0]">
-                    {ev.sanctuary_slug ? ev.sanctuary_slug.replace(/-/g, " ") : "General"}
+                    {retreatName(ev.sanctuary_slug)}
                   </span>
                 </div>
               </div>
@@ -297,7 +320,7 @@ export default function OperatorCalendarView() {
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1F2C25]/45 backdrop-blur-xs animate-in fade-in duration-200">
           <div className="w-full max-w-md bg-[#FAF7F2] border border-[#E5DDD0] rounded-2xl shadow-2xl p-6 text-[#2D3E35] space-y-4">
-            <h2 className="text-lg font-serif font-bold text-[#2D3E35]">Schedule Guest Alignment Call</h2>
+            <h2 className="text-lg font-serif font-bold text-[#2D3E35]">Schedule a guest call</h2>
             <form onSubmit={handleCreateEvent} className="space-y-3 text-xs">
               <div>
                 <label className="block text-[#5C6B5E] font-medium mb-1">Guest Name</label>
@@ -306,9 +329,9 @@ export default function OperatorCalendarView() {
                   value={newGuestName}
                   onChange={e => {
                     setNewGuestName(e.target.value);
-                    if (!newTitle) setNewTitle(`Alignment Call: ${e.target.value}`);
+                    if (!newTitle) setNewTitle(`Call: ${e.target.value}`);
                   }}
-                  placeholder="Guest full name"
+                  placeholder="Full name"
                   className="w-full px-3 py-2 bg-white border border-[#E5DDD0] rounded-lg text-[#2D3E35] focus:outline-none focus:border-[#2D3E35]"
                 />
               </div>
@@ -319,7 +342,7 @@ export default function OperatorCalendarView() {
                   type="text"
                   value={newTitle}
                   onChange={e => setNewTitle(e.target.value)}
-                  placeholder="e.g. Alignment Call with Guest"
+                  placeholder="e.g. First call"
                   className="w-full px-3 py-2 bg-white border border-[#E5DDD0] rounded-lg text-[#2D3E35] focus:outline-none focus:border-[#2D3E35]"
                   required
                 />
@@ -333,16 +356,14 @@ export default function OperatorCalendarView() {
                     onChange={e => setNewSanctuary(e.target.value)}
                     className="w-full px-3 py-2 bg-white border border-[#E5DDD0] rounded-lg text-[#2D3E35] focus:outline-none focus:border-[#2D3E35]"
                   >
-                    <option value="puerto-vallarta-2027">Puerto Vallarta, Mexico</option>
-                    <option value="nosara">Nosara, Costa Rica</option>
-                    <option value="amalfi">Amalfi Coast, Italy</option>
-                    <option value="bali">Ubud &amp; Sidemen, Bali</option>
-                    <option value="riviera-maya">Riviera Maya, Mexico</option>
+                    {STAFF_RETREATS.map((r) => (
+                      <option key={r.slug} value={r.slug}>{r.name}</option>
+                    ))}
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-[#5C6B5E] font-medium mb-1">Date &amp; Time</label>
+                  <label className="block text-[#5C6B5E] font-medium mb-1">Date and time (Houston)</label>
                   <input
                     type="datetime-local"
                     value={newStartTime}
@@ -359,7 +380,7 @@ export default function OperatorCalendarView() {
                   value={newNotes}
                   onChange={e => setNewNotes(e.target.value)}
                   rows={2}
-                  placeholder="Room preference, wellness goals, or flight questions…"
+                  placeholder="What to talk about: room, flights, food…"
                   className="w-full px-3 py-2 bg-white border border-[#E5DDD0] rounded-lg text-[#2D3E35] focus:outline-none focus:border-[#2D3E35]"
                 />
               </div>

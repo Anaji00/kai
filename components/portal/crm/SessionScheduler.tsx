@@ -10,7 +10,7 @@ import type { CohortCard } from "./CohortWorkspace";
 const PRACTITIONERS: Record<string, string> = {
   "Mateo Silva (Massage & Bodywork)": "60-minute massage and bodywork",
   "Sofia Mendez (Acupuncture)": "60-minute acupuncture",
-  "Kareena Islam, RN (Wellness Check-In)": "60-minute wellness check-in",
+  "Kareena Islam, RN (Check-in)": "60-minute wellness check-in",
 };
 const TIMES = ["10:00", "14:00", "15:30", "17:00"];
 const OTHER_GUEST = "other";

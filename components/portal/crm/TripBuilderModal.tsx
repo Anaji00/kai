@@ -49,12 +49,12 @@ const STATUS_OPTIONS = [
 ];
 
 const ACTIVITY_TYPES = [
-  { value: "somatic_wellness", label: "Yoga, Breathwork & Sound Bath" },
+  { value: "somatic_wellness", label: "Yoga and sound bath" },
   { value: "lodging_sanctuary", label: "Hotel & Resort Stay" },
   { value: "aviation_arrival", label: "Flights & Airfare" },
   { value: "ground_chauffeur", label: "Airport Transfer" },
   { value: "blue_zone_dining", label: "Group Dining & Excursions" },
-  { value: "clinical_screening", label: "Wellness & Dietary Check" },
+  { value: "clinical_screening", label: "Health and diet check" },
   { value: "custom", label: "Custom Activity" },
 ];
 
@@ -73,7 +73,7 @@ const DAY_TEMPLATES: Array<{ label: string; block: Omit<ItineraryBlockItem, "day
     block: {
       time: "08:00 - 13:00",
       title: "Sunrise Yoga, Group Brunch & Excursion",
-      description: "Morning yoga and breathwork, group brunch, and afternoon coastal excursion or spa time.",
+      description: "Morning yoga, group brunch, and afternoon coastal excursion or spa time.",
       activity_type: "somatic_wellness",
     },
   },
@@ -478,7 +478,7 @@ function TripForm({ onClose, onSuccess, clients, cohorts, tripToEdit, preselecte
                   </label>
                 </div>
               ) : (
-                <p className="text-[#5C6B5E]">No flight on file. The roster lists this guest under missing flights.</p>
+                <p className="text-[#5C6B5E]">No flight on file. The guest table lists this guest under missing flights.</p>
               )}
             </div>
 

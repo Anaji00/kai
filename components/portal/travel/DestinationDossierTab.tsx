@@ -73,9 +73,9 @@ export default function DestinationDossierTab({ sanctuarySlug }: DestinationDoss
             <span className="p-1.5 rounded-md bg-[#2D3E35]/10 text-[#2D3E35]">
               <FileText className="w-4 h-4" />
             </span>
-            <h2 className="font-serif text-lg font-bold text-[#2D3E35]">Destination & Packing Guide</h2>
+            <h2 className="font-serif text-lg font-bold text-[#2D3E35]">Practical information and packing</h2>
           </div>
-          <p className="text-xs text-[#5C6B5E] mt-1">Everything you need for serene peace of mind before your journey—visa basics, temple etiquette, and what to pack.</p>
+          <p className="text-xs text-[#5C6B5E] mt-1">Entry rules, local customs and what to pack.</p>
         </div>
 
         <button
@@ -100,7 +100,7 @@ export default function DestinationDossierTab({ sanctuarySlug }: DestinationDoss
               </div>
               <div className="text-xs text-[#5C6B5E] space-y-2">
                 <div>
-                  <span className="font-semibold text-[#2D3E35] block">Sanctuary Region:</span>
+                  <span className="font-semibold text-[#2D3E35] block">Region:</span>
                   <span>{guide.country}</span>
                 </div>
                 <div>
@@ -118,21 +118,21 @@ export default function DestinationDossierTab({ sanctuarySlug }: DestinationDoss
             <div className="p-5 rounded-xl bg-white border border-[#E5DDD0] shadow-2xs space-y-3">
               <div className="flex items-center space-x-2 text-[#2D3E35]">
                 <HeartPulse className="w-4 h-4 text-rose-600" />
-                <h3 className="font-serif text-base font-bold">Personal Safety & Care Support</h3>
+                <h3 className="font-serif text-base font-bold">Safety and medical help</h3>
               </div>
               <div className="text-xs text-[#5C6B5E] space-y-2">
                 <div>
-                  <span className="font-semibold text-[#2D3E35] block">Clinical Proximity:</span>
+                  <span className="font-semibold text-[#2D3E35] block">Nearest hospital:</span>
                   <span>{guide.emergency_clinic_distance}</span>
                 </div>
                 <div>
                   <span className="font-semibold text-[#2D3E35] block">Expert Guide On-Site:</span>
                   <span className="text-emerald-800 font-medium">
-                    Founder Kareena Islam provides direct clinical wellness oversight daily.
+                    Kareena Islam, BSN, RN is on site.
                   </span>
                 </div>
                 <div>
-                  <span className="font-semibold text-[#2D3E35] block">Local Concierge Line:</span>
+                  <span className="font-semibold text-[#2D3E35] block">Local contact:</span>
                   <span className="font-mono text-[#2D3E35] font-semibold">{guide.local_concierge_phone || "+1-800-KAI-CARE"}</span>
                 </div>
               </div>
@@ -143,7 +143,7 @@ export default function DestinationDossierTab({ sanctuarySlug }: DestinationDoss
           <div className="p-5 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] shadow-2xs space-y-2.5">
             <div className="flex items-center space-x-2">
               <Sparkles className="w-4 h-4 text-[#C07D63]" />
-              <h3 className="font-serif text-sm font-bold text-[#2D3E35] uppercase tracking-wider">Welcoming Sanctuary Customs & Etiquette</h3>
+              <h3 className="font-serif text-sm font-bold text-[#2D3E35] uppercase tracking-wider">Local customs</h3>
             </div>
             <p className="text-xs text-[#2D3E35] leading-relaxed bg-white p-4 rounded-lg border border-[#E5DDD0]">
               {guide.temple_customs}
@@ -211,10 +211,10 @@ export default function DestinationDossierTab({ sanctuarySlug }: DestinationDoss
       ) : (
         <div className="p-8 text-center bg-white rounded-xl border border-[#E5DDD0] text-xs text-[#5C6B5E] space-y-3">
           <p className="font-serif text-sm font-bold text-[#2D3E35]">
-            Destination Guide Temporarily Unavailable
+            Nothing written for this retreat yet
           </p>
           <p>
-            Could not retrieve customs &amp; packing dossier for &quot;{sanctuarySlug}&quot;.
+            If you expected to see something here, check your connection and try again.
           </p>
           <button
             type="button"
@@ -222,7 +222,7 @@ export default function DestinationDossierTab({ sanctuarySlug }: DestinationDoss
             className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-[#2D3E35] bg-[#F2ECE4] hover:bg-[#EBE3D8] border border-[#E5DDD0] rounded-md transition-colors"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>Retry Loading Dossier</span>
+            <span>Try again</span>
           </button>
         </div>
       )}

@@ -35,7 +35,7 @@ const COMMON_TAGS = [
   "Private Villa",
   "Gluten-Free",
   "Dairy-Free",
-  "Chauffeur Pickup",
+  "Airport pickup",
   "First-Time Guest",
 ];
 
@@ -53,7 +53,7 @@ const MOVEMENT_LEVELS = [
   { value: "Beginner / All Levels", label: "Beginner / All Levels" },
   { value: "Reformer Intermediate", label: "Reformer Intermediate (1-3 yrs)" },
   { value: "Advanced Classical Reformer", label: "Advanced Classical Reformer" },
-  { value: "Restorative Only", label: "Restorative & Gentle Only" },
+  { value: "Restorative Only", label: "Gentle only" },
 ];
 
 export default function ClientFormModal(props: ClientFormModalProps) {
@@ -238,7 +238,7 @@ function ClientForm({
                 {isEditing ? `Edit Guest: ${clientToEdit?.full_name}` : "Add New Guest Profile"}
               </h2>
               <p className="text-xs text-[#5C6B5E]">
-                Essential contact details, dietary requirements, and sanctuary preferences
+                Contact details, diet and preferences
               </p>
             </div>
           </div>
@@ -328,7 +328,7 @@ function ClientForm({
           <div className="bg-white p-4 rounded-xl border border-[#E5DDD0] space-y-3.5">
             <div className="flex items-center space-x-2 text-xs font-bold uppercase tracking-wider text-[#2D3E35]">
               <HeartPulse className="w-4 h-4 text-[#C07D63]" />
-              <span>2. Dietary &amp; Chef Protocols</span>
+              <span>2. Diet and allergies</span>
             </div>
 
             <div className="space-y-3">
@@ -344,7 +344,7 @@ function ClientForm({
                   className="w-full px-3 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2D3E35]"
                 />
                 <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                  <span className="text-[10px] text-[#5C6B5E] font-medium mr-1">1-Click Quick Add:</span>
+                  <span className="text-[10px] text-[#5C6B5E] font-medium mr-1">Quick add:</span>
                   {DIETARY_QUICK_PRESETS.map((preset) => {
                     const active = dietaryRequirements.toLowerCase().includes(preset.toLowerCase());
                     return (
@@ -577,7 +577,7 @@ function ClientForm({
             >
               <div className="flex items-center space-x-2 text-xs font-bold uppercase tracking-wider text-[#2D3E35]">
                 <Sparkles className="w-4 h-4 text-emerald-700" />
-                <span>Movement Experience &amp; Intention</span>
+                <span>Activity level and interests</span>
                 {intentions && (
                   <span className="text-[10px] font-normal truncate max-w-[150px] bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-full border border-emerald-200">
                     {intentions}
@@ -618,13 +618,13 @@ function ClientForm({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-[#5C6B5E] mb-1">
-                    Primary Sanctuary Intention
+                    What they hope to get from the trip
                   </label>
                   <input
                     type="text"
                     value={intentions}
                     onChange={(e) => setIntentions(e.target.value)}
-                    placeholder="e.g. Nervous system reset & restorative sleep"
+                    placeholder="e.g. rest, time with friends, a birthday"
                     className="w-full px-3 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none"
                   />
                 </div>

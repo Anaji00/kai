@@ -27,6 +27,7 @@ import {
   fetchGroundTransfers,
   simulateGroundTransferWebhook
 } from "@/lib/sidecar-api";
+import { retreatName } from "@/lib/staff-retreats";
 
 // Dynamically import Leaflet Map with SSR disabled
 const InteractiveSanctuaryMap = dynamic(
@@ -36,7 +37,7 @@ const InteractiveSanctuaryMap = dynamic(
     loading: () => (
       <div className="w-full h-[380px] rounded-2xl bg-[#FAF7F2] border border-[#E5DDD0] flex flex-col items-center justify-center text-xs text-[#5C6B5E] space-y-2">
         <RefreshCw className="w-5 h-5 animate-spin text-[#C07D63]" />
-        <span>Loading Sanctuary Interactive Road Map...</span>
+        <span>Loading the map…</span>
       </div>
     )
   }
@@ -55,11 +56,20 @@ const DEFAULT_ROUTE_COORDS: Record<string, {
   destLon: string;
   terrain: "COASTAL" | "MOUNTAIN" | "JUNGLE";
 }> = {
+  "cozumel": {
+    originName: "Cozumel International Airport (CZM)",
+    originLat: "20.5224",
+    originLon: "-86.9256",
+    destName: "Dreams Cape Cozumel",
+    destLat: "20.4230",
+    destLon: "-86.9223",
+    terrain: "COASTAL",
+  },
   "puerto-vallarta": {
     originName: "Licenciado Gustavo Díaz Ordaz International Airport (PVR)",
     originLat: "20.6801",
     originLon: "-105.2542",
-    destName: "KAI Marival Harmony Sanctuary, Banderas Bay",
+    destName: "Marival Armony, Banderas Bay",
     destLat: "20.7356",
     destLon: "-105.3887",
     terrain: "COASTAL",
@@ -68,7 +78,7 @@ const DEFAULT_ROUTE_COORDS: Record<string, {
     originName: "Liberia International Airport (LIR)",
     originLat: "10.5933",
     originLon: "-85.5444",
-    destName: "KAI Nosara Ocean Sanctuary",
+    destName: "KAI Nosara",
     destLat: "9.9806",
     destLon: "-85.6667",
     terrain: "COASTAL",
@@ -77,7 +87,7 @@ const DEFAULT_ROUTE_COORDS: Record<string, {
     originName: "Naples Capodichino Airport (NAP)",
     originLat: "40.8860",
     originLon: "14.2908",
-    destName: "KAI Amalfi Cliffside Sanctuary",
+    destName: "KAI Amalfi",
     destLat: "40.6340",
     destLon: "14.6027",
     terrain: "MOUNTAIN",
@@ -86,7 +96,7 @@ const DEFAULT_ROUTE_COORDS: Record<string, {
     originName: "Ngurah Rai International Airport (DPS)",
     originLat: "-8.7482",
     originLon: "115.1672",
-    destName: "KAI Bali Sacred Water Sanctuary, Ubud",
+    destName: "KAI Bali, Ubud",
     destLat: "-8.5069",
     destLon: "115.2625",
     terrain: "JUNGLE",
@@ -95,7 +105,7 @@ const DEFAULT_ROUTE_COORDS: Record<string, {
     originName: "Cancún International Airport (CUN)",
     originLat: "21.0365",
     originLon: "-86.8770",
-    destName: "KAI Riviera Maya Jungle Sanctuary",
+    destName: "KAI Riviera Maya",
     destLat: "20.2114",
     destLon: "-87.4654",
     terrain: "COASTAL",
@@ -114,7 +124,7 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
   const [originName, setOriginName] = useState("Licenciado Gustavo Díaz Ordaz International Airport (PVR)");
   const [originLat, setOriginLat] = useState("20.6801");
   const [originLon, setOriginLon] = useState("-105.2542");
-  const [destName, setDestName] = useState("KAI Marival Harmony Sanctuary, Banderas Bay");
+  const [destName, setDestName] = useState("Marival Armony, Banderas Bay");
   const [destLat, setDestLat] = useState("20.7356");
   const [destLon, setDestLon] = useState("-105.3887");
   const [terrain, setTerrain] = useState<"COASTAL" | "MOUNTAIN" | "JUNGLE">("COASTAL");
@@ -218,12 +228,12 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
     setSimulatingTransferId(transferId);
     try {
       const nextStatus = "ARRIVED_AT_TARMAC";
-      await simulateGroundTransferWebhook(transferId, nextStatus, "Chauffeur waiting at aircraft stairs with chilled towels.");
+      await simulateGroundTransferWebhook(transferId, nextStatus, "Driver waiting at arrivals.");
       setTransfers(prev =>
         prev.map(t => (t.id === transferId ? { ...t, status: nextStatus } : t))
       );
     } catch (e) {
-      console.error("Failed to simulate transfer webhook:", e);
+      console.error("The transfer status was not updated:", e);
     } finally {
       setSimulatingTransferId(null);
     }
@@ -252,9 +262,9 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
             <span className="p-1.5 rounded-md bg-[#2D3E35]/10 text-[#2D3E35]">
               <Compass className="w-4 h-4" />
             </span>
-            <h2 className="font-serif text-lg font-bold text-[#2D3E35]">Scenic Travel & Private Chauffeur</h2>
+            <h2 className="font-serif text-lg font-bold text-[#2D3E35]">Airport transfers</h2>
           </div>
-          <p className="text-xs text-[#5C6B5E] mt-1">Effortless travel from international runways to your villa door, guided by gentle pacing and private tarmac escorts.</p>
+          <p className="text-xs text-[#5C6B5E] mt-1">How guests get from the airport to the retreat.</p>
         </div>
 
         <div className="flex items-center space-x-2">
@@ -263,7 +273,7 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
             className="inline-flex items-center space-x-1 px-3 py-1.5 text-xs font-semibold text-[#2D3E35] bg-[#F2ECE4] hover:bg-[#EBE3D8] border border-[#E5DDD0] rounded-md transition-colors shadow-2xs"
           >
             <Navigation className="w-3.5 h-3.5 text-[#C07D63]" />
-            <span>{showCalculator ? "Hide Route Calculator" : "Calculate Road Route"}</span>
+            <span>{showCalculator ? "Hide calculator" : "Work out a route"}</span>
           </button>
           <button
             onClick={handleRefresh}
@@ -293,16 +303,16 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
           <div className="flex items-center justify-between border-b border-[#E5DDD0] pb-2.5">
             <div className="font-serif text-sm font-bold text-[#2D3E35] flex items-center space-x-2">
               <Car className="w-4 h-4 text-[#C07D63]" />
-              <span>Dynamic Scenic Route Calculator</span>
+              <span>Work out a driving route</span>
             </div>
-            <span className="text-[11px] text-[#5C6B5E]">Terrain-Adjusted Travel Times</span>
+            <span className="text-[11px] text-[#5C6B5E]">Travel time depends on the road</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div className="space-y-1.5">
               <label className="font-semibold text-[#2D3E35] flex items-center space-x-1.5">
                 <MapPin className="w-3.5 h-3.5 text-[#C07D63]" />
-                <span>Departure Gateway / Airport</span>
+                <span>From airport</span>
               </label>
               <input
                 type="text"
@@ -332,14 +342,14 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
             <div className="space-y-1.5">
               <label className="font-semibold text-[#2D3E35] flex items-center space-x-1.5">
                 <MapPin className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Sanctuary Arrival Villa</span>
+                <span>To</span>
               </label>
               <input
                 type="text"
                 value={destName}
                 onChange={e => setDestName(e.target.value)}
                 className="w-full bg-[#FAF7F2] border border-[#E5DDD0] rounded-md px-3 py-1.5 text-[#2D3E35] focus:outline-none"
-                placeholder="e.g. KAI Nosara Ocean Sanctuary"
+                placeholder="e.g. the resort"
               />
               <div className="flex gap-2">
                 <input
@@ -362,15 +372,15 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
             <div className="flex items-center space-x-2 text-xs">
-              <span className="font-semibold text-[#5C6B5E]">Terrain Type:</span>
+              <span className="font-semibold text-[#5C6B5E]">Type of road:</span>
               <select
                 value={terrain}
                 onChange={e => setTerrain(e.target.value as "COASTAL" | "MOUNTAIN" | "JUNGLE")}
                 className="bg-[#FAF7F2] border border-[#E5DDD0] rounded px-2.5 py-1 text-[#2D3E35] text-xs focus:outline-none"
               >
-                <option value="COASTAL">Scenic Coastal Highway (55 km/h)</option>
-                <option value="MOUNTAIN">Cliffside Mountain Pass (38 km/h)</option>
-                <option value="JUNGLE">Rainforest Canopy Road (26 km/h)</option>
+                <option value="COASTAL">Coast road (55 km/h)</option>
+                <option value="MOUNTAIN">Mountain road (38 km/h)</option>
+                <option value="JUNGLE">Unpaved or jungle road (26 km/h)</option>
               </select>
             </div>
 
@@ -382,12 +392,12 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
               {calculating ? (
                 <>
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Computing Scenic Path...</span>
+                  <span>Working it out...</span>
                 </>
               ) : (
                 <>
                   <Navigation className="w-3.5 h-3.5" />
-                  <span>Calculate Scenic Path</span>
+                  <span>Work out the route</span>
                 </>
               )}
             </button>
@@ -408,7 +418,7 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
           <div className="flex items-center justify-between">
             <div className="flex items-center space-x-2">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-              <h3 className="font-serif text-sm font-bold text-[#2D3E35]">Private Chauffeur Arrival Status</h3>
+              <h3 className="font-serif text-sm font-bold text-[#2D3E35]">Driver status</h3>
             </div>
             <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
               {transfers[0].status.replace(/_/g, " ")}
@@ -419,19 +429,19 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
             <div>
               <span className="text-[#5C6B5E] block font-medium">Guest &amp; Flight:</span>
               <span className="font-bold text-[#2D3E35] mt-0.5 block">
-                {transfers[0].guest_name} &middot; {transfers[0].flight_number || "Private Tarmac Meet"}
+                {transfers[0].guest_name} &middot; {transfers[0].flight_number || "Meet at arrivals"}
               </span>
               <span className="text-[11px] text-[#5C6B5E]">{transfers[0].pickup_location}</span>
             </div>
 
             <div>
-              <span className="text-[#5C6B5E] block font-medium">Private Chauffeur:</span>
+              <span className="text-[#5C6B5E] block font-medium">Driver:</span>
               <span className="font-bold text-[#2D3E35] mt-0.5 block">{transfers[0].chauffeur_name}</span>
               <span className="text-[11px] text-[#C07D63] font-medium">{transfers[0].vehicle_type}</span>
             </div>
 
             <div>
-              <span className="text-[#5C6B5E] block font-medium">Chilled In-Cabin Amenities:</span>
+              <span className="text-[#5C6B5E] block font-medium">In the car:</span>
               <div className="flex flex-wrap gap-1 mt-1">
                 {transfers[0].chilled_amenities.map(a => (
                   <span
@@ -448,16 +458,16 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
             <button
               onClick={() => {
-                const whatsappText = `*KAI Sanctuary Chauffeur Dispatch*\nSanctuary: ${sanctuarySlug.toUpperCase()}\nGuest: ${transfers[0].guest_name}\nFlight: ${transfers[0].flight_number || "Private Tarmac Meet"}\nChauffeur: ${transfers[0].chauffeur_name} (${transfers[0].vehicle_type})\nPickup: ${transfers[0].pickup_location}\nStatus: ${transfers[0].status}\nAmenities: Chilled towels, organic coconut water prepared.\nDriver Alert: Meet curbside with KAI iPad tablet sign.`;
+                const whatsappText = `*KAI airport transfer*\nRetreat: ${retreatName(transfers[0].sanctuary_slug)}\nGuest: ${transfers[0].guest_name}\nFlight: ${transfers[0].flight_number || "Meet at arrivals"}\nDriver: ${transfers[0].chauffeur_name} (${transfers[0].vehicle_type})\nPickup: ${transfers[0].pickup_location}\nStatus: ${transfers[0].status}`;
                 navigator.clipboard.writeText(whatsappText);
                 setCopiedWhatsApp(true);
                 setTimeout(() => setCopiedWhatsApp(false), 2500);
               }}
               className="inline-flex items-center space-x-1.5 px-3 py-1 text-xs font-semibold text-[#2D3E35] bg-[#F2ECE4] hover:bg-[#EBE3D8] border border-[#E5DDD0] rounded transition-colors"
-              title="Copy formatted dispatch text for WhatsApp chauffeur group"
+              title="Copy the pickup details for the drivers' WhatsApp group"
             >
               <Copy className="w-3 h-3 text-[#5C6B5E]" />
-              <span>{copiedWhatsApp ? "Copied to Clipboard!" : "Copy Chauffeur Manifest (WhatsApp)"}</span>
+              <span>{copiedWhatsApp ? "Copied to Clipboard!" : "Copy for WhatsApp"}</span>
             </button>
 
             <button
@@ -476,11 +486,11 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
 
       {/* 4. Scenic Routes List Grid */}
       <div className="space-y-3">
-        <h3 className="font-serif text-sm font-bold text-[#2D3E35] uppercase tracking-wider">Curated Scenic Routes</h3>
+        <h3 className="font-serif text-sm font-bold text-[#2D3E35] uppercase tracking-wider">Saved routes</h3>
 
         {routes.length === 0 ? (
           <div className="p-8 text-center bg-white rounded-xl border border-[#E5DDD0] text-xs text-[#5C6B5E]">
-            No scenic routes found for this sanctuary. Use the calculator above to create one.
+            No routes for this retreat yet. Use the calculator above to add one.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -534,11 +544,11 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="font-serif text-sm font-bold text-[#2D3E35] uppercase tracking-wider">Tranquil Nature Waypoints</h3>
-            <p className="text-xs text-[#5C6B5E]">Secret waterfalls, peaceful sunset bluffs, and sacred springs curated for deep natural relaxation.</p>
+            <h3 className="font-serif text-sm font-bold text-[#2D3E35] uppercase tracking-wider">Places to stop</h3>
+            <p className="text-xs text-[#5C6B5E]">On the way or close to the retreat.</p>
           </div>
           <span className="text-xs font-semibold px-2.5 py-1 bg-[#F2ECE4] border border-[#E5DDD0] rounded text-[#2D3E35]">
-            {pois.length} Curated Waypoints
+            {pois.length} Stops
           </span>
         </div>
 
@@ -565,7 +575,7 @@ export default function TravelTransitTab({ sanctuarySlug }: TravelTransitTabProp
               <div className="p-2.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-xs text-[#2D3E35] space-y-1">
                 <div className="font-semibold text-[#C07D63] text-[11px] flex items-center space-x-1">
                   <Sparkles className="w-3 h-3" />
-                  <span>Nervous System Calming Benefit</span>
+                  <span>Why it is worth it</span>
                 </div>
                 <p className="text-[11px] text-[#2D3E35] leading-normal">{p.vagus_nerve_benefit}</p>
               </div>

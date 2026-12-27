@@ -230,4 +230,4 @@ def test_sms_stage_alert_validates_phone_and_body_and_double_dispatch_is_idempot
     assert d1.status_code == 200
     d2 = client.post(f"/api/v1/sidecar/messaging/{sms['id']}/dispatch", json={"operator_name": "Kareena Islam"})
     assert d2.status_code == 200
-    assert "already dispatched" in d2.json()["message"].lower()
+    assert "already sent" in d2.json()["message"].lower()

@@ -168,23 +168,23 @@ def extract_entities_from_transcript(transcript: Optional[str]) -> Dict[str, Any
             flight_number = f"{flight_num_match.group(1)} {flight_num_match.group(2)}"
 
     # 6. Wellness & Restorative Profile (Primary Base Case)
-    primary_focus = "Nervous system decompression and unbroken circadian sleep"
+    primary_focus = "Not mentioned"
     if "burnout" in text_lower:
-        primary_focus = "Deep executive burnout recovery and nervous system recalibration"
+        primary_focus = "Recovery from burnout"
     elif "sleep" in text_lower or "insomnia" in text_lower:
-        primary_focus = "Circadian sleep restoration and delta-wave sleep recovery"
+        primary_focus = "Better sleep"
     elif "quiet" in text_lower or "stillness" in text_lower:
-        primary_focus = "Sensory stillness and restorative quietude"
+        primary_focus = "Quiet"
 
-    preferred_rhythm = "Gentle sunrise somatic yoga, 432Hz acoustic grounding, silent evenings"
+    preferred_rhythm = "Not mentioned"
     if "morning" in text_lower or "sunrise" in text_lower:
-        preferred_rhythm = "Silent sunrise contemplation, titrated prana breathwork"
+        preferred_rhythm = "Mornings"
 
-    nutrition_preferences = "Anti-inflammatory Blue Zone organic botanicals, local whole foods"
+    nutrition_preferences = "Not mentioned"
     if "plant" in text_lower or "vegan" in text_lower:
-        nutrition_preferences = "Plant-forward, cold-pressed botanical oils, local organic greens"
+        nutrition_preferences = "Plant-based"
     elif "gluten" in text_lower:
-        nutrition_preferences = "Strictly gluten-free, anti-inflammatory whole foods"
+        nutrition_preferences = "Strictly gluten-free"
 
     # 7. Elevated Clinical Screening (Specialized Feature Flag)
     clinical_screening_enabled = False
@@ -200,7 +200,7 @@ def extract_entities_from_transcript(transcript: Optional[str]) -> Dict[str, Any
             clinical_flags.append(flag_name)
 
     if clinical_screening_enabled:
-        clinical_notes = f"Elevated clinical review active for {client_name}: flagged considerations regarding {', '.join(clinical_flags)}. {clinical_notes}"
+        clinical_notes = f"Health check needed for {client_name}: {', '.join(clinical_flags)}. {clinical_notes}"
 
     # 8. Try structured LLM parsing with Groq when configured, fallback cleanly to rule-based
     try:
@@ -296,7 +296,7 @@ Extract the GUEST details (the guest being consulted, NOT the founder Kareena Is
             "primary_focus": primary_focus,
             "preferred_rhythm": preferred_rhythm,
             "nutrition_preferences": nutrition_preferences,
-            "sleep_goals": "8+ hours unbroken delta-wave restorative quietude",
+            "sleep_goals": "Better sleep" if "sleep" in text_lower or "insomnia" in text_lower else "Not mentioned",
             "dictated_memo": text
         },
         "clinical_screening_enabled": clinical_screening_enabled,
@@ -312,11 +312,11 @@ Extract the GUEST details (the guest being consulted, NOT the founder Kareena Is
         },
         "welcome_email_draft": welcome_content,
         "automated_records_populated": [
-            f"Staged Guest Intake & Clinical Profile ({client_name})",
-            f"AI Suggested Retreat & Cultural Plan ({sanctuary_slug})",
-            f"Welcome Email & Flight Desk Draft (routed to kareena@grandtravelcruise.com & armaan@grandtravelcruise.com)",
-            f"Dietary & Somatic Kitchen Brief ({nutrition_preferences})",
-            f"Grand Travel Airport Transfer Request ({departure_airport or 'airport not given'})",
+            f"Inquiry for {client_name}",
+            f"Notes for the first call ({sanctuary_slug})",
+            "Welcome email to review",
+            f"Food preferences ({nutrition_preferences})",
+            f"Departure airport ({departure_airport or 'airport not given'})",
         ],
         "extracted_at": datetime.now(timezone.utc).isoformat()
     }

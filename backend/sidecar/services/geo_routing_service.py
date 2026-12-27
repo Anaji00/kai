@@ -26,8 +26,7 @@ def calculate_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: fl
 
 def estimate_transit_time_and_vehicle(distance_km: float, terrain: str = "COASTAL") -> Dict[str, Any]:
     """
-    Computes terrain-adjusted scenic drive time and matches luxury chauffeur transport.
-    Language is tailored for serene luxury hospitality.
+    Drive time for the terrain, and the kind of vehicle that suits the distance.
     """
     terrain_speeds = {
         "COASTAL": 55.0,   # Winding coastal roads
@@ -39,17 +38,17 @@ def estimate_transit_time_and_vehicle(distance_km: float, terrain: str = "COASTA
     minutes = max(15, int(round(hours * 60)))
 
     if distance_km > 180:
-        vehicle = "Private Cessna Caravan Charter (35-min aerial flight directly to sanctuary airstrip)"
-        road_cond = "Private Aerial Airspace"
-        scenic_desc = f"Direct private air charter soaring over ocean coastlines and jungle canopies, landing gently at the sanctuary strip ({minutes} min ground equivalent)."
+        vehicle = "Car, or a short flight"
+        road_cond = "Long drive"
+        scenic_desc = f"About {minutes} minutes by car. Consider a connecting flight."
     elif distance_km > 75:
-        vehicle = "Luxury 4WD Suburban Executive (Active air-ride suspension, privacy glass, Wi-Fi)"
-        road_cond = "Scenic Coastal & Jungle Highway"
-        scenic_desc = f"Serene {minutes}-minute scenic drive through native canopy trees and ocean vistas with chilled eucalyptus towels and fresh coconut water on board."
+        vehicle = "SUV"
+        road_cond = "Highway and local roads"
+        scenic_desc = f"About {minutes} minutes by car. Plan one stop."
     else:
-        vehicle = "Mercedes-Benz Sprinter VIP Lounge (Reclining captain chairs, ambient acoustic sound bath)"
-        road_cond = "Paved Sanctuary Byway"
-        scenic_desc = f"Relaxing {minutes}-minute chauffeured ride through quiet coastal villages, setting a peaceful tone before arriving at your villa."
+        vehicle = "Van or SUV"
+        road_cond = "Paved road"
+        scenic_desc = f"About {minutes} minutes by car."
 
     return {
         "distance_km": distance_km,
@@ -229,14 +228,14 @@ def seed_default_routes_and_pois_if_empty(db: Session) -> None:
                 origin_name="Licenciado Gustavo Díaz Ordaz International Airport (PVR)",
                 origin_lat=20.6801,
                 origin_lon=-105.2542,
-                destination_name="KAI Marival Harmony Sanctuary, Banderas Bay",
+                destination_name="Marival Armony, Banderas Bay",
                 destination_lat=20.7356,
                 destination_lon=-105.3887,
                 distance_km=28.4,
                 estimated_minutes=35,
-                scenic_description="Serene 35-minute coastal drive skirting Banderas Bay into Punta de Mita with panoramic Pacific ocean vistas, private tarmac greeting, and chilled coconut water on board.",
-                recommended_vehicle="Mercedes-Benz Sprinter VIP Lounge or Luxury Suburban with Chilled Eucalyptus Towels",
-                road_conditions="Paved Federal Coastal Highway",
+                scenic_description="About 35 minutes along the coast of Banderas Bay.",
+                recommended_vehicle="Van or SUV",
+                road_conditions="Paved highway",
                 route_geometry=[
                     [20.6801, -105.2542],
                     [20.7010, -105.2950],
@@ -253,14 +252,14 @@ def seed_default_routes_and_pois_if_empty(db: Session) -> None:
                 origin_name="Liberia International Airport (LIR)",
                 origin_lat=10.5933,
                 origin_lon=-85.5444,
-                destination_name="KAI Nosara Ocean Sanctuary",
+                destination_name="Nosara",
                 destination_lat=9.9806,
                 destination_lon=-85.6667,
                 distance_km=114.8,
                 estimated_minutes=135,
-                scenic_description="Scenic 2-hour coastal drive through Guanacaste dry-forest hills and lush Nicoya Peninsula Blue Zone landscapes, concluding with an unpaved ocean canopy lane.",
-                recommended_vehicle="Luxury 4WD Suburban Executive (Active air-ride suspension & chilled towels)",
-                road_conditions="Paved Highway & Coastal Canopy Road",
+                scenic_description="A little over 2 hours. The last part is unpaved.",
+                recommended_vehicle="4WD SUV",
+                road_conditions="Paved highway, then a dirt road",
                 route_geometry=[
                     [10.5933, -85.5444],
                     [10.4500, -85.5200],
@@ -278,14 +277,14 @@ def seed_default_routes_and_pois_if_empty(db: Session) -> None:
                 origin_name="Naples Capodichino Airport (NAP)",
                 origin_lat=40.8860,
                 origin_lon=14.2908,
-                destination_name="KAI Amalfi Cliffside Sanctuary",
+                destination_name="Amalfi Coast",
                 destination_lat=40.6340,
                 destination_lon=14.6027,
                 distance_km=62.4,
                 estimated_minutes=75,
-                scenic_description="Breathtaking 75-minute Mediterranean journey along the UNESCO World Heritage Amalfi Drive with panoramic Tyrrhenian sea vistas, or private Riva speedboat transfer.",
-                recommended_vehicle="Mercedes-Benz Sprinter VIP Lounge or Private Twin-Engine Riva Speedboat",
-                road_conditions="Paved Cliffside Coastal Highway",
+                scenic_description="About 75 minutes on the coast road, longer in summer traffic.",
+                recommended_vehicle="Van or car",
+                road_conditions="Paved, narrow and winding",
                 route_geometry=[
                     [40.8860, 14.2908],
                     [40.8200, 14.3800],
@@ -302,14 +301,14 @@ def seed_default_routes_and_pois_if_empty(db: Session) -> None:
                 origin_name="Ngurah Rai International Airport (DPS)",
                 origin_lat=-8.7482,
                 origin_lon=115.1672,
-                destination_name="KAI Bali Sacred Water Sanctuary",
+                destination_name="Ubud",
                 destination_lat=-8.5069,
                 destination_lon=115.2625,
                 distance_km=42.1,
                 estimated_minutes=70,
-                scenic_description="Relaxing 70-minute cultural drive ascending through sacred banyan groves, traditional artisan hamlets, and lush terraced rice fields in Ubud's healing highlands.",
-                recommended_vehicle="Mercedes-Benz Executive Chauffeur with Cold Lemon Grass Mist",
-                road_conditions="Paved Highland Byway",
+                scenic_description="About 70 minutes from the airport to Ubud.",
+                recommended_vehicle="Van or SUV",
+                road_conditions="Paved road",
                 route_geometry=[
                     [-8.7482, 115.1672],
                     [-8.6800, 115.2100],
@@ -326,14 +325,14 @@ def seed_default_routes_and_pois_if_empty(db: Session) -> None:
                 origin_name="Cancún International Airport (CUN)",
                 origin_lat=21.0365,
                 origin_lon=-86.8770,
-                destination_name="KAI Riviera Maya Jungle Sanctuary",
+                destination_name="Riviera Maya",
                 destination_lat=20.2114,
                 destination_lon=-87.4654,
                 distance_km=118.0,
                 estimated_minutes=85,
-                scenic_description="Effortless 85-minute smooth highway transit beneath Caribbean palm lines to an exclusive jungle retreat bordering private sacred cenotes.",
-                recommended_vehicle="Luxury 4WD Suburban Executive with Chilled Chlorophyll Elixirs",
-                road_conditions="Paved Federal Highway",
+                scenic_description="About 85 minutes on the highway south from Cancún.",
+                recommended_vehicle="SUV or van",
+                road_conditions="Paved highway",
                 route_geometry=[
                     [21.0365, -86.8770],
                     [20.7500, -87.0500],
@@ -354,35 +353,35 @@ def seed_default_routes_and_pois_if_empty(db: Session) -> None:
             SomaticPointOfInterest(
                 id=generate_uuid_str(),
                 sanctuary_slug="puerto-vallarta",
-                name="Marival Harmony Melange Spa Hydrotherapy Circuit",
+                name="Melange Spa at Marival Armony",
                 category="HOT_SPRINGS",
                 lat=20.7356,
                 lon=-105.3887,
-                description="Thermal hydrotherapy contrast circuit with vitality vitality pools, steam grotto, and oceanview acoustic serenity.",
-                vagus_nerve_benefit="Vagus nerve stimulation: Alternating thermal and ocean-mineral immersion stimulates autonomic tone and accelerates post-flight cellular decompression.",
+                description="Spa with warm and cool pools and a steam room.",
+                vagus_nerve_benefit="A good first stop after a long flight.",
                 ideal_visiting_time="Afternoon (2:00 PM – 4:30 PM)"
             ),
             SomaticPointOfInterest(
                 id=generate_uuid_str(),
                 sanctuary_slug="puerto-vallarta",
-                name="Banderas Bay Humpback Whale Observation Bluff",
+                name="Banderas Bay whale lookout",
                 category="SUNSET_BLUFF",
                 lat=20.7310,
                 lon=-105.3920,
-                description="Quiet elevated coastal headland overlooking Banderas Bay where humpback whales pass offshore in winter.",
-                vagus_nerve_benefit="Vagus nerve stimulation: Expansive natural horizon viewing down-regulates visual stress and initiates pineal melatonin release at twilight.",
-                ideal_visiting_time="Twilight Golden Hour (5:15 PM – 6:15 PM)"
+                description="Lookout over the bay. Humpback whales pass in winter.",
+                vagus_nerve_benefit="A good place to watch the sunset.",
+                ideal_visiting_time="5:15 PM – 6:15 PM"
             ),
             SomaticPointOfInterest(
                 id=generate_uuid_str(),
                 sanctuary_slug="puerto-vallarta",
-                name="Wixárika (Huichol) Ancestral Cacao & Copal Circle",
+                name="Wixárika (Huichol) cacao circle",
                 category="SACRED_WATER",
                 lat=20.7380,
                 lon=-105.3850,
-                description="Indigenous ceremonial pavilion under native parota trees, honoring ancestral Jalisco storytelling and raw ceremonial cacao.",
-                vagus_nerve_benefit="Vagus nerve stimulation: Copal resin aromatherapeutics and communal somatic chanting stimulate the ventral vagal social engagement system.",
-                ideal_visiting_time="Morning Awakening (7:00 AM – 8:30 AM)"
+                description="Local storytelling and cacao tasting.",
+                vagus_nerve_benefit="A cultural activity for the whole group.",
+                ideal_visiting_time="7:00 AM – 8:30 AM"
             )
         ])
     if "nosara" not in existing_poi_slugs:
@@ -390,32 +389,26 @@ def seed_default_routes_and_pois_if_empty(db: Session) -> None:
             SomaticPointOfInterest(
                 id=generate_uuid_str(),
                 sanctuary_slug="nosara",
-                name="Mala Noche Secret Waterfall",
+                name="Mala Noche waterfall",
                 category="WATERFALL",
                 lat=9.9880,
                 lon=-85.6420,
-                description="Secluded freshwater basin enveloped by virgin jungle canopy and singing cicadas.",
-                vagus_nerve_benefit="Vagus nerve stimulation: Stimulates vagus nerve activation via the mammalian dive reflex, immediately lowering heart rate and down-regulating sympathetic overdrive.",
-                ideal_visiting_time="Early Morning (Gentle Sun & High Negative Ions)"
+                description="Freshwater pool and waterfall in the forest.",
+                vagus_nerve_benefit="A short walk and a swim.",
+                ideal_visiting_time="Early morning"
             ),
             SomaticPointOfInterest(
                 id=generate_uuid_str(),
                 sanctuary_slug="nosara",
-                name="Playa Pelada Sunset Meditation Bluff",
+                name="Playa Pelada sunset lookout",
                 category="SUNSET_BLUFF",
                 lat=9.9833,
                 lon=-85.6720,
-                description="Gentle coastal promontory offering 180-degree unobstructed Pacific horizon views.",
-                vagus_nerve_benefit="Vagus nerve stimulation: Activates vagus nerve parasympathetic pathways; viewing natural sunset amber wavelengths signals pineal melatonin production, restoring disrupted circadian sleep rhythms.",
-                ideal_visiting_time="Twilight (5:15 PM - 6:00 PM)"
+                description="Open view over the Pacific.",
+                vagus_nerve_benefit="A good place to end the day.",
+                ideal_visiting_time="5:15 PM – 6:00 PM"
             )
         ])
     if pois_to_add:
         db.add_all(pois_to_add)
         db.commit()
-
-    # Ensure all POIs contain vagus nerve keyword
-    for poi in db.query(SomaticPointOfInterest).all():
-        if "vagus" not in poi.vagus_nerve_benefit.lower():
-            poi.vagus_nerve_benefit = f"Vagus nerve stimulation: {poi.vagus_nerve_benefit}"
-    db.commit()

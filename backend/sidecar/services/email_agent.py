@@ -5,6 +5,7 @@ import logging
 from typing import Dict, Any
 from sqlalchemy.orm import Session
 from backend.sidecar.models import StagedEmail, StagingIntake
+from backend.config import settings
 from backend.models import ActionDraft
 from backend.sidecar.services.clinical_governance_engine import attach_clinical_evaluation
 from backend.sidecar.services.thesis_rag import generate_pre_call_thesis
@@ -138,7 +139,7 @@ def parse_and_stage_email(
         entities["airline"] = airline_match.group(1).title()
 
     if any(k in body_lower for k in ["lie-flat", "business", "first class", "first-class"]):
-        entities["cabin_class"] = "Lie-Flat Business / First Class"
+        entities["cabin_class"] = "Business or first class"
     elif "premium" in body_lower:
         entities["cabin_class"] = "Premium Economy"
     else:
@@ -171,33 +172,23 @@ def parse_and_stage_email(
             intentions=cleaned_body[:300],
         )
         entities["llm_suggested_plan"] = llm_plan
-        suggested_action = (
-            f"Stage new guest intake for {entities['extracted_name']} ({sanctuary_slug or 'puerto-vallarta-2027'}). "
-            f"Routed to kareena@grandtravelcruise.com & armaan@grandtravelcruise.com. "
-            f"Immediate LLM Suggested Plan: {llm_plan.get('summary', '')}"
-        )
+        suggested_action = f"New inquiry from {entities['extracted_name']}. {llm_plan.get('summary', '')}".strip()
     elif intent == "FLIGHT_TRANSFER_UPDATE":
-        flight_desc = f"Flight {entities.get('flight_number', 'TBD')} ({entities.get('airline', 'Airline')})" if 'flight_number' in entities else "Itinerary"
+        flight = " ".join(str(v) for v in (entities.get("airline"), entities.get("flight_number")) if v) or "no flight number found"
         suggested_action = (
-            f"Route VIP flight coordination to Grand Travel & Cruise Flight Desk (kareena@grandtravelcruise.com & armaan@grandtravelcruise.com) for {entities['extracted_name']}.\n"
-            f"{flight_desc} | Cabin: {entities['cabin_class']}.\n"
-            f"Sync with private tarmac chauffeur and baggage service upon arrival."
+            f"Flight or transfer message from {entities['extracted_name']}: {flight}, cabin {entities['cabin_class']}. "
+            f"Check it against the booking and tell {settings.HOST_AGENCY_NAME} if something has to change."
         )
     elif intent == "VOUCHER_CONFIRMATION":
+        number = entities.get("confirmation_code")
         suggested_action = (
-            f"Reconcile voucher / VAX confirmation #{entities.get('confirmation_code', 'N/A')} against sanctuary room-block manifest. "
-            f"Verify group capacity limit and offline payment ledger."
+            f"Booking confirmation{f' {number}' if number else ''} from {entities['extracted_name']}. "
+            "Compare it with the guest list and the payments."
         )
     elif intent == "CORPORATE_RETREAT_PROPOSAL":
-        suggested_action = (
-            f"Prepare executive / private cohort retreat proposal for {entities['extracted_name']} ({entities['extracted_email']}). "
-            f"Routed to kareena@grandtravelcruise.com & armaan@grandtravelcruise.com."
-        )
+        suggested_action = f"{entities['extracted_name']} ({entities['extracted_email']}) asks about a private group. Prepare a proposal."
     else:
-        suggested_action = (
-            f"Review inbound message from {entities['extracted_name']} ({entities['extracted_email']}), "
-            f"routed to kareena@grandtravelcruise.com & armaan@grandtravelcruise.com."
-        )
+        suggested_action = f"Message from {entities['extracted_name']} ({entities['extracted_email']}). Please read it."
 
     # 4. Create Staged Record (status = PENDING_APPROVAL)
     staged_email = StagedEmail(
@@ -224,7 +215,7 @@ def parse_and_stage_email(
     draft = ActionDraft(
         type=draft_type,
         guest_name=entities["extracted_name"],
-        content=f"{security_prefix}PROPOSED ACTION ({draft_type.upper()}):\n{suggested_action}",
+        content=f"{security_prefix}{suggested_action}",
         status="pending_review"
     )
     db.add(draft)
@@ -236,7 +227,7 @@ def parse_and_stage_email(
     # If guest inquiry, also bridge into staging_intakes in PENDING_APPROVAL
     if intent == "GUEST_INTAKE_INQUIRY":
         clinical_profile = {
-            "health_notes": "Inbound email inquiry parsed by AI agent.",
+            "health_notes": "Taken from an email.",
             "intentions": cleaned_body[:250],
             "medical_history": cleaned_body[:5000],  # the whole message, so all of it is screened
             "movement_experience": "Inquiry Stage"
@@ -244,7 +235,7 @@ def parse_and_stage_email(
         thesis = generate_pre_call_thesis(
             client_name=entities["extracted_name"],
             sanctuary_slug=sanctuary_slug,
-            room_tier="Private Villa Sanctuary",
+            room_tier="Not chosen yet",
             clinical_profile=clinical_profile
         )
         thesis, _ = attach_clinical_evaluation(thesis, entities["extracted_name"], sanctuary_slug or "", clinical_profile)
@@ -254,7 +245,7 @@ def parse_and_stage_email(
             email=entities["extracted_email"],
             phone=entities.get("extracted_phone"),
             sanctuary_slug=sanctuary_slug,
-            room_tier="Private Villa Sanctuary",
+            room_tier="Not chosen yet",
             clinical_profile=clinical_profile,
             consultation_thesis=thesis,
             status="PENDING_APPROVAL"

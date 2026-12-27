@@ -344,7 +344,7 @@ def test_broadened_copilot_business_modes():
         mode="executive_finance"
     )
     assert any(tc.get("tool") == "compute_executive_finance_folio" for tc in res_finance.get("tool_calls", []))
-    assert "30% Deposit" in res_finance.get("response_text", "") or "Deposit" in str(res_finance)
+    assert "30% deposit" in res_finance.get("response_text", "") or "Deposit" in str(res_finance)
 
     # 2. Pillar 2: Flight Radar & Chauffeur Waves
     res_radar = agent.process_chat(
@@ -352,7 +352,7 @@ def test_broadened_copilot_business_modes():
         mode="travel_logistics"
     )
     assert any(tc.get("tool") == "generate_chauffeur_radar_manifest" for tc in res_radar.get("tool_calls", []))
-    assert "Wave 1" in res_radar.get("response_text", "") or "Chauffeur" in str(res_radar)
+    assert "Airport pickups" in res_radar.get("response_text", "") or "Chauffeur" in str(res_radar)
 
     # 3. Pillar 3: B2B Sales & Syndicate Commissions
     res_b2b = agent.process_chat(
@@ -369,7 +369,7 @@ def test_broadened_copilot_business_modes():
     )
     assert any(tc.get("tool") == "generate_chef_dietary_matrix" for tc in res_chef.get("tool_calls", []))
     chef_context = next(tc["summary"] for tc in res_chef["tool_calls"] if tc.get("tool") == "generate_chef_dietary_matrix")
-    assert "Dietary & Allergy Matrix" in chef_context
+    assert "Diets and allergies" in chef_context
     assert "Lady Elena" not in chef_context  # guests and allergies must come from records on file, never be invented
 
     # 5. Pillar 5: Clinical Somatic Safety Contraindication Triage

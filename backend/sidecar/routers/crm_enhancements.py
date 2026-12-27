@@ -339,10 +339,10 @@ def create_crm_cohort(
     """Creates a new retreat cohort dynamically from the CRM without code edits."""
     clean_slug = re.sub(r"[^a-z0-9-]+", "-", payload.slug.strip().lower()).strip("-")
     if not clean_slug:
-        raise HTTPException(status_code=422, detail="Cohort slug must contain alphanumeric characters.")
+        raise HTTPException(status_code=422, detail="The retreat needs a name with letters or numbers.")
     existing = db.query(SanctuaryCohort).filter(SanctuaryCohort.slug == clean_slug).first()
     if existing:
-        raise HTTPException(status_code=409, detail=f"Cohort slug '{clean_slug}' already exists.")
+        raise HTTPException(status_code=409, detail=f"A retreat called '{clean_slug}' already exists.")
 
     cohort = SanctuaryCohort(
         slug=clean_slug,
@@ -389,7 +389,7 @@ def update_crm_cohort(
     with serialized(db, f"cohort:{slug.strip().lower()}"):
         cohort = find_cohort(db, slug)
         if not cohort:
-            raise HTTPException(status_code=404, detail=f"Cohort '{slug}' not found.")
+            raise HTTPException(status_code=404, detail=f"Retreat '{slug}' not found.")
 
         old_capacity = cohort.capacity_limit
         trips = _cohort_trips(db, cohort.slug)
@@ -784,7 +784,7 @@ def promote_waitlist_guest(
         if taken >= cap:
             raise HTTPException(
                 status_code=409,
-                detail=f"Cohort '{sanctuary_slug}' is at capacity ({taken}/{cap}). Free a spot before promoting from waitlist.",
+                detail=f"This retreat is full ({taken}/{cap}). Free a place first.",
             )
         require_place(db, sanctuary_slug)  # also refuses a closed or postponed retreat
 
@@ -795,7 +795,7 @@ def promote_waitlist_guest(
             target = waitlist_trips[0] if waitlist_trips else None
 
         if not target:
-            raise HTTPException(status_code=404, detail="No waitlisted guest found for this cohort.")
+            raise HTTPException(status_code=404, detail="Nobody is on the waitlist for this retreat.")
 
         now_iso = datetime.now(timezone.utc).isoformat()
         target.status = "PROPOSED_ITINERARY"
@@ -805,7 +805,7 @@ def promote_waitlist_guest(
             "title": f"Promoted from Waitlist ({payload.hold_hours}h Priority Hold)",
             "timestamp": now_iso,
             "operator": admin.full_name,
-            "notes": f"Spot opened ({taken + 1}/{cap}). {payload.hold_hours}-hour hold invite staged.",
+            "notes": f"Moved from the waitlist ({taken + 1}/{cap}). An offer held for {payload.hold_hours} hours is waiting under To approve.",
         })
         target.activity_timeline = timeline
 
@@ -915,7 +915,7 @@ def pair_cohort_roommates(
         if not _slug_matches(t1.sanctuary_slug, sanctuary_slug) or not _slug_matches(t2.sanctuary_slug, sanctuary_slug):
             raise HTTPException(
                 status_code=422,
-                detail=f"Both guests must belong to cohort '{sanctuary_slug}' to be paired as roommates.",
+                detail=f"Both guests must be on this retreat to share a room.",
             )
         if any((t.status or "").upper() in INACTIVE_TRIP_STATUSES for t in (t1, t2)):
             raise HTTPException(status_code=422, detail="Cannot pair cancelled, completed, postponed, waitlisted, or medical-hold reservations.")
@@ -963,7 +963,7 @@ def pair_cohort_roommates(
                 "title": f"Paired as Shared Suite Roommate with {partner}",
                 "timestamp": now_iso,
                 "operator": admin.full_name,
-                "notes": f"Room tier: {t.room_tier}. Split folio: {payload.split_folio_evenly}.",
+                "notes": f"Room: {t.room_tier}. Cost split evenly: {'yes' if payload.split_folio_evenly else 'no'}.",
             })
             t.activity_timeline = tl
 
@@ -1860,7 +1860,7 @@ def run_automated_milestone_sweep(
         else:
             raise HTTPException(
                 status_code=401,
-                detail="Operator authentication or valid CRON_SECRET Bearer token required.",
+                detail="Sign in, or send the scheduled-job token.",
             )
 
     body = payload or MilestoneSweepRequest()

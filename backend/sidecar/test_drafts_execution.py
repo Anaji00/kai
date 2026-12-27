@@ -214,7 +214,7 @@ class TestActionDraftExecution(unittest.TestCase):
         data = res.json()
         self.assertEqual(data["status"], "success")
         self.assertGreaterEqual(data["approved_count"], 2)
-        self.assertIn("Elevated clinical contraindications require explicit individual review", data["safety_notice"])
+        self.assertIn("Health questions need to be read one by one", data["safety_notice"])
 
         # Check DB states: routine drafts approved, clinical draft remains pending_review
         with SessionLocal() as db:
@@ -235,7 +235,7 @@ class TestActionDraftExecution(unittest.TestCase):
         self.assertEqual(payload["messaging_product"], "whatsapp")
         self.assertEqual(payload["type"], "interactive")
         self.assertIn("metadata", payload)
-        self.assertIn("Action Drafts Pending Review", payload["interactive"]["body"]["text"])
+        self.assertIn("waiting for your review", payload["interactive"]["body"]["text"])
 
     def test_09_copilot_sse_streaming(self):
         stream_res = self.client.post("/api/v1/sidecar/copilot/chat/stream", json={

@@ -247,14 +247,14 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
   const hubSubLinks: Array<{ href?: string; label: string; icon: React.ElementType; onClick?: () => void }> =
     pathname === "/portal/crm" || pathname === "/portal" || pathname === "/portal/reconciliation"
       ? [
-          { href: "/portal/crm", label: "CRM Roster & Folios", icon: Database },
+          { href: "/portal/crm", label: "Guests and bookings", icon: Database },
           { href: "/portal", label: "Incoming Inquiries", icon: Users },
         ]
       : pathname === "/portal/drafts" || pathname === "/portal/emails" || pathname === "/portal/campaigns"
       ? [
-          { href: "/portal/drafts", label: "Review Queue", icon: Send },
-          { href: "/portal/emails", label: "Inbound Emails", icon: Mail },
-          { href: "/portal/campaigns", label: "Cohort Broadcasts", icon: Sparkles },
+          { href: "/portal/drafts", label: "To approve", icon: Send },
+          { href: "/portal/emails", label: "Emails", icon: Mail },
+          { href: "/portal/campaigns", label: "Group texts", icon: Sparkles },
         ]
       : pathname === "/portal/travel-logistics" || pathname === "/portal/vendors" || pathname === "/portal/leads"
       ? [
@@ -449,7 +449,7 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
           <button
             onClick={() => setIsCopilotOpen(true)}
             className="flex items-center gap-2.5 pl-3 pr-4 py-2.5 rounded-full bg-[#2D3E35] hover:bg-[#1F2C25] text-[#FAF7F2] border border-[#E5DDD0]/25 shadow-[0_12px_32px_rgba(45,62,53,0.28)] transition-all duration-200 hover:scale-[1.03] active:scale-[0.98] cursor-pointer group"
-            title="Open KAI Concierge Assistant"
+            title="Open the assistant"
           >
             <div className="relative flex items-center justify-center w-7 h-7 rounded-full bg-[#FAF7F2]/10 border border-[#FAF7F2]/20">
               <Sparkles className="w-3.5 h-3.5 text-[#D9967E]" />

@@ -54,7 +54,7 @@ def _normalize_inbound_provider_payload(raw: Dict[str, Any]) -> Dict[str, str]:
     subject = str(
         data.get("subject")
         or data.get("Subject")
-        or "Inbound Sanctuary Confirmation"
+        or "No subject"
     ).strip()
 
     body = str(
@@ -71,7 +71,7 @@ def _normalize_inbound_provider_payload(raw: Dict[str, Any]) -> Dict[str, str]:
     return {
         "sender": (sender or "unknown@inbound.kaiwellnessretreats.com").strip(),
         "recipient": (recipient or "import@kaiwellnessretreats.com").strip(),
-        "subject": subject or "Inbound Sanctuary Email",
+        "subject": subject or "No subject",
         "raw_body": body,
     }
 
@@ -174,7 +174,7 @@ def get_staged_email(email_id: str, db: Session = Depends(get_db)):
     """Inspect parsed entities and suggested actions for a single email."""
     rec = db.query(StagedEmail).filter(StagedEmail.id == email_id).first()
     if not rec:
-        raise HTTPException(status_code=404, detail="Staged email not found")
+        raise HTTPException(status_code=404, detail="Email not found")
     return rec
 
 
@@ -190,7 +190,7 @@ def approve_email_action(
     """
     rec = db.query(StagedEmail).filter(StagedEmail.id == email_id).first()
     if not rec:
-        raise HTTPException(status_code=404, detail="Staged email not found")
+        raise HTTPException(status_code=404, detail="Email not found")
 
     rec.status = "APPROVED"
     rec.reviewed_by = payload.operator_name

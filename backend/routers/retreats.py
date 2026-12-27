@@ -109,13 +109,13 @@ def submit_custom_group_inquiry(data: CustomGroupCreate, db: Session = Depends(g
             "group_size": data.groupSize,
             "target_dates": clean_dates,
             "somatic_goals": clean_goals,
-            "intentions": f"Bespoke private group ({data.groupSize} guests). Goals: {clean_goals or 'Custom retreat'}",
+            "intentions": f"Private group of {data.groupSize}. Wants: {clean_goals or 'not given'}",
             "movement_experience": "Custom Group",
         }
         thesis = generate_pre_call_thesis(
             client_name=clean_org,
             sanctuary_slug=clean_dest,
-            room_tier="Bespoke Private Sanctuary Buyout",
+            room_tier="Whole property for a private group",
             clinical_profile=clinical_dict
         )
 
@@ -125,7 +125,7 @@ def submit_custom_group_inquiry(data: CustomGroupCreate, db: Session = Depends(g
             email=clean_email,
             phone=clean_phone,
             sanctuary_slug=clean_dest,
-            room_tier="Bespoke Private Sanctuary Buyout",
+            room_tier="Whole property for a private group",
             clinical_profile=clinical_dict,
             consultation_thesis=thesis,
             status="PENDING_APPROVAL"
@@ -138,7 +138,7 @@ def submit_custom_group_inquiry(data: CustomGroupCreate, db: Session = Depends(g
             db=db,
             recipient_phone=settings.OPERATOR_NOTIFICATION_PHONE,
             recipient_name="Kareena Islam",
-            message_body=f"Custom Group Alert: {clean_org} requested {data.groupSize} guests for {clean_dest}. Thesis staged for operator review.",
+            message_body=f"Private group request: {clean_org}, {data.groupSize} guests, {clean_dest}.",
             dispatch_type="OPERATIONAL_ALERT"
         )
     except Exception as e:

@@ -47,6 +47,30 @@ import { onFormFill, getAndClearPendingFormFill, FormFillProposal } from "@/lib/
 import { askForText, notify } from "@/lib/portal-dialog";
 import { failureText } from "@/lib/api-error";
 import ContinuityJourneyModal from "@/components/portal/ContinuityJourneyModal";
+import { STAFF_RETREATS, retreatName } from "@/lib/staff-retreats";
+
+const INQUIRY_ROOMS = ["Private Villa Sanctuary", "Shared Ocean Pavilion", "Cliffside Stillness Suite", "Grand Travel Flight Desk Inquiry"];
+
+// The saved flags are codes the health screening reads; staff see these words instead.
+const TAG_WORDS: Record<string, string> = {
+  HIGH_BURNOUT_RISK: "Stress or burnout",
+  CIRCADIAN_SLEEP_DISRUPTION: "Poor sleep",
+  SYMPATHETIC_HYPERAROUSAL: "Anxiety or heart symptoms",
+  SOMATIC_RESTRICTION_PROTOCOL: "Back, joint or injury",
+  CARDIO_VASCULAR_RISK: "Heart or blood pressure",
+  PREGNANCY_MODIFIED_SOMATICS: "Pregnancy",
+  ANAPHYLACTIC_ALLERGEN_ALERT: "Severe allergy",
+  ORTHOPEDIC_RESTRICTED: "Joint or bone injury",
+  LIE_FLAT_VIP_AIR: "Wants business or first class",
+};
+
+const HOLD_PREFIX = "HARD CONTRAINDICATION HOLD: Blocked modalities: ";
+
+function guestTags(flags?: string[]): string[] {
+  return (flags ?? [])
+    .filter((flag) => flag !== "GENERAL_NERVOUS_SYSTEM_RESET")
+    .map((flag) => (flag.startsWith(HOLD_PREFIX) ? `Health hold, not allowed: ${flag.slice(HOLD_PREFIX.length)}` : TAG_WORDS[flag] ?? flag));
+}
 
 export default function PortalDashboard() {
   const [intakes, setIntakes] = useState<StagingIntake[]>([]);
@@ -245,7 +269,7 @@ export default function PortalDashboard() {
       const updated = await generateIntakeThesis(intakeId);
       setIntakes((prev) => prev.map((i) => (i.id === intakeId ? updated : i)));
     } catch (e) {
-      console.error("Failed to generate thesis:", e);
+      console.error("The call guide was not written:", e);
       notify(failureText(e, "The conversation guide was not written."), "error");
     } finally {
       setGeneratingThesisId(null);
@@ -358,7 +382,7 @@ export default function PortalDashboard() {
             Guest Inquiries
           </h1>
           <p className="text-xs text-[#5C6B5E] mt-0.5">
-            Review inquiries, care plans &amp; sync confirmed guests to CRM
+            Review inquiries and turn them into bookings
           </p>
         </div>
 
@@ -456,13 +480,13 @@ export default function PortalDashboard() {
         <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-medium text-[#5C6B5E] uppercase tracking-wider">
-              SMS Queue
+              Texts
             </span>
             <Send className="w-4 h-4 text-[#C07D63]" />
           </div>
           <div className="mt-1 flex items-baseline space-x-2">
             <span className="text-2xl font-serif font-bold text-[#2D3E35]">{smsQueueCount}</span>
-            <span className="text-xs text-[#C07D63]">Staged</span>
+            <span className="text-xs text-[#C07D63]">Waiting</span>
           </div>
         </div>
       </div>
@@ -495,17 +519,16 @@ export default function PortalDashboard() {
           </div>
 
           <div className="flex items-center space-x-2">
-            <span className="text-xs text-[#5C6B5E]">Sanctuary:</span>
+            <span className="text-xs text-[#5C6B5E]">Retreat:</span>
             <select
               value={filterSanctuary}
               onChange={(e) => setFilterSanctuary(e.target.value)}
               className="text-xs bg-[#FAF7F2] border border-[#E5DDD0] rounded-md px-2.5 py-1 text-[#2D3E35] focus:outline-none focus:ring-1 focus:ring-[#2D3E35]"
             >
-              <option value="ALL">All Sanctuaries</option>
-              <option value="nosara">Nosara Costa Rica</option>
-              <option value="amalfi">Amalfi Coast</option>
-              <option value="bali">Bali Sacred Water</option>
-              <option value="riviera-maya">Riviera Maya</option>
+              <option value="ALL">All retreats</option>
+              {STAFF_RETREATS.map((r) => (
+                <option key={r.slug} value={r.slug}>{r.name}</option>
+              ))}
             </select>
           </div>
         </div>
@@ -518,7 +541,7 @@ export default function PortalDashboard() {
               <div>
                 <div className="font-semibold text-sm">{syncFeedback.message}</div>
                 <div className="text-xs text-emerald-800 mt-1 flex flex-wrap gap-1.5 items-center">
-                  <span className="font-medium">Applied Guest Tags in Native CRM:</span>
+                  <span className="font-medium">Tags on the guest record:</span>
                   {syncFeedback.tags.map((t) => (
                     <span
                       key={t}
@@ -545,7 +568,7 @@ export default function PortalDashboard() {
             <Users className="w-8 h-8 text-[#5C6B5E] mx-auto mb-2 opacity-60" />
             <div className="text-sm font-semibold text-[#2D3E35]">No guest inquiries found</div>
             <p className="text-xs text-[#5C6B5E] mt-1 max-w-sm mx-auto">
-              Incoming reservations from /book or custom groups will appear here awaiting founder review.
+              New requests from the booking form appear here for you to review.
             </p>
           </div>
         ) : (
@@ -590,7 +613,7 @@ export default function PortalDashboard() {
                           ) : (
                             <>
                               <CheckCircle2 className="w-3 h-3 text-emerald-700" />
-                              <span>Synced to CRM</span>
+                              <span>Booked</span>
                             </>
                           )}
                         </span>
@@ -600,7 +623,7 @@ export default function PortalDashboard() {
                         <span>{intake.email}</span>
                         {intake.phone && <span>&middot; {intake.phone}</span>}
                         <span className="font-medium text-[#2D3E35]">
-                          &middot; Sanctuary: {(intake.sanctuary_slug || "Nosara").toUpperCase()}
+                          &middot; Retreat: {retreatName(intake.sanctuary_slug)}
                         </span>
                         <span>
                           &middot; Received: {formatDay(intake.created_at)}
@@ -618,7 +641,7 @@ export default function PortalDashboard() {
                         >
                           <FileCheck className="w-3.5 h-3.5 text-[#FAF7F2]" />
                           <span>
-                            {syncingIntakeId === intake.id ? "Syncing..." : "Approve & Sync"}
+                            {syncingIntakeId === intake.id ? "Saving…" : "Approve and book"}
                           </span>
                         </button>
                       )}
@@ -648,9 +671,9 @@ export default function PortalDashboard() {
                       <button
                         onClick={() => setExpandedIntakeId(isExpanded ? null : intake.id)}
                         className="px-2 py-1.5 text-xs font-medium text-[#5C6B5E] hover:text-[#2D3E35] hover:bg-[#F2ECE4] rounded-md transition-colors flex items-center gap-1 cursor-pointer"
-                        title={isExpanded ? "Collapse care plan" : "Expand care plan"}
+                        title={isExpanded ? "Hide details" : "Show details"}
                       >
-                        <span>Care Plan</span>
+                        <span>Details</span>
                         {isExpanded ? (
                           <ChevronUp className="w-4 h-4" />
                         ) : (
@@ -660,12 +683,12 @@ export default function PortalDashboard() {
                     </div>
                   </div>
 
-                  {/* Clinical Quick Tags Bar */}
+                  {/* Quick tags */}
                   <div className="px-4 sm:px-5 py-2.5 bg-[#FAF7F2]/70 border-b border-[#E5DDD0]/60 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="text-[#5C6B5E] font-medium text-[11px]">Guest Tags:</span>
-                      {thesis?.clinical_flags && thesis.clinical_flags.length > 0 ? (
-                        thesis.clinical_flags.map((flag) => (
+                      <span className="text-[#5C6B5E] font-medium text-[11px]">Good to know:</span>
+                      {guestTags(thesis?.clinical_flags).length > 0 ? (
+                        guestTags(thesis?.clinical_flags).map((flag) => (
                           <span
                             key={flag}
                             className="px-2 py-0.5 rounded text-[10px] font-semibold bg-[#C07D63]/15 text-[#C07D63] border border-[#C07D63]/30"
@@ -675,21 +698,25 @@ export default function PortalDashboard() {
                         ))
                       ) : (
                         <span className="text-[10px] text-[#5C6B5E] italic">
-                          Awaiting conversation guide
+                          {thesis ? "Nothing special in their notes" : "Call guide not written yet"}
                         </span>
                       )}
                     </div>
 
-                    {/* Room Tier Selector */}
+                    {/* Room selector */}
                     <div className="flex items-center space-x-1.5 text-xs">
                       <BedDouble className="w-3.5 h-3.5 text-[#5C6B5E]" />
-                      <span className="text-[#5C6B5E] font-medium">Room Tier:</span>
+                      <span className="text-[#5C6B5E] font-medium">Room:</span>
                       <select
-                        value={intake.room_tier || "Private Villa Sanctuary"}
+                        value={intake.room_tier || ""}
                         onChange={(e) => handleRoomTierChange(intake.id, e.target.value)}
                         disabled={isSynced}
                         className="text-xs bg-white border border-[#E5DDD0] rounded px-2 py-0.5 text-[#2D3E35] focus:outline-none"
                       >
+                        {!intake.room_tier && <option value="">Not chosen</option>}
+                        {intake.room_tier && !INQUIRY_ROOMS.includes(intake.room_tier) && (
+                          <option value={intake.room_tier}>{intake.room_tier}</option>
+                        )}
                         <option value="Private Villa Sanctuary">Private Villa Sanctuary</option>
                         <option value="Shared Ocean Pavilion">Shared Ocean Pavilion</option>
                         <option value="Cliffside Stillness Suite">Cliffside Stillness Suite</option>
@@ -700,32 +727,32 @@ export default function PortalDashboard() {
                     </div>
                   </div>
 
-                  {/* Expanded Personalized Conversation Guide & Care Plan Dossier & Flight Desk Detail */}
+                  {/* Details: call guide and flights */}
                   {isExpanded && (
                     <div className="p-4 sm:p-6 space-y-6 bg-white animate-in fade-in duration-200">
-                      {/* Guest Clinical Profile & Flight Inquiries Grid */}
+                      {/* What the guest told us, and flights */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                         <div className="p-3.5 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]/40 space-y-2">
                           <div className="font-semibold text-sm text-[#2D3E35] flex items-center justify-between">
                             <div className="flex items-center space-x-1.5">
                               <Sparkles className="w-4 h-4 text-[#C07D63]" />
-                              <span>Guest Wellness &amp; Dietary Preferences</span>
+                              <span>What the guest told us</span>
                             </div>
                             <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              Restorative Retreat
+                              Retreat
                             </span>
                           </div>
                           <div>
-                            <span className="font-medium text-[#5C6B5E]">Primary Focus:</span>{" "}
-                            {(intake.wellness_profile?.primary_focus as string) || (intake.clinical_profile?.intentions as string) || "Rest & renewal"}
+                            <span className="font-medium text-[#5C6B5E]">Wants from the trip:</span>{" "}
+                            {(intake.wellness_profile?.primary_focus as string) || (intake.clinical_profile?.intentions as string) || "Not mentioned"}
                           </div>
                           <div>
-                            <span className="font-medium text-[#5C6B5E]">Activity Preference:</span>{" "}
-                            {(intake.wellness_profile?.preferred_rhythm as string) || (intake.clinical_profile?.movement_experience as string) || "Morning yoga & evening sound bath"}
+                            <span className="font-medium text-[#5C6B5E]">Activities:</span>{" "}
+                            {(intake.wellness_profile?.preferred_rhythm as string) || (intake.clinical_profile?.movement_experience as string) || "Not mentioned"}
                           </div>
                           <div>
-                            <span className="font-medium text-[#5C6B5E]">Dietary &amp; Chef Notes:</span>{" "}
-                            {(intake.wellness_profile?.nutrition_preferences as string) || (intake.clinical_profile?.health_notes as string) || "No restrictions noted"}
+                            <span className="font-medium text-[#5C6B5E]">Food and health notes:</span>{" "}
+                            {(intake.wellness_profile?.nutrition_preferences as string) || (intake.clinical_profile?.health_notes as string) || "Not mentioned"}
                           </div>
                         </div>
 
@@ -733,7 +760,7 @@ export default function PortalDashboard() {
                         <div className="p-3.5 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]/40 space-y-2">
                           <div className="font-semibold text-sm text-[#2D3E35] flex items-center space-x-1.5">
                             <Plane className="w-4 h-4 text-[#2D3E35]" />
-                            <span>Grand Travel Flight Desk Coordination</span>
+                            <span>Flights</span>
                           </div>
                           {intake.flight_request ? (
                             <>
@@ -746,12 +773,12 @@ export default function PortalDashboard() {
                               <div>
                                 <span className="font-medium text-[#5C6B5E]">Cabin Class:</span>{" "}
                                 <span className="uppercase font-semibold text-[#C07D63]">
-                                  {intake.flight_request.cabin_class || "Economy"}
+                                  {intake.flight_request.cabin_class || "Not mentioned"}
                                 </span>
                               </div>
                               <div>
                                 <span className="font-medium text-[#5C6B5E]">Preferred Airline:</span>{" "}
-                                {intake.flight_request.preferred_airline || "Flexible / Best Lie-Flat"}
+                                {intake.flight_request.preferred_airline || "No preference given"}
                               </div>
                               <div>
                                 <span className="font-medium text-[#5C6B5E]">Special Requests:</span>{" "}
@@ -760,19 +787,19 @@ export default function PortalDashboard() {
                             </>
                           ) : (
                             <div className="text-[#5C6B5E] italic">
-                              No flight coordination requested yet. Ground arrival transfer will be
-                              scheduled with sanctuary concierge.
+                              No flight details yet.
                             </div>
                           )}
                         </div>
-                      </div>                      {/* Personalized Conversation Guide & Care Plan Card */}
+                      </div>
+                      {/* Guide for the first call */}
                       {thesis ? (
                         <div className="p-5 rounded-xl border border-[#E5DDD0] bg-[#FAF7F2]/30 space-y-5">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E5DDD0] pb-3">
                             <div className="flex items-center space-x-2">
                               <Sparkles className="w-4 h-4 text-[#C07D63]" />
                               <h4 className="font-serif text-base font-bold text-[#2D3E35]">
-                                Personalized Conversation Guide &amp; Care Plan
+                                Guide for the first call
                               </h4>
                             </div>
 
@@ -782,7 +809,7 @@ export default function PortalDashboard() {
                                 className="inline-flex items-center space-x-1 px-2 py-1 text-xs font-medium text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md transition-colors cursor-pointer"
                               >
                                 <Calendar className="w-3 h-3 text-amber-700" />
-                                <span>30-Day Arc</span>
+                                <span>Follow-up emails</span>
                               </button>
                               <button
                                 onClick={() => handleOpenGuestHub(intake)}
@@ -806,20 +833,20 @@ export default function PortalDashboard() {
                             </div>
                           </div>
 
-                          {/* Care Plan View (Plain English, Serene Language) */}
+                          {/* What they want and what we suggest */}
                           <div className="space-y-4">
                             <div className="p-4 rounded-xl bg-white border border-[#E5DDD0] space-y-2">
                               <div className="text-xs font-semibold text-[#5C6B5E] uppercase tracking-wider">
-                                Serene Journey Overview for {intake.client_name}
+                                What {intake.client_name} is looking for
                               </div>
                               <p className="text-xs text-[#2D3E35] leading-relaxed">
-                                A bespoke 6-day restorative pathway designed for {intake.client_name}. Addressing their personal intention: &ldquo;{intake.clinical_profile?.intentions || "Deep restorative reset and nervous system balance"}&rdquo;. Curated within our intimate 12–14 guest circle with personal guidance from Founder Kareena Islam.
+                                {intake.clinical_profile?.intentions || "They have not told us yet. Ask on the call."}
                               </p>
                             </div>
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                               <div className="p-3.5 bg-white rounded-lg border border-[#E5DDD0]">
-                                <span className="font-semibold text-[#5C6B5E]">Recommended Sanctuary:</span>
+                                <span className="font-semibold text-[#5C6B5E]">Recommended Retreat:</span>
                                 <div className="text-sm font-serif font-bold text-[#2D3E35] mt-0.5">
                                   {thesis.recommended_sanctuary}
                                 </div>
@@ -828,9 +855,9 @@ export default function PortalDashboard() {
                                 </div>
                               </div>
                               <div className="p-3.5 bg-white rounded-lg border border-[#E5DDD0]">
-                                <span className="font-semibold text-[#5C6B5E]">Suggested Daily Rhythm:</span>
+                                <span className="font-semibold text-[#5C6B5E]">A typical day:</span>
                                 <div className="text-[11px] text-[#2D3E35] mt-1 leading-normal">
-                                  Morning movement &amp; breathwork &middot; Guided local excursion &middot; Afternoon spa or rest &middot; Group farm-to-table dinner
+                                  Morning yoga &middot; A local outing &middot; Free time or the spa &middot; Dinner with the group
                                 </div>
                               </div>
                             </div>
@@ -839,7 +866,7 @@ export default function PortalDashboard() {
                           {/* Conversation Focus Points */}
                           <div>
                             <div className="text-xs font-semibold text-[#5C6B5E] uppercase tracking-wider mb-2">
-                              Conversation Focus Points &amp; Discussion Flow
+                              What to talk about
                             </div>
                             <div className="space-y-2">
                               {thesis.consultation_talk_tracks?.map((tt, idx) => (
@@ -859,7 +886,7 @@ export default function PortalDashboard() {
                           {/* Helpful Guidance & Common Questions */}
                           <div>
                             <div className="text-xs font-semibold text-[#5C6B5E] uppercase tracking-wider mb-2">
-                              Helpful Guidance &amp; Common Questions
+                              Common questions and answers
                             </div>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
                               {thesis.objection_scripts?.map((obj, idx) => (
@@ -882,7 +909,7 @@ export default function PortalDashboard() {
                           {/* Proposed Retreat Itinerary */}
                           <div>
                             <div className="text-xs font-semibold text-[#5C6B5E] uppercase tracking-wider mb-2">
-                              Proposed Retreat Itinerary (CRM Itinerary Draft)
+                              Suggested itinerary
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
                               {thesis.itinerary_draft?.map((act, idx) => (
@@ -911,7 +938,7 @@ export default function PortalDashboard() {
                           <div>
                             <div className="flex items-center justify-between mb-1.5">
                               <span className="text-xs font-semibold text-[#5C6B5E] uppercase tracking-wider">
-                                Personalized Follow-up Email Draft
+                                Follow-up email
                               </span>
                               <button
                                 onClick={() =>
@@ -922,12 +949,12 @@ export default function PortalDashboard() {
                                 {copiedEmailId === intake.id ? (
                                   <>
                                     <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                    <span className="text-emerald-700">Copied to Clipboard!</span>
+                                    <span className="text-emerald-700">Copied</span>
                                   </>
                                 ) : (
                                   <>
                                     <Copy className="w-3.5 h-3.5" />
-                                    <span>Copy Email Draft</span>
+                                    <span>Copy email</span>
                                   </>
                                 )}
                               </button>
@@ -943,7 +970,7 @@ export default function PortalDashboard() {
                       ) : (
                         <div className="p-6 text-center bg-[#FAF7F2]/40 rounded-xl border border-[#E5DDD0]">
                           <p className="text-xs text-[#5C6B5E] mb-3">
-                            No conversation guide generated yet for this guest.
+                            There is no call guide for this guest yet.
                           </p>
                           <button
                             onClick={() => handleGenerateThesis(intake.id)}
@@ -953,8 +980,8 @@ export default function PortalDashboard() {
                             <Sparkles className="w-3.5 h-3.5 text-[#C07D63]" />
                             <span>
                               {generatingThesisId === intake.id
-                                ? "Preparing Conversation Guide..."
-                                : "Generate Conversation Guide"}
+                                ? "Writing the guide…"
+                                : "Write a call guide"}
                             </span>
                           </button>
                         </div>
@@ -964,7 +991,7 @@ export default function PortalDashboard() {
                       {isPending && (
                         <div className="pt-3 border-t border-[#E5DDD0] flex items-center justify-between">
                           <div className="text-xs text-[#5C6B5E]">
-                            Approving this confirms the guest&apos;s room and saves their care notes directly to your retreat guest list.
+                            Approving adds the guest and their booking to Guests &amp; Bookings.
                           </div>
                           <button
                             onClick={() => handleAuthorizeSync(intake)}
@@ -974,8 +1001,8 @@ export default function PortalDashboard() {
                             <FileCheck className="w-4 h-4 text-[#FAF7F2]" />
                             <span>
                               {syncingIntakeId === intake.id
-                                ? "Committing to Sanctuary CRM..."
-                                : "Authorize & Commit to Sanctuary CRM"}
+                                ? "Saving…"
+                                : "Approve and book"}
                             </span>
                           </button>
                         </div>
@@ -1029,7 +1056,7 @@ export default function PortalDashboard() {
                 <div className="font-semibold text-amber-900 flex items-center justify-between text-xs">
                   <div className="flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-amber-600" />
-                    <span>Proposed by AI Copilot</span>
+                    <span>Suggested by the assistant</span>
                   </div>
                   <span className="text-[10px] font-bold">Check every field before saving</span>
                 </div>
@@ -1083,21 +1110,19 @@ export default function PortalDashboard() {
 
                   <div>
                     <label className="text-[10px] font-bold text-[#5C6B5E] uppercase tracking-wider block mb-1">
-                      Sanctuary Destination *
+                      Retreat *
                     </label>
                     <select
                       value={proposalFormData.sanctuary_slug}
                       onChange={(e) => setProposalFormData({ ...proposalFormData, sanctuary_slug: e.target.value })}
                       className="w-full px-3 py-2 rounded-lg border border-[#E5DDD0] bg-[#FAF7F2]/60 text-xs font-semibold text-[#2D3E35] focus:bg-white focus:ring-2 focus:ring-[#2D3E35]/30 outline-none"
                     >
-                      {!["puerto-vallarta-2027", "nosara", "amalfi", "bali", "riviera-maya"].includes(proposalFormData.sanctuary_slug) && (
+                      {!STAFF_RETREATS.some((r) => r.slug === proposalFormData.sanctuary_slug) && (
                         <option value={proposalFormData.sanctuary_slug}>{proposalFormData.sanctuary_slug}</option>
                       )}
-                      <option value="puerto-vallarta-2027">Puerto Vallarta, Mexico</option>
-                      <option value="nosara">Nosara, Costa Rica</option>
-                      <option value="amalfi">Amalfi Coast, Italy</option>
-                      <option value="bali">Ubud, Bali</option>
-                      <option value="riviera-maya">Riviera Maya, Mexico</option>
+                      {STAFF_RETREATS.map((r) => (
+                        <option key={r.slug} value={r.slug}>{r.name}</option>
+                      ))}
                     </select>
                   </div>
 
@@ -1162,7 +1187,7 @@ export default function PortalDashboard() {
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="text-[10px] font-bold text-[#5C6B5E] uppercase tracking-wider block mb-1">
-                        30% Sanctuary Deposit
+                        30% deposit
                       </label>
                       <div className="px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-bold text-emerald-800">
                         ${proposalFormData.deposit_30.toLocaleString()}

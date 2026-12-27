@@ -49,6 +49,16 @@ def _parse_flight_time(value: Any, fallback_year: Optional[int] = None) -> Optio
     return None
 
 
+def as_utc(moment: datetime) -> datetime:
+    """The same moment in UTC without a zone, which is how the calendar column keeps it. No zone given means UTC."""
+    return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo else moment
+
+
+def utc_text(moment: datetime) -> str:
+    """With its zone, so that a browser does not take the hour for its own."""
+    return f"{as_utc(moment).isoformat()}Z"
+
+
 def get_all_calendar_events(
     db: Session,
     sanctuary_slug: Optional[str] = None,
@@ -60,6 +70,7 @@ def get_all_calendar_events(
     """
     from backend.models import SanctuaryCohort
     from backend.sidecar.models import CRMTrip
+    from backend.sidecar.services.cohort_capacity import retreat_names
     from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES, parse_cohort_start_date
 
     events: List[Dict[str, Any]] = []
@@ -83,14 +94,15 @@ def get_all_calendar_events(
             "category": "COHORT",
             "start_time": start_iso,
             "end_time": end_iso,
-            "location": place or "KAI Sanctuary",
+            "location": place or "Place to be confirmed",
             "notes": f"{c.capacity_limit} guests max. {c.resort_name or ''}".strip(),
         })
 
     # 2. Fetch DB custom calendar events (consultations, blocks, calls)
     query = db.query(CalendarEvent)
-    if sanctuary_slug and sanctuary_slug != "ALL":
-        query = query.filter(CalendarEvent.sanctuary_slug == sanctuary_slug)
+    names = retreat_names(sanctuary_slug) if sanctuary_slug and sanctuary_slug != "ALL" else None
+    if names:
+        query = query.filter(CalendarEvent.sanctuary_slug.in_(names))
     if category and category != "ALL":
         query = query.filter(CalendarEvent.category == category)
 
@@ -100,8 +112,8 @@ def get_all_calendar_events(
             "title": e.title,
             "sanctuary_slug": e.sanctuary_slug,
             "category": e.category,
-            "start_time": e.start_time.isoformat() if hasattr(e.start_time, "isoformat") else str(e.start_time),
-            "end_time": e.end_time.isoformat() if hasattr(e.end_time, "isoformat") else str(e.end_time),
+            "start_time": utc_text(e.start_time),
+            "end_time": utc_text(e.end_time),
             "guest_name": e.guest_name,
             "location": e.location,
             "notes": e.notes,
@@ -110,8 +122,8 @@ def get_all_calendar_events(
 
     # 3. Synthesize live flight arrival events from booked CRMTrips with flight details
     trip_query = db.query(CRMTrip)
-    if sanctuary_slug and sanctuary_slug != "ALL":
-        trip_query = trip_query.filter(CRMTrip.sanctuary_slug == sanctuary_slug)
+    if names:
+        trip_query = trip_query.filter(CRMTrip.sanctuary_slug.in_(names))
     for t in trip_query.all():
         if (t.status or "").upper() in INACTIVE_TRIP_STATUSES:
             continue
@@ -135,8 +147,8 @@ def get_all_calendar_events(
             })
 
     # Filter synthesized events by sanctuary & category if requested
-    if sanctuary_slug and sanctuary_slug != "ALL":
-        events = [ev for ev in events if ev.get("sanctuary_slug") == sanctuary_slug]
+    if names:
+        events = [ev for ev in events if ev.get("sanctuary_slug") in names]
     if category and category != "ALL":
         events = [ev for ev in events if ev.get("category") == category]
 
@@ -160,8 +172,8 @@ def create_calendar_event(
         title=title,
         sanctuary_slug=sanctuary_slug,
         category=category,
-        start_time=start_time,
-        end_time=end_time,
+        start_time=as_utc(start_time),
+        end_time=as_utc(end_time),
         guest_name=guest_name,
         location=location,
         notes=notes,
@@ -197,7 +209,7 @@ def generate_ical_feed(events: List[Dict[str, Any]]) -> str:
         "PRODID:-//KAI Wellness Retreats//Founder Calendar 1.0//EN",
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
-        "X-WR-CALNAME:KAI Sanctuary Studio Calendar",
+        "X-WR-CALNAME:KAI calendar",
         "X-WR-TIMEZONE:UTC",
     ]
 
@@ -212,7 +224,7 @@ def generate_ical_feed(events: List[Dict[str, Any]]) -> str:
         dtstart = start_dt.strftime("%Y%m%dT%H%M%SZ")
         dtend = end_dt.strftime("%Y%m%dT%H%M%SZ")
         uid = _sanitize_ical_uid(e.get("id", "event"))
-        summary = _escape_ical_text(e.get("title", "KAI Sanctuary Event"))
+        summary = _escape_ical_text(e.get("title", "KAI event"))
         description = _escape_ical_text(e.get("notes", ""))
         location = _escape_ical_text(e.get("location", ""))
         category = _escape_ical_text(e.get("category", "RETREAT"))

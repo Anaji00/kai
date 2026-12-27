@@ -80,7 +80,7 @@ def resolve_manifest_diff(
     operator_name = admin.full_name
     diff = db.query(StagedVoucherDiff).filter(StagedVoucherDiff.id == diff_id).first()
     if not diff:
-        raise HTTPException(status_code=404, detail="Manifest diff not found")
+        raise HTTPException(status_code=404, detail="Guest list check not found")
 
     diff.status = "RESOLVED"
     diff.reviewed_by = operator_name
@@ -90,7 +90,7 @@ def resolve_manifest_diff(
 
     return {
         "success": True,
-        "message": f"Manifest diff for {diff.sanctuary_slug} marked as RESOLVED by {operator_name}.",
+        "message": f"Marked as resolved by {operator_name}.",
         "diff_id": diff.id,
         "status": diff.status
     }

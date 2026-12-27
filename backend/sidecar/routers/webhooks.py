@@ -71,7 +71,7 @@ INTEGRATION_PROVIDERS = [
         "id": "resend_email",
         "name": "Incoming email",
         "webhook_url": "/api/v1/sidecar/email-in/ingest",
-        "description": "Emails to the concierge address, sorted in the Concierge Inbox.",
+        "description": "Emails to the KAI address, sorted under Emails.",
         "secret": "WEBHOOK_HMAC_SECRET",
     },
 ]
@@ -242,10 +242,9 @@ def handle_flight_desk_webhook(
         type="flight_delay_chauffeur_update",
         guest_name=guest_name,
         content=(
-            f"URGENT Cirium Flight Telemetry Update: Flight {flight_num} for {guest_name}\n"
-            f"Event: {event_type} | Delay: +{delay_mins} mins | New ETA: {eta}\n\n"
-            f"Approving this draft coordinates with Grand Travel Flight Desk and dispatches an updated "
-            f"pickup schedule to the private tarmac chauffeur fleet."
+            f"Flight {flight_num} of {guest_name} has changed ({event_type.replace('_', ' ').replace('.', ' ').lower()}).\n"
+            f"Delay: {delay_mins} minutes. New arrival: {eta}.\n\n"
+            "Please tell the driver the new pickup time."
         ),
         status="pending_review"
     )
@@ -260,7 +259,7 @@ def handle_flight_desk_webhook(
         "log_id": log_id,
         "provider": "cirium_flights",
         "event_type": event_type,
-        "message": "Cirium flight status update recorded and staged for chauffeur fleet review."
+        "message": "Flight change saved. A note about the pickup is waiting under To approve."
     }
 
 
@@ -309,9 +308,8 @@ def simulate_webhook(
             type="flight_delay_chauffeur_update",
             guest_name=guest,
             content=(
-                f"Simulated Cirium Flight Delay ({flight}):\n"
-                f"Passenger: {guest} | Status: DELAYED (+45 mins)\n"
-                f"Requires private tarmac chauffeur schedule adjustment at Liberia Airport (LIR)."
+                f"Test message: flight {flight} of {guest} is 45 minutes late.\n"
+                "Please tell the driver the new pickup time."
             ),
             status="pending_review"
         )

@@ -1040,7 +1040,7 @@ def _handle_toggle_compliance(fields: Dict[str, Any], db: Session, admin: AdminP
         tl = list(trip.activity_timeline) if isinstance(trip.activity_timeline, list) else []
         tl.append({
             "event": "COMPLIANCE_UPDATED",
-            "title": "Compliance Updated via Copilot",
+            "title": "Documents updated",
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "operator": admin.full_name,
             "notes": ", ".join(f"{k}={v}" for k, v in changes.items() if k != "client_name"),
@@ -1061,7 +1061,7 @@ def _handle_toggle_compliance(fields: Dict[str, Any], db: Session, admin: AdminP
         "success": True,
         "entity_type": "crm_clients",
         "record_id": client.id,
-        "title": f"Compliance Updated — {client.full_name}",
+        "title": f"Documents updated — {client.full_name}",
         "summary": f"{client.full_name}: {', '.join(parts) or 'Compliance updated'}.",
         "changes": changes,
     }
@@ -1391,7 +1391,7 @@ def _handle_update_trip(fields: Dict[str, Any], db: Session, admin: AdminPrincip
     tl = list(trip.activity_timeline) if isinstance(trip.activity_timeline, list) else []
     tl.append({
         "event": "COPILOT_TRIP_UPDATE",
-        "title": "Trip Updated via KAI Copilot",
+        "title": "Trip updated",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "operator": admin.full_name,
         "notes": ", ".join(f"{k}={v}" for k, v in changes.items() if k not in ("client_name", "trip_id")),
@@ -1451,8 +1451,8 @@ def _handle_bulk_trip_action(fields: Dict[str, Any], db: Session, admin: AdminPr
         return {
             "success": True,
             "entity_type": "action_drafts",
-            "title": f"Staged Group Broadcast ({n_drafts} drafts)",
-            "summary": f"Staged **{n_drafts}** broadcast draft(s) in Review Queue (/portal/drafts). Zero messages were sent automatically.",
+            "title": f"Group message ready ({n_drafts} drafts)",
+            "summary": f"**{n_drafts}** message(s) are waiting under To approve. Nothing was sent.",
             "target_url": "/portal/drafts",
             "changes": res,
         }
@@ -1503,12 +1503,12 @@ def _handle_export_manifest(fields: Dict[str, Any], db: Session, admin: AdminPri
             rows.append(f"• **{t.client_name}** — {t.room_tier} [{t.status}]{rm}")
 
     label_map = {
-        "kitchen": "Private Chef & Dietary Manifest",
-        "driver": "Airport Chauffeur Transfer Manifest",
+        "kitchen": "Diets and allergies",
+        "driver": "Airport pickups",
         "rooming_list": "Resort Rooming List",
     }
     title = f"{label_map.get(manifest_type, 'Resort Manifest')} ({slug or 'All Cohorts'})"
-    body = "\n".join(rows) if rows else "No guests currently booked for this cohort."
+    body = "\n".join(rows) if rows else "Nobody is booked on this retreat yet."
     return {
         "success": True,
         "entity_type": "crm_trips",
@@ -1534,7 +1534,7 @@ def _handle_upsert_cohort(fields: Dict[str, Any], db: Session, admin: AdminPrinc
     if not slug and title:
         slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
     if not slug:
-        return {"success": False, "error": "A cohort slug or title is required."}
+        return {"success": False, "error": "Which retreat? Give its name."}
 
     parsed_cap: Optional[int] = None
     if "capacity_limit" in fields and fields["capacity_limit"] is not None:
@@ -1566,8 +1566,8 @@ def _handle_upsert_cohort(fields: Dict[str, Any], db: Session, admin: AdminPrinc
             "success": True,
             "entity_type": "sanctuary_cohorts",
             "record_id": slug,
-            "title": f"Updated Cohort — {c['title']}",
-            "summary": f"Updated cohort **{c['title']}** (`{slug}`, cap {c['capacity_limit']}).",
+            "title": f"Retreat updated: {c['title']}",
+            "summary": f"Updated **{c['title']}** (up to {c['capacity_limit']} guests).",
             "changes": c,
         }
 
@@ -1597,8 +1597,8 @@ def _handle_upsert_cohort(fields: Dict[str, Any], db: Session, admin: AdminPrinc
         "success": True,
         "entity_type": "sanctuary_cohorts",
         "record_id": c["slug"],
-        "title": f"Created Cohort — {c['title']}",
-        "summary": f"Created cohort **{c['title']}** (`{c['slug']}`, cap {c['capacity_limit']}).",
+        "title": f"Retreat added: {c['title']}",
+        "summary": f"Added **{c['title']}** (up to {c['capacity_limit']} guests).",
         "changes": c,
     }
 
@@ -1628,7 +1628,7 @@ def _handle_check_cohort_readiness(fields: Dict[str, Any], db: Session, admin: A
         "success": True,
         "entity_type": "sanctuary_cohorts",
         "record_id": slug,
-        "title": f"Cohort Readiness — {slug}",
+        "title": f"What is missing: {slug}",
         "summary": headline,
         "data": res,
         "changes": {"sanctuary_slug": slug, "avg_readiness_pct": avg, "incomplete_count": incomplete},
@@ -1655,8 +1655,8 @@ def _handle_stage_cohort_chasers(fields: Dict[str, Any], db: Session, admin: Adm
         "success": True,
         "entity_type": "action_drafts",
         "record_id": slug,
-        "title": f"Staged {milestone} Chasers ({staged} drafts)",
-        "summary": f"Staged **{staged}** `{milestone}` missing-items chaser draft(s) for `{slug}` in Review Queue (/portal/drafts). Zero messages were sent automatically.",
+        "title": f"Reminders ready ({staged} drafts)",
+        "summary": f"**{staged}** reminder(s) about missing items for `{slug}` ({milestone}) are waiting under To approve. Nothing was sent.",
         "target_url": "/portal/drafts",
         "changes": {"sanctuary_slug": slug, "milestone": milestone, "staged_count": staged},
     }
@@ -1688,8 +1688,8 @@ def _handle_promote_waitlist(fields: Dict[str, Any], db: Session, admin: AdminPr
         "success": True,
         "entity_type": "crm_trips",
         "record_id": res.get("trip_id"),
-        "title": f"Promoted Waitlist Guest — {res.get('guest_name')}",
-        "summary": f"Promoted **{res.get('guest_name')}** from waitlist in `{slug}` with a {hold_hours}h hold and staged offer draft in /portal/drafts.",
+        "title": f"Moved from waitlist: {res.get('guest_name')}",
+        "summary": f"Promoted **{res.get('guest_name')}** from waitlist in `{slug}` and held the place for {hold_hours} hours. An offer is waiting under To approve.",
         "target_url": "/portal/drafts",
         "changes": res,
     }
@@ -1761,7 +1761,7 @@ def _handle_pair_roommates(fields: Dict[str, Any], db: Session, admin: AdminPrin
         "entity_type": "crm_trips",
         "record_id": str(trip_a),
         "title": f"Paired Roommates — {names}",
-        "summary": f"Paired **{names}** as shared roommates in `{slug}`" + (" with 50/50 folio split" if split else "") + " and staged an introduction to each of them in /portal/drafts.",
+        "summary": f"Paired **{names}** as shared roommates in `{slug}`" + (" and split the cost evenly" if split else "") + " and prepared an introduction for each of them, waiting under To approve.",
         "target_url": "/portal/drafts",
         "changes": res,
     }
@@ -1962,7 +1962,7 @@ def _handle_query_fx_rates(fields: Dict[str, Any], db: Session, admin: AdminPrin
     return {
         "success": True,
         "entity_type": "fx_rates",
-        "title": "Live FX Rates (USD Base)",
+        "title": "Exchange rates for US dollars",
         "summary": f"**FX Rates** ({res.get('source', 'live')}): {pairs}.",
         "data": res,
         "changes": rates,
@@ -1973,7 +1973,7 @@ def _handle_create_task(fields: Dict[str, Any], db: Session, admin: AdminPrincip
     from backend.sidecar.routers.crm_enhancements import create_crm_task, AdvisorTaskCreateRequest
 
     client, trip = _find_client_and_trip(fields, db)
-    title = str(fields.get("title") or "").strip() or (f"Follow up with {client.full_name}" if client else "Advisor follow-up task")
+    title = str(fields.get("title") or "").strip() or (f"Follow up with {client.full_name}" if client else "Follow-up task")
     host = str(fields.get("assigned_to") or "Kareena Islam").strip()
     if host.lower() == "armaan":
         host = "Armaan Islam"
@@ -2136,7 +2136,7 @@ def _handle_inspect_audit_log(fields: Dict[str, Any], db: Session, admin: AdminP
     return {
         "success": True,
         "entity_type": "audit_events",
-        "title": f"Staff Audit Log ({len(items)} events)",
+        "title": f"Change history ({len(items)} entries)",
         "summary": summary,
         "data": items,
         "changes": {"events_count": len(items)},
@@ -2166,10 +2166,9 @@ def _handle_stage_communication(fields: Dict[str, Any], db: Session, admin: Admi
 
     first_name = (guest_name.strip().split()[0]) if guest_name.strip() else "Guest"
     body_raw = str(fields.get("body") or (
-        f"Warmly {first_name},\n\n"
-        f"Checking in from Kareena & Armaan at KAI Wellness Retreats regarding your upcoming stay. "
-        f"Please let us know if you need any assistance with flights, wellness check-in, or suite preferences.\n\n"
-        f"With warmth,\nKAI Concierge Desk"
+        f"Dear {first_name},\n\n"
+        "Your trip is coming up. Is there anything you need help with, such as flights, your room or food?\n\n"
+        "Warm regards,\nThe KAI team"
     ))
     body_clean = re.sub(r"<script[^>]*>.*?</script>", "", body_raw, flags=re.IGNORECASE | re.DOTALL)
     body_clean = re.sub(r"<[^>]+>", "", body_clean)
@@ -2194,8 +2193,8 @@ def _handle_stage_communication(fields: Dict[str, Any], db: Session, admin: Admi
         "success": True,
         "entity_type": "action_drafts",
         "record_id": str(draft.id),
-        "title": f"Staged {channel.title()} Draft — {guest_name}",
-        "summary": f"Staged {channel} draft for **{guest_name}** in Review Queue (/portal/drafts). External guest messages never send without human approval.",
+        "title": f"{channel.title()} draft ready: {guest_name}",
+        "summary": f"A {channel} draft for **{guest_name}** is waiting under To approve. Nothing was sent.",
         "target_url": "/portal/drafts",
         "changes": {"draft_id": draft.id, "guest_name": guest_name, "channel": channel, "status": "pending_review"},
     }
@@ -2222,15 +2221,14 @@ def _handle_run_milestone_sweep(fields: Dict[str, Any], db: Session, admin: Admi
     staged = res.get("staged_count", 0)
     skipped = res.get("skipped_duplicates", 0)
     cohorts = res.get("matched_cohorts") or []
-    cohort_names = ", ".join(f"{c['slug']} ({c['milestone']})" for c in cohorts) or "none in T-60/30/14/7 window today"
+    cohort_names = ", ".join(f"{c['slug']} ({c['milestone']})" for c in cohorts) or "none is 60, 30, 14 or 7 days away today"
     return {
         "success": True,
         "entity_type": "action_drafts",
-        "title": "Pre-Departure Milestone Sweep",
+        "title": "Reminders before departure",
         "summary": (
-            f"Milestone sweep complete ({res['date']}): matched cohorts **{cohort_names}** — "
-            f"staged **{staged}** chaser draft(s) in `/portal/drafts` ({skipped} duplicate(s) skipped). "
-            "No external emails were sent autonomously."
+            f"Reminders checked ({res['date']}). Retreats: **{cohort_names}**. "
+            f"**{staged}** new reminder(s) are waiting under To approve ({skipped} were already there). Nothing was sent."
         ),
         "target_url": "/portal/drafts",
         "changes": res,
@@ -2244,13 +2242,13 @@ def _handle_check_comms_health(fields: Dict[str, Any], db: Session, admin: Admin
     return {
         "success": True,
         "entity_type": "system_health",
-        "title": "Communications & SMTP Fallback Status",
+        "title": "Email status",
         "summary": (
-            f"**Email Mode:** {status['email_mode']} · "
-            f"**Resend:** {'Ready' if status['resend_configured'] else 'Not set'} · "
-            f"**SMTP Fallback:** {'Ready' if status['smtp_fallback_configured'] else 'Not set'} · "
-            f"**WhatsApp Live:** {'Yes' if status['whatsapp_live'] else 'Simulated'} · "
-            f"**Daily Cron Secret:** {'Configured' if status['cron_secret_configured'] else 'Dev default'}"
+            f"**Sending email:** {status['email_mode']} · "
+            f"**Email service (Resend):** {'ready' if status['resend_configured'] else 'not set up'} · "
+            f"**Backup email server:** {'ready' if status['smtp_fallback_configured'] else 'not set up'} · "
+            f"**WhatsApp:** {'on' if status['whatsapp_live'] else 'off, nothing is really sent'} · "
+            f"**Daily reminders:** {'set up' if status['cron_secret_configured'] else 'not set up'}"
         ),
         "target_url": "/portal/drafts",
         "changes": status,
@@ -2345,28 +2343,28 @@ class UniversalToolkitRegistry:
             ToolDefinition("toggle_client_compliance", "Update Waiver / Medical Clearance", "clients_hygiene", ToolTier.TIER_B_CRM_WRITE, "Toggle waiver_status or medical_clearance_status on a guest.", handler=_handle_toggle_compliance),
             ToolDefinition("log_client_activity", "Log Guest Activity", "clients_hygiene", ToolTier.TIER_B_CRM_WRITE, "Log call, WhatsApp, or internal note to guest timeline.", low_risk=True, handler=_handle_log_activity),
             ToolDefinition("detect_duplicate_clients", "Detect Duplicate Guests", "clients_hygiene", ToolTier.TIER_A_READ_NAV, "Detect duplicate CRMClient profiles.", handler=_handle_detect_duplicates),
-            ToolDefinition("merge_duplicate_clients", "Merge Duplicate Guests", "clients_hygiene", ToolTier.TIER_B_CRM_WRITE, "Atomically merge a duplicate guest into the primary profile.", handler=_handle_merge_duplicates),
+            ToolDefinition("merge_duplicate_clients", "Merge Duplicate Guests", "clients_hygiene", ToolTier.TIER_B_CRM_WRITE, "Merge a duplicate guest into the main profile.", handler=_handle_merge_duplicates),
             ToolDefinition("create_trip", "Create Reservation", "trips_bulk", ToolTier.TIER_B_CRM_WRITE, "Create a new CRMTrip reservation.", handler=_handle_create_trip),
             ToolDefinition("update_trip", "Update Trip / Host / Flight", "trips_bulk", ToolTier.TIER_B_CRM_WRITE, "Update trip status, room, dates, flight, host advisor, or itinerary blocks.", handler=_handle_update_trip),
             ToolDefinition("bulk_trip_action", "Bulk Trip Action", "trips_bulk", ToolTier.TIER_B_CRM_WRITE, "Bulk assign host, update status, or stage group broadcast drafts.", handler=_handle_bulk_trip_action),
-            ToolDefinition("export_manifest", "Export Manifest", "trips_bulk", ToolTier.TIER_A_READ_NAV, "Compile rooming list, kitchen dietary sheet, or airport driver manifest.", target_tab="cohorts", handler=_handle_export_manifest),
-            ToolDefinition("upsert_cohort", "Create / Update Cohort", "cohorts_waitlist", ToolTier.TIER_B_CRM_WRITE, "Create or update a dynamic retreat cohort.", target_tab="cohorts", handler=_handle_upsert_cohort),
-            ToolDefinition("check_cohort_readiness", "Check Cohort Readiness", "cohorts_waitlist", ToolTier.TIER_A_READ_NAV, "Check cohort readiness scores and missing items.", target_tab="cohorts", handler=_handle_check_cohort_readiness),
+            ToolDefinition("export_manifest", "Make a list", "trips_bulk", ToolTier.TIER_A_READ_NAV, "Make a room list, a list of diets, or a list of airport pickups.", target_tab="cohorts", handler=_handle_export_manifest),
+            ToolDefinition("upsert_cohort", "Add or change a retreat", "cohorts_waitlist", ToolTier.TIER_B_CRM_WRITE, "Add a retreat or change its details.", target_tab="cohorts", handler=_handle_upsert_cohort),
+            ToolDefinition("check_cohort_readiness", "Check what is missing", "cohorts_waitlist", ToolTier.TIER_A_READ_NAV, "See which guests still owe documents, flights or payments.", target_tab="cohorts", handler=_handle_check_cohort_readiness),
             ToolDefinition("stage_cohort_chasers", "Stage Chaser Batch", "cohorts_waitlist", ToolTier.TIER_C_EXTERNAL_DRAFT, "Stage T-60/T-30/T-14/T-7 missing-items chaser drafts into /portal/drafts.", target_url="/portal/drafts", target_tab="cohorts", handler=_handle_stage_cohort_chasers),
             ToolDefinition("promote_waitlist_guest", "Promote Waitlist Guest", "cohorts_waitlist", ToolTier.TIER_B_CRM_WRITE, "Promote top waitlisted guest with 48h hold and stage offer draft.", target_tab="cohorts", handler=_handle_promote_waitlist),
             ToolDefinition("find_roommate_matches", "Find Roommate Matches", "cohorts_waitlist", ToolTier.TIER_A_READ_NAV, "Find compatible solo guests seeking roommates.", target_tab="cohorts", handler=_handle_find_roommate_matches),
-            ToolDefinition("pair_roommates", "Pair Solo Roommates", "cohorts_waitlist", ToolTier.TIER_B_CRM_WRITE, "Pair two solo guests into a shared room with optional 50/50 split.", target_tab="cohorts", handler=_handle_pair_roommates),
+            ToolDefinition("pair_roommates", "Pair two guests in one room", "cohorts_waitlist", ToolTier.TIER_B_CRM_WRITE, "Pair two solo guests into a shared room with optional 50/50 split.", target_tab="cohorts", handler=_handle_pair_roommates),
             ToolDefinition("record_payment", "Record Payment / Settle Balance", "billing_commissions", ToolTier.TIER_B_CRM_WRITE, "Record USD/FX payment or settle remaining balance.", target_tab="billing", handler=_handle_record_payment),
             ToolDefinition("calculate_cancellation_policy", "Cancellation Policy Calculation", "billing_commissions", ToolTier.TIER_A_READ_NAV, "Calculate refund/forfeiture under 60/30-day policy.", target_tab="billing", handler=_handle_cancellation_policy),
             ToolDefinition("upsert_commission", "Log / Update VAX Commission", "billing_commissions", ToolTier.TIER_B_CRM_WRITE, "Log commission or transition EXPECTED -> INVOICED -> PAID.", target_tab="billing", handler=_handle_upsert_commission),
-            ToolDefinition("query_fx_rates", "Query Live FX Rates", "billing_commissions", ToolTier.TIER_A_READ_NAV, "Query live/fallback USD exchange rates.", target_tab="billing", handler=_handle_query_fx_rates),
+            ToolDefinition("query_fx_rates", "Show exchange rates", "billing_commissions", ToolTier.TIER_A_READ_NAV, "Query live/fallback USD exchange rates.", target_tab="billing", handler=_handle_query_fx_rates),
             ToolDefinition("create_advisor_task", "Create Advisor Task", "tasks_audit", ToolTier.TIER_B_CRM_WRITE, "Create a follow-up task assigned to Kareena or Armaan.", low_risk=True, handler=_handle_create_task),
             ToolDefinition("update_advisor_task", "Update Advisor Task", "tasks_audit", ToolTier.TIER_B_CRM_WRITE, "Complete, snooze, or reassign an advisor task.", low_risk=True, handler=_handle_update_task),
-            ToolDefinition("query_advisor_tasks", "Query Advisor Tasks", "tasks_audit", ToolTier.TIER_A_READ_NAV, "List open or overdue advisor tasks.", handler=_handle_query_tasks),
-            ToolDefinition("inspect_audit_log", "Inspect Staff Audit Log", "tasks_audit", ToolTier.TIER_A_READ_NAV, "Inspect recent staff AuditEvent mutations.", handler=_handle_inspect_audit_log),
-            ToolDefinition("stage_guest_communication", "Stage Guest Draft", "external_comms", ToolTier.TIER_C_EXTERNAL_DRAFT, "Stage email or WhatsApp draft into /portal/drafts (never sends autonomously).", target_url="/portal/drafts", handler=_handle_stage_communication),
-            ToolDefinition("run_milestone_sweep", "Run Pre-Departure Milestone Sweep", "cohorts_waitlist", ToolTier.TIER_C_EXTERNAL_DRAFT, "Sweep active cohorts for T-60/T-30/T-14/T-7 windows and idempotently stage missing-item chasers.", target_url="/portal/drafts", handler=_handle_run_milestone_sweep),
-            ToolDefinition("check_communications_health", "Check Email & SMTP Status", "system_ops", ToolTier.TIER_A_READ_NAV, "Inspect Resend, SMTP fallback, WhatsApp, and milestone cron readiness.", target_url="/portal/drafts", handler=_handle_check_comms_health),
+            ToolDefinition("query_advisor_tasks", "Show tasks", "tasks_audit", ToolTier.TIER_A_READ_NAV, "List open or overdue advisor tasks.", handler=_handle_query_tasks),
+            ToolDefinition("inspect_audit_log", "Show change history", "tasks_audit", ToolTier.TIER_A_READ_NAV, "Inspect recent staff AuditEvent mutations.", handler=_handle_inspect_audit_log),
+            ToolDefinition("stage_guest_communication", "Stage Guest Draft", "external_comms", ToolTier.TIER_C_EXTERNAL_DRAFT, "Write an email or WhatsApp draft for review. It is not sent.", target_url="/portal/drafts", handler=_handle_stage_communication),
+            ToolDefinition("run_milestone_sweep", "Prepare reminders before departure", "cohorts_waitlist", ToolTier.TIER_C_EXTERNAL_DRAFT, "Prepare reminders 60, 30, 14 and 7 days before each retreat.", target_url="/portal/drafts", handler=_handle_run_milestone_sweep),
+            ToolDefinition("check_communications_health", "Check email status", "system_ops", ToolTier.TIER_A_READ_NAV, "Inspect Resend, SMTP fallback, WhatsApp, and milestone cron readiness.", target_url="/portal/drafts", handler=_handle_check_comms_health),
             ToolDefinition("query_guest_summary", "Guest Balance & Readiness Summary", "clients_hygiene", ToolTier.TIER_A_READ_NAV, "Instant Tier A summary of a guest's balance due, paid amount, flight, compliance, and readiness.", handler=_handle_query_guest_summary),
             ToolDefinition("crm_ui_command", "Portal UI Navigation", "ui_navigation", ToolTier.TIER_A_READ_NAV, "Navigate portal routes, switch CRM tabs, apply lenses, open drawers or modals.", handler=_handle_ui_command),
         ]:
@@ -2460,6 +2458,13 @@ def _build_disambiguation(original_clause: str, candidates: List[Dict[str, Any]]
         "options": options,
     }
 
+
+# What the menu and the CRM tabs are called on screen.
+ROUTE_NAMES = {
+    "/portal/drafts": "To approve", "/portal/calendar": "Calendar", "/portal/travel-logistics": "Weather, Maps & Dining",
+    "/portal/vendors": "Vendors & Suppliers", "/portal/crm": "Guests & Bookings",
+}
+TAB_NAMES = {"billing": "Billing", "cohorts": "Retreats", "attendees": "Guests"}
 
 _NEGATION = (
     r"\b(?:not|never|no longer|cannot|neither|nor|refused|refuses|declined|denied|failed to|forgot to|yet to|"
@@ -2628,7 +2633,7 @@ def _parse_single_clause(
         }
 
     for route, kws in [
-        ("/portal/drafts", ["open drafts", "go to drafts", "review queue", "open review queue", "show drafts"]),
+        ("/portal/drafts", ["open drafts", "go to drafts", "review queue", "open review queue", "show drafts", "open messages", "go to messages"]),
         ("/portal/calendar", ["open calendar", "go to calendar", "show calendar"]),
         ("/portal/travel-logistics", ["open travel", "travel logistics", "go to travel", "open logistics"]),
         ("/portal/vendors", ["open vendors", "go to vendors", "show vendors"]),
@@ -2639,8 +2644,8 @@ def _parse_single_clause(
                 "tool_name": "crm_ui_command",
                 "tier": ToolTier.TIER_A_READ_NAV,
                 "low_risk": True,
-                "title": f"Open {route}",
-                "fields": {"route": route, "title": f"Open {route}"},
+                "title": f"Open {ROUTE_NAMES[route]}",
+                "fields": {"route": route, "title": f"Open {ROUTE_NAMES[route]}"},
             }
 
     for modal_key, kws in [
@@ -2677,16 +2682,16 @@ def _parse_single_clause(
 
     for tab_key, kws in [
         ("billing", ["billing tab", "switch to billing", "open billing", "commissions tab"]),
-        ("cohorts", ["cohorts tab", "switch to cohorts", "open cohorts", "villas tab", "switch to villas"]),
-        ("attendees", ["attendees tab", "switch to attendees", "roster tab", "all guests table"]),
+        ("cohorts", ["cohorts tab", "switch to cohorts", "open cohorts", "retreats tab", "switch to retreats", "open retreats", "villas tab", "switch to villas"]),
+        ("attendees", ["attendees tab", "switch to attendees", "roster tab", "guests tab", "switch to guests", "all guests table"]),
     ]:
         if any(k in lo for k in kws):
             return {
                 "tool_name": "crm_ui_command",
                 "tier": ToolTier.TIER_A_READ_NAV,
                 "low_risk": True,
-                "title": f"Switch to {tab_key.title()}",
-                "fields": {"route": "/portal/crm", "crm_tab": tab_key, "title": f"Switch to {tab_key.title()} Tab"},
+                "title": f"Open {TAB_NAMES[tab_key]}",
+                "fields": {"route": "/portal/crm", "crm_tab": tab_key, "title": f"Open {TAB_NAMES[tab_key]}"},
             }
 
     if re.search(r"\b(open|view|show)\b.*\b(drawer|profile|dossier)\b", lo) or re.match(r"^(?:pull up|look up|open guest)\s+\S+", lo):
@@ -2734,23 +2739,23 @@ def _parse_single_clause(
 
     # 2. Live FX Rates & Comms Health (Tier A)
     if any(k in lo for k in ["smtp", "email status", "email health", "comms status", "communications health", "resend status", "mail fallback"]):
-        return {"tool_name": "check_communications_health", "tier": ToolTier.TIER_A_READ_NAV, "low_risk": True, "title": "Check Email & SMTP Status", "fields": {}}
+        return {"tool_name": "check_communications_health", "tier": ToolTier.TIER_A_READ_NAV, "low_risk": True, "title": "Check email status", "fields": {}}
 
     if any(k in lo for k in ["milestone sweep", "run milestone", "departure sweep", "run t-60", "run t-30", "scheduled reminders"]):
         return {
             "tool_name": "run_milestone_sweep",
             "tier": ToolTier.TIER_C_EXTERNAL_DRAFT,
             "low_risk": False,
-            "title": "Run Pre-Departure Milestone Sweep",
+            "title": "Prepare reminders before departure",
             "fields": {"sanctuary_slug": slug} if slug else {},
         }
 
     if any(k in lo for k in ["fx rate", "exchange rate", "live fx", "currency rate", "mxn rate", "eur rate"]):
-        return {"tool_name": "query_fx_rates", "tier": ToolTier.TIER_A_READ_NAV, "low_risk": True, "title": "Query Live FX Rates", "fields": {}}
+        return {"tool_name": "query_fx_rates", "tier": ToolTier.TIER_A_READ_NAV, "low_risk": True, "title": "Show exchange rates", "fields": {}}
 
     # 3. Audit Log (Tier A)
     if any(k in lo for k in ["audit log", "audit events", "recent staff", "staff activity", "who changed"]):
-        return {"tool_name": "inspect_audit_log", "tier": ToolTier.TIER_A_READ_NAV, "low_risk": True, "title": "Inspect Staff Audit Log", "fields": {"limit": 10}}
+        return {"tool_name": "inspect_audit_log", "tier": ToolTier.TIER_A_READ_NAV, "low_risk": True, "title": "Show change history", "fields": {"limit": 10}}
 
     # 4. Duplicate Detection & Merge
     if any(k in lo for k in ["detect duplicate", "find duplicate", "check duplicate", "duplicate guest", "duplicate client", "scan duplicate"]):
@@ -2786,7 +2791,7 @@ def _parse_single_clause(
             "tool_name": "check_cohort_readiness",
             "tier": ToolTier.TIER_A_READ_NAV,
             "low_risk": True,
-            "title": f"Cohort Readiness ({slug})",
+            "title": f"What is missing ({slug})",
             "fields": {"sanctuary_slug": slug},
         }
 
@@ -2799,7 +2804,7 @@ def _parse_single_clause(
             "tool_name": "stage_cohort_chasers",
             "tier": ToolTier.TIER_C_EXTERNAL_DRAFT,
             "low_risk": False,
-            "title": f"Stage {milestone} Chasers ({slug})",
+            "title": f"Prepare {milestone} reminders ({slug})",
             "fields": {"sanctuary_slug": slug, "milestone": milestone},
         }
 
@@ -2819,7 +2824,7 @@ def _parse_single_clause(
             "tool_name": "promote_waitlist_guest",
             "tier": ToolTier.TIER_B_CRM_WRITE,
             "low_risk": False,
-            "title": f"Promote Waitlist ({fields.get('client_name') or fields['sanctuary_slug']})",
+            "title": f"Move from waitlist ({fields.get('client_name') or fields['sanctuary_slug']})",
             "fields": fields,
         }
 
@@ -2843,7 +2848,7 @@ def _parse_single_clause(
                 fields["guest_b"] = gb["client"].full_name
                 if gb["trip"]:
                     fields["secondary_trip_id"] = gb["trip"].id
-        return {"tool_name": "pair_roommates", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": "Pair Solo Roommates", "fields": fields}
+        return {"tool_name": "pair_roommates", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": "Pair two guests in one room", "fields": fields}
 
     if any(k in lo for k in ["roommate match", "solo roommate", "find roommate", "seeking roommate", "who wants a roommate"]):
         if not slug:
@@ -2865,7 +2870,7 @@ def _parse_single_clause(
             cl,
             re.IGNORECASE,
         )
-        c_title = title_m.group(1).strip() if title_m else (slug.replace("-", " ").title() if slug else "New Sanctuary Cohort")
+        c_title = title_m.group(1).strip() if title_m else (slug.replace("-", " ").title() if slug else "New retreat")
         is_create = bool(re.search(r"\b(create|add|new)\b", lo))
         c_slug = re.sub(r"[^a-z0-9]+", "-", c_title.lower()).strip("-") if (is_create and title_m) else (slug or re.sub(r"[^a-z0-9]+", "-", c_title.lower()).strip("-"))
         fields = {
@@ -2877,7 +2882,7 @@ def _parse_single_clause(
         }
         if is_create and not dates:
             return _ask_for(f"What are the dates of {c_title}? Repeat the request with them, such as 2027-04-10 to 2027-04-15.")
-        return {"tool_name": "upsert_cohort", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": f"Upsert Cohort: {c_title}", "fields": fields}
+        return {"tool_name": "upsert_cohort", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": f"Add or change a retreat: {c_title}", "fields": fields}
 
     # 7. Bulk Trip Ops
     if "bulk" in lo or "everyone in" in lo or "all guests in" in lo or ("broadcast" in lo and any(k in lo for k in ["group", "cohort", "all", "bulk", "stage"])):
@@ -2892,7 +2897,7 @@ def _parse_single_clause(
                 "tool_name": "bulk_trip_action",
                 "tier": ToolTier.TIER_C_EXTERNAL_DRAFT,
                 "low_risk": False,
-                "title": f"Stage Group Broadcast ({slug})",
+                "title": f"Write to everyone on {slug}",
                 "fields": {"action": "stage_broadcast", "sanctuary_slug": slug, "message": message},
             }
         host = _extract_host(cl)
@@ -2962,7 +2967,7 @@ def _parse_single_clause(
             "tool_name": "query_advisor_tasks",
             "tier": ToolTier.TIER_A_READ_NAV,
             "low_risk": True,
-            "title": "Query Advisor Tasks",
+            "title": "Show tasks",
             "fields": {"status": "OPEN", "assigned_to": _extract_host(cl), "overdue_only": "overdue" in lo},
         }
 
@@ -3136,16 +3141,16 @@ def _parse_single_clause(
             else:
                 fields["subject"] = f"KAI Wellness Retreats — {advisor_msg[:72].strip()}"
                 fields["body"] = (
-                    f"Warmly {guest_first},\n\n"
-                    f"Reaching out from Kareena & Armaan at KAI Wellness Retreats regarding {advisor_msg}.\n\n"
-                    f"Please reply directly to this note if you need anything at all.\n\n"
-                    f"With warmth,\nKAI Concierge Desk"
+                    f"Dear {guest_first},\n\n"
+                    f"I am writing about {advisor_msg}.\n\n"
+                    "Reply to this message if you need anything.\n\n"
+                    "Warm regards,\nThe KAI team"
                 )
         return {
             "tool_name": "stage_guest_communication",
             "tier": ToolTier.TIER_C_EXTERNAL_DRAFT,
             "low_risk": False,
-            "title": f"Stage {channel.title()} Draft" + (f" — {g['client'].full_name}" if g["status"] == "matched" else ""),
+            "title": f"Write {channel} draft" + (f" — {g['client'].full_name}" if g["status"] == "matched" else ""),
             "fields": fields,
         }
 
@@ -3449,7 +3454,7 @@ def execute_action_chain(
         **({"error": " ".join(errors)} if errors else {}),
         "entity_type": results[-1].get("entity_type") if results else "crm",
         "record_id": results[-1].get("record_id") if results else None,
-        "title": f"Executed {len(results)} Actions" if len(results) > 1 else (results[0].get("title") if results else "Executed Action"),
+        "title": f"{len(results)} changes made" if len(results) > 1 else (results[0].get("title") if results else "Done"),
         "summary": "\n".join(summaries) if summaries else "Actions completed.",
         "step_results": results,
         "changes": results[0].get("changes") if len(results) == 1 else combined_changes,

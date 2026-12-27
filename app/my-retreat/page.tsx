@@ -248,6 +248,25 @@ function useSolfeggioPlayer() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [frequency, setFrequency] = useState<432 | 528>(432);
 
+  // Fades out what is playing now. A tone started meanwhile has its own context and keeps playing.
+  const stop = useCallback(() => {
+    const ctx = audioCtxRef.current;
+    const gain = gainRef.current;
+    const oscillators = oscillatorsRef.current;
+    audioCtxRef.current = null;
+    gainRef.current = null;
+    oscillatorsRef.current = [];
+    setIsPlaying(false);
+    if (!ctx || !gain) return;
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.0);
+    setTimeout(() => {
+      oscillators.forEach((o) => {
+        try { o.stop(); o.disconnect(); } catch { /* already stopped */ }
+      });
+      if (ctx.state !== "closed") void ctx.close();
+    }, 1100);
+  }, []);
+
   const start = useCallback((freq: 432 | 528) => {
     stop();
     const ctx = new AudioContext();
@@ -269,24 +288,7 @@ function useSolfeggioPlayer() {
     });
     setFrequency(freq);
     setIsPlaying(true);
-  }, []);
-
-  const stop = useCallback(() => {
-    if (gainRef.current && audioCtxRef.current) {
-      const ctx = audioCtxRef.current;
-      gainRef.current.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.0);
-      setTimeout(() => {
-        oscillatorsRef.current.forEach((o) => {
-          try { o.stop(); o.disconnect(); } catch { /* noop */ }
-        });
-        oscillatorsRef.current = [];
-        if (audioCtxRef.current?.state !== "closed") audioCtxRef.current?.close();
-        setIsPlaying(false);
-      }, 1100);
-    } else {
-      setIsPlaying(false);
-    }
-  }, []);
+  }, [stop]);
 
   return { isPlaying, frequency, start, stop };
 }

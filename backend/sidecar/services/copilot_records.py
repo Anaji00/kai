@@ -8,6 +8,7 @@ once an operator approves it. And nothing is made up: a missing name, email, pri
 
 import re
 import uuid
+from zoneinfo import ZoneInfo
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -43,6 +44,7 @@ from backend.sidecar.services.copilot_toolkit import (
     resolve_cohort_slug,
 )
 from backend.sidecar.services.cohort_capacity import holds_place, lock_cohort, refresh_spots, require_place
+from backend.sidecar.services.calendar_service import as_utc
 from backend.sidecar.services.companions import unlink_companion
 from backend.sidecar.services.crm_ledger import (
     FROZEN_TRIP_STATUSES,
@@ -57,6 +59,7 @@ from backend.sidecar.services.crm_ledger import (
     refresh_trip_balance,
     set_trip_total,
 )
+from backend.sidecar.services.guest_profile import OFFICE_TIMEZONE
 from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
 from backend.sidecar.services.reviews_service import analyze_somatic_sentiment
 from backend.sidecar.services.task_templates import remove_from_trip
@@ -345,7 +348,7 @@ def correct_paid_total(trip: Any, client: Any, raw: Any, db: Session, admin: Adm
     change = round(paid - recorded, 2)
     if change:
         history = ledger_history(trip)
-        history.append(ledger_line(change, "Roster Balance Adjustment", admin.full_name))
+        history.append(ledger_line(change, "Balance adjustment", admin.full_name))
         trip.payment_history = history
         refresh_trip_balance(trip)
         refresh_client_totals(db, client)
@@ -578,7 +581,7 @@ def split_booking(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
         db.flush()
 
     title = re.sub(r"\s*\(50%\s*Split[^)]*\)", "", trip.title or "Retreat Package", flags=re.IGNORECASE).strip()
-    trip.title = f"{title} (50% Split Folio A)"
+    trip.title = f"{title} (50% Split, first guest)"
     set_trip_total(trip, share_a)
     if not theirs:
         theirs = CRMTrip(
@@ -588,7 +591,7 @@ def split_booking(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
             client_name=companion.full_name,
             client_email=companion.email,
             sanctuary_slug=trip.sanctuary_slug,
-            title=f"{title} (50% Split Folio B)",
+            title=f"{title} (50% Split, second guest)",
             dates=trip.dates,
             status="CONFIRMED" if trip.status in ("DEPOSIT_PAID", "CONFIRMED", "IN_PROGRESS") else "PROPOSED_ITINERARY",
             room_tier=trip.room_tier,
@@ -637,7 +640,7 @@ def batch_update(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
         return {
             **_failure(
                 "Nothing was changed. Payments and signed waivers are recorded only for guests you select: "
-                "tick them in the Roster, then run the action."
+                "tick them in the guest list, then run the action."
             ),
             "changes": {"updated_records": 0},
         }
@@ -836,6 +839,8 @@ def schedule_call(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
         return error
     try:
         start = datetime.fromisoformat(str(fields["start_time"]).replace("Z", "+00:00"))
+        office = ZoneInfo(OFFICE_TIMEZONE)
+        start = start.astimezone(office) if start.tzinfo else start.replace(tzinfo=office)  # typed in Houston
         minutes = int(fields.get("duration_minutes") or 20)
     except ValueError:
         return _failure("That date and time could not be read. Nothing was added.")
@@ -848,8 +853,8 @@ def schedule_call(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
         title=title,
         sanctuary_slug=resolve_cohort_slug(str(fields.get("sanctuary_slug") or ""), db=db),
         category=str(fields.get("category") or "CONSULTATION"),
-        start_time=start,
-        end_time=start + timedelta(minutes=minutes),
+        start_time=as_utc(start),
+        end_time=as_utc(start) + timedelta(minutes=minutes),
         guest_name=guest,
         location=str(fields.get("location") or "") or None,
         notes=str(fields.get("notes") or "") or None,
@@ -857,7 +862,7 @@ def schedule_call(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
     db.add(event)
     _audit_copilot(db, admin, "COPILOT_SCHEDULE_EVENT", "calendar_events", event.id, {"title": title, "start_time": start.isoformat()})
     db.commit()
-    return _done("CalendarEvent", event.id, f"Scheduled: {title}", f"Added “{title}” on {start:%B %d, %Y at %I:%M %p}.", {"event": title, "start_time": start.isoformat()})
+    return _done("CalendarEvent", event.id, f"Scheduled: {title}", f"Added “{title}” on {start:%B %d, %Y at %I:%M %p} Houston time.", {"event": title, "start_time": start.isoformat()})
 
 
 _ACTIONS: Dict[str, Callable[[Fields, Session, AdminPrincipal], Result]] = {

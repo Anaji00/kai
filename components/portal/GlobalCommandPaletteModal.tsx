@@ -120,7 +120,7 @@ export default function GlobalCommandPaletteModal({
       {
         id: "screen-inquiries",
         title: "Guest Inquiries",
-        subtitle: "Review incoming retreat inquiries, guest preferences & medical notes",
+        subtitle: "New requests, preferences and health notes",
         href: "/portal",
         icon: Users,
         badge: "Inquiries",
@@ -128,7 +128,7 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "screen-spreadsheet",
-        title: "Attendee Spreadsheet Board",
+        title: "Guest table",
         subtitle: "Monday.com-style live grid: rooms, suites, nights, payments & flight tracking",
         href: "/portal/crm?tab=spreadsheet",
         icon: Database,
@@ -137,7 +137,7 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "screen-drafts",
-        title: "Action Review Queue",
+        title: "Messages to approve",
         subtitle: pendingDraftsCount > 0 ? `${pendingDraftsCount} pending messages waiting for your review` : "Review drafts before sending — nothing goes out without your approval",
         href: "/portal/drafts",
         icon: Send,
@@ -147,7 +147,7 @@ export default function GlobalCommandPaletteModal({
       {
         id: "screen-crm",
         title: "Travel CRM Overview",
-        subtitle: "Sanctuary client dossiers, booked itineraries & credit card authorizations",
+        subtitle: "Guests, bookings, itineraries and payments",
         href: "/portal/crm",
         icon: Database,
         badge: "Clients & Trips",
@@ -155,8 +155,8 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "screen-calendar",
-        title: "Retreat & Alignment Calendar",
-        subtitle: "Live feed of upcoming sanctuary dates, 12-14 limits & consultation calls",
+        title: "Calendar",
+        subtitle: "Retreat dates, calls and flight arrivals",
         href: "/portal/calendar",
         icon: Calendar,
         badge: "Live Feed",
@@ -165,7 +165,7 @@ export default function GlobalCommandPaletteModal({
       {
         id: "screen-travel-logistics",
         title: "Travel Logistics & Flight Radar",
-        subtitle: "Cirium flight tracker, tarmac chauffeurs, scenic routes & microclimates",
+        subtitle: "Flights, transfers, routes and weather",
         href: "/portal/travel-logistics",
         icon: Compass,
         badge: "Routes & Guides",
@@ -174,7 +174,7 @@ export default function GlobalCommandPaletteModal({
       {
         id: "screen-vendors",
         title: "Vendors & Preferred Suppliers",
-        subtitle: "Wholesale commissions, private chauffeurs, organic caterers & emergency contacts",
+        subtitle: "Hotels, drivers, caterers and emergency contacts",
         href: "/portal/vendors",
         icon: Briefcase,
         badge: "Directory",
@@ -182,8 +182,8 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "screen-leads",
-        title: "Partner Wellness Studios",
-        subtitle: "Reformer pilates studios, functional medicine clinics & referral syndicates",
+        title: "Partner studios",
+        subtitle: "Studios and clinics that refer guests to us",
         href: "/portal/leads",
         icon: Sparkles,
         badge: "Referrals",
@@ -191,8 +191,8 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "screen-campaigns",
-        title: "Concierge SMS Broadcasts",
-        subtitle: "Pre-arrival dispatches, packing updates & group announcements",
+        title: "Group texts",
+        subtitle: "Arrival notes, packing updates and news for a group",
         href: "/portal/campaigns",
         icon: Send,
         badge: "SMS",
@@ -200,20 +200,20 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "screen-reconciliation",
-        title: "Guest List Check (Manifest)",
+        title: "Guest list check",
         subtitle: "Compare registered website guests against confirmed CRM files",
         href: "/portal/reconciliation",
         icon: Scale,
-        badge: "Manifest",
+        badge: "Guest list",
         keywords: ["reconciliation", "manifest", "guest list", "check", "audit", "comparison"],
       },
       {
         id: "screen-emails",
-        title: "Concierge Inbox",
-        subtitle: "Inbound guest questions, WhatsApp notes & concierge threads",
+        title: "Emails",
+        subtitle: "Questions from guests and suppliers",
         href: "/portal/emails",
         icon: Mail,
-        badge: "Inbound",
+        badge: "Inbox",
         keywords: ["emails", "inbox", "inbound", "messages", "whatsapp", "threads", "concierge"],
       },
       {
@@ -449,7 +449,7 @@ export default function GlobalCommandPaletteModal({
       });
     });
 
-    // 4. Broad Business AI Copilot Prompts (The 5 Pillars)
+    // 4. Broad Business Assistant Prompts (The 5 Pillars)
     const copilotPrompts: Array<{
       id: string;
       title: string;
@@ -463,36 +463,36 @@ export default function GlobalCommandPaletteModal({
     }> = [
       {
         id: "ai-finance-buyout",
-        title: "Calculate Villa Buyout Split Folio (14 Guests)",
-        subtitle: "Compute individual suite share, 30% deposit hold & 70% balance due 60 days before",
+        title: "Split a villa price between 14 guests",
+        subtitle: "Each guest's share, the 30% deposit and the 70% balance",
         mode: "executive_finance",
         icon: DollarSign,
         badge: "Finance",
         badgeColor: "bg-emerald-700 text-white",
         keywords: ["finance", "buyout", "split", "deposit", "balance", "pricing", "margin", "folio"],
-        query: "Calculate full villa buyout split folio for 14 guests at Nosara Sacred Canopy with 30% deposit and 70% balance terms.",
+        query: "Split the price of a full villa in Nosara between 14 guests, with a 30% deposit and a 70% balance.",
       },
       {
         id: "ai-logistics-radar",
-        title: "Cluster Delayed Arrivals into Chauffeur Waves (<=35m Wait)",
+        title: "Group late arrivals into shared transfers",
         subtitle: "Optimize airport Escalade & Sprinter pairings based on live flight radar",
         mode: "travel_logistics",
         icon: Plane,
         badge: "Radar",
         badgeColor: "bg-sky-700 text-white",
         keywords: ["flights", "radar", "chauffeur", "waves", "escalade", "transit", "delays", "logistics"],
-        query: "Cluster delayed PVR arrivals into Escalade/Sprinter waves (<=35m wait) with WhatsApp chauffeur run-sheet.",
+        query: "Group the late arrivals into shared transfers so nobody waits more than 35 minutes, and write the list for the drivers.",
       },
       {
         id: "ai-b2b-syndicate",
-        title: "Draft 15% Studio Referral Agreement",
+        title: "Write a 15% referral agreement for a studio",
         subtitle: "Formulate partnership terms for high-end reformer pilates & functional clinics",
         mode: "b2b_sales",
         icon: Sparkles,
         badge: "B2B Sales",
         badgeColor: "bg-amber-700 text-white",
         keywords: ["b2b", "sales", "syndicate", "commission", "pilates", "referral", "partnership"],
-        query: "Draft B2B partnership proposal for luxury Manhattan reformer pilates studio with 15% syndicate referral commissions.",
+        query: "Write a partnership proposal for a pilates studio with a 15% referral commission.",
       },
       {
         id: "ai-chef-dietary",
@@ -508,24 +508,24 @@ export default function GlobalCommandPaletteModal({
       {
         id: "ai-clinical-triage",
         title: "Check Guest Health & Activity Safety Notes",
-        subtitle: "Review guest health notes for cold plunge, breathwork & excursion comfort",
+        subtitle: "See which guests need an activity changed",
         mode: "clinical_safety",
         icon: HeartPulse,
-        badge: "Nurse Care",
+        badge: "Health",
         badgeColor: "bg-rose-700 text-white",
         keywords: ["clinical", "health", "cold plunge", "breathwork", "safety", "nurse"],
         query: "Review guest health notes and list any activity adjustments needed for cold plunge or breathwork.",
       },
       {
         id: "ai-ops-capacity",
-        title: "Audit Intimate Retreat Capacity (12-14 Cap)",
+        title: "Check how full each retreat is",
         subtitle: "Check booked vs available spots across Nosara, Amalfi, Bali & Riviera Maya",
         mode: "studio_ops",
         icon: Users,
         badge: "Ops",
         badgeColor: "bg-purple-700 text-white",
         keywords: ["capacity", "cohort", "groups", "limit", "spots", "availability", "sanctuaries"],
-        query: "What is the status of our upcoming 12–14 guest retreat groups across all 4 sanctuaries?",
+        query: "How many places are taken and open on each retreat?",
       },
     ];
 
@@ -673,7 +673,7 @@ export default function GlobalCommandPaletteModal({
               { id: "screens", label: "Screens" },
               { id: "guests", label: "Guests & Flights" },
               { id: "actions", label: "Quick Actions" },
-              { id: "copilot", label: "AI Copilot" },
+              { id: "copilot", label: "Assistant" },
             ] as const
           ).map((t) => {
             const isActive = category === t.id;
@@ -795,7 +795,7 @@ export default function GlobalCommandPaletteModal({
           <div className="flex items-center gap-2">
             <span>Universal Search</span>
             <span className="text-[#C07D63] font-semibold">&middot;</span>
-            <span className="font-semibold text-[#2D3E35]">KAI Staff Studio</span>
+            <span className="font-semibold text-[#2D3E35]">KAI staff portal</span>
           </div>
         </div>
       </div>

@@ -75,7 +75,7 @@ def update_staged_lead(
     """Operator customizes outreach thesis or contact details before outreach."""
     lead = db.query(StagedLead).filter(StagedLead.id == lead_id).first()
     if not lead:
-        raise HTTPException(status_code=404, detail="Staged lead not found")
+        raise HTTPException(status_code=404, detail="Partner not found")
 
     if payload.status is not None:
         st = payload.status.strip().upper()
@@ -116,7 +116,7 @@ def approve_staged_lead(
     """
     lead = db.query(StagedLead).filter(StagedLead.id == lead_id).first()
     if not lead:
-        raise HTTPException(status_code=404, detail="Staged lead not found")
+        raise HTTPException(status_code=404, detail="Partner not found")
 
     lead.status = "APPROVED"
     lead.reviewed_by = payload.operator_name
@@ -139,7 +139,7 @@ def send_lead_email(
     """
     lead = db.query(StagedLead).filter(StagedLead.id == lead_id).first()
     if not lead:
-        raise HTTPException(status_code=404, detail="Staged lead not found")
+        raise HTTPException(status_code=404, detail="Partner not found")
         
     if not lead.email:
         raise HTTPException(status_code=400, detail="Lead has no email address")

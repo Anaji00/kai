@@ -276,10 +276,10 @@ def _sms_for_draft(db: Session, draft: ActionDraft) -> Optional[SmsDispatch]:
 
 
 def _edited_sms_body(draft: ActionDraft, sms: SmsDispatch) -> str:
-    """The draft shows "... staged for Name (phone): text". Only the text goes to the guest."""
+    """The draft shows "Text to Name (phone): text", older ones "... staged for Name (phone): text". Only the text goes to the guest."""
     content = (draft.content or "").strip()
     intro, found, body = content.partition(f"({sms.recipient_phone}): ")
-    return (body if found and " staged for " in intro else content).strip() or sms.message_body
+    return (body if found and (intro.startswith("Text to ") or " staged for " in intro) else content).strip() or sms.message_body
 
 
 def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str = "Kareena Islam") -> Dict[str, Any]:
@@ -380,7 +380,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
     # 2. Email Dispatches (Resend primary with automatic SMTP fallback)
     elif draft.type in EMAIL_DRAFT_TYPES:
         dispatch_results["channel"] = "RESEND_SMTP_EMAIL"
-        subject = GUEST_LETTER_SUBJECTS.get(draft.type) or f"KAI Sanctuary - {draft.type.replace('_', ' ').title()}"
+        subject = GUEST_LETTER_SUBJECTS.get(draft.type) or f"KAI Wellness Retreats: {draft.type.replace('_', ' ').title()}"
         body = (draft.content or "").strip()
         first_line, _, rest = body.partition("\n")
         if first_line.lower().startswith("subject:"):
@@ -431,7 +431,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
                 subject=subject,
                 text_body=body,
                 from_email=settings.RESEND_CONCIERGE_FROM_EMAIL,
-                display_name="KAI Concierge Desk",
+                display_name="KAI Wellness Retreats",
                 force_live=True,
                 reply_to=settings.RESEND_REPLY_TO_EMAIL,
                 idempotency_key=f"draft-{draft.id}",
@@ -485,7 +485,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
             db.flush()
             db.refresh(intake, with_for_update=True)  # someone may be committing it from the intake page right now
             if intake.status == "CONFIRMED_IN_CRM" and intake.crm_trip_id and intake.crm_contact_id:
-                dispatch_results["action_taken"] = f"Intake for {intake.client_name} was already committed to Sanctuary CRM (idempotent)"
+                dispatch_results["action_taken"] = f"Intake for {intake.client_name} is already in the CRM"
                 existing_contact = db.query(CRMClient).filter(CRMClient.crm_contact_id == intake.crm_contact_id).first()
                 existing_tags = existing_contact.tags if existing_contact and isinstance(existing_contact.tags, list) else []
                 dispatch_results["details"] = {
@@ -513,7 +513,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
                 intake.crm_contact_id = crm_res.get("crm_contact_id")
                 intake.synced_at = datetime.now(timezone.utc)
                 db.flush()
-                dispatch_results["action_taken"] = f"Committed intake for {intake.client_name} to Sanctuary CRM"
+                dispatch_results["action_taken"] = f"Added {intake.client_name} to the CRM"
                 dispatch_results["details"] = crm_res
         else:
             raise RuntimeError(f"No booking or inquiry is on file for {draft.guest_name}, so nothing was added to the CRM.")
@@ -572,7 +572,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
         if lead:
             lead.status = "AGREEMENT_STAGED"
             db.flush()
-        dispatch_results["action_taken"] = f"Staged B2B Partnership Agreement for {draft.guest_name}"
+        dispatch_results["action_taken"] = f"Marked the partner request as approved for {draft.guest_name}"
         dispatch_results["details"] = {
             "partner": draft.guest_name,
             "pipeline_status": "AGREEMENT_STAGED",
@@ -593,7 +593,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
             diff.status = "RESOLVED"
             diff.reconciliation_notes = f"Approved and reconciled by {operator_name} via Action Draft #{draft.id}"
         db.flush()
-        dispatch_results["action_taken"] = f"Resolved {len(diffs)} manifest diff records in staged_voucher_diffs"
+        dispatch_results["action_taken"] = f"Marked {len(diffs)} guest list differences as resolved"
         dispatch_results["details"] = {"diffs_resolved": len(diffs), "status": "RESOLVED"}
 
     # 7. Clinical Document Reviews
@@ -640,13 +640,13 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
             wellness["last_dietary_refinement_approved"] = datetime.now(timezone.utc).isoformat()
             intake.wellness_profile = wellness
             db.flush()
-        dispatch_results["action_taken"] = f"Updated culinary profile & briefed executive chef for {draft.guest_name}"
+        dispatch_results["action_taken"] = f"Updated the food preferences of {draft.guest_name}"
         dispatch_results["details"] = {"guest_name": draft.guest_name, "chef_briefed": True, "authorized_by": operator_name}
 
     # 11. VIP Concierge Direct Ping
     elif draft.type == "concierge_guest_ping":
         dispatch_results["channel"] = "VIP_CONCIERGE_DIRECT_ACTION"
-        dispatch_results["action_taken"] = f"Assigned concierge response for {draft.guest_name}"
+        dispatch_results["action_taken"] = f"Marked as handled for {draft.guest_name}"
         dispatch_results["details"] = {"guest_name": draft.guest_name, "authorized_by": operator_name, "status": "ASSIGNED"}
 
     else:
@@ -860,7 +860,7 @@ def _approve_and_dispatch(db: Session, draft: ActionDraft, operator: AdminPrinci
         draft.reviewed_at = datetime.now(timezone.utc)
         record_audit(db, operator, "draft.dispatch_failed", "action_draft", draft.id, {"error": str(e)[:500]}, commit=False)
         db.commit()
-        raise HTTPException(status_code=502, detail=f"Downstream dispatch failed: {str(e)}")
+        raise HTTPException(status_code=502, detail=f"Sending failed: {str(e)}")
     response = dict(dispatch_result) if isinstance(dispatch_result, dict) else {"details": dispatch_result}
     response.update({
         "status": draft.status,
@@ -1003,7 +1003,7 @@ def batch_approve_drafts(
         "operator_name": operator_name,
         "results": approved_results,
         "failures": failed_results,
-        "safety_notice": "Elevated clinical contraindications require explicit individual review and are protected from blanket routine approvals."
+        "safety_notice": "Health questions need to be read one by one, so they are never approved in a batch."
     }
 
 
@@ -1021,7 +1021,7 @@ def dispatch_drafts_whatsapp_digest(
 
     return {
         "status": "success",
-        "message": f"WhatsApp concierge digest generated for {settings.OPERATOR_NOTIFICATION_PHONE}",
+        "message": f"WhatsApp summary prepared for {settings.OPERATOR_NOTIFICATION_PHONE}",
         "pending_count": len(pending_drafts),
         "recipient": settings.OPERATOR_NOTIFICATION_PHONE,
         "digest_payload": digest_payload
@@ -1057,7 +1057,7 @@ def approve_and_dispatch_draft(
 
     return {
         "status": "approved",
-        "message": f"Action draft #{draft.id} approved and dispatched successfully.",
+        "message": f"Approved and done.",
         "draft_id": draft.id,
         "draft_type": draft.type,
         "guest_name": draft.guest_name,
@@ -1076,7 +1076,7 @@ def discard_draft(
 ):
     draft = _load_for_change(db, draft_id)
     if draft.status in ("approved", "sent") or draft.provider_message_id:
-        raise HTTPException(status_code=409, detail="Approved drafts have already been dispatched and cannot be discarded.")
+        raise HTTPException(status_code=409, detail="This was already sent, so it cannot be discarded.")
 
     draft.status = "discarded"
     draft.reviewed_by_operator_id = operator.id
@@ -1101,7 +1101,7 @@ def update_draft(
     draft = _load_for_change(db, draft_id)
 
     if draft.status in ("approved", "sent") or draft.provider_message_id:
-        raise HTTPException(status_code=409, detail="Approved drafts are already dispatched and cannot be edited.")
+        raise HTTPException(status_code=409, detail="This was already sent, so it cannot be edited.")
 
     allowed_patch_statuses = {"pending_review", "approved", "discarded", "SCHEDULED"}
     if payload.status not in allowed_patch_statuses:

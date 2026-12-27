@@ -184,7 +184,7 @@ class SmsAuthorizeRequest(BaseModel):
 
 class SmsBroadcastCampaignRequest(BaseModel):
     campaign_name: str
-    target_segment: str  # "waitlist_nosara", "alumni_circle", "pre_departure_cohort"
+    target_segment: str  # "CONFIRMED", "WAITLIST", "PAST", "VIP" or "ALL"
     sanctuary_slug: Optional[str] = None
     message_body: str
     operator_name: str = "Kareena Islam"

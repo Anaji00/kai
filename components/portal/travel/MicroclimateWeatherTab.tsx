@@ -46,6 +46,14 @@ const PRESET_DATE_WINDOWS: Array<{
   badge: string;
 }> = [
     {
+      slug: "cozumel",
+      label: "Cozumel, Mexico",
+      datesLabel: "Apr 1 – Apr 5, 2027",
+      startMd: "04-01",
+      endMd: "04-05",
+      badge: "Next retreat",
+    },
+    {
       slug: "puerto-vallarta",
       label: "Puerto Vallarta (Marival Harmony / Armony)",
       datesLabel: "Mid-October (dates to be confirmed)",
@@ -86,6 +94,9 @@ const PRESET_DATE_WINDOWS: Array<{
       badge: "Coming Soon",
     },
   ];
+
+// The words weather_service and sidecar-api use when no live reading was loaded.
+const WEATHER_NOT_LIVE = /live weather not loaded/i;
 
 export default function MicroclimateWeatherTab({
   sanctuarySlug,
@@ -188,14 +199,14 @@ export default function MicroclimateWeatherTab({
     if (!wp) return;
     const lines = [
       `KAI WELLNESS RETREATS — WEATHER & PACKING GUIDE`,
-      `Sanctuary: ${matchedRetreat.destination} (${matchedRetreat.locationDetails})`,
-      `Target Dates: ${wp.targetWindow}`,
-      `Climate: ${wp.climateClassification} | Avg High ${wp.avgHighF}°F (${wp.avgHighC}°C) / Low ${wp.avgLowF}°F (${wp.avgLowC}°C) | Ocean ${wp.oceanTempF}°F`,
+      `Retreat: ${matchedRetreat.destination} (${matchedRetreat.locationDetails})`,
+      `Dates: ${wp.targetWindow}`,
+      `Average high ${wp.avgHighF}°F (${wp.avgHighC}°C) / Low ${wp.avgLowF}°F (${wp.avgLowC}°C) | Sea ${wp.oceanTempF}°F`,
       ``,
-      `WHAT TO WEAR BY DAILY RHYTHM:`,
-      `• Morning Practice: ${wp.whatToWear.morningPractice}`,
-      `• Daytime Excursion: ${wp.whatToWear.daytimeExcursion}`,
-      `• Evening Sound Bath & Dining: ${wp.whatToWear.eveningDining}`,
+      `WHAT TO WEAR:`,
+      `• Morning yoga: ${wp.whatToWear.morningPractice}`,
+      `• Outings: ${wp.whatToWear.daytimeExcursion}`,
+      `• Evenings: ${wp.whatToWear.eveningDining}`,
       ``,
       `WHAT TO PACK CHECKLIST:`,
       ...allPackingItems.map((i) => `[${checkedItems[i] ? "x" : " "}] ${i}`),
@@ -205,7 +216,7 @@ export default function MicroclimateWeatherTab({
     setTimeout(() => setCopiedPacking(false), 2500);
   };
 
-  // Interactive Time-of-Day Simulator Data
+  // Weather and clothes by time of day
   const baseHighC = historical?.climatology_30yr.avg_high_c ?? wp?.avgHighC ?? 27.2;
   const baseLowC = historical?.climatology_30yr.avg_low_c ?? wp?.avgLowC ?? 18.9;
   const baseHumidity = historical?.climatology_30yr.avg_humidity ?? weather?.humidity ?? 64;
@@ -223,59 +234,61 @@ export default function MicroclimateWeatherTab({
     }
   > = {
     morning: {
-      label: "Morning Prana & Mobility",
+      label: "Morning yoga and movement",
       timeRange: "6:30 AM – 9:30 AM",
       tempC: Math.round((baseLowC + 2.2) * 10) / 10,
       humidity: baseHumidity + 6,
       uv: "Low–Moderate (UV 2–4)",
-      breeze: "Crisp Sierra Madre & Coastal Dew Breeze (10 km/h)",
+      breeze: "Light wind (about 10 km/h)",
       whatToWear:
         wp?.whatToWear.morningPractice ||
-        "Breathable moisture-wicking yoga set with a light organic cotton wrap for dawn meditation.",
+        "Breathable moisture-wicking yoga set with a light organic cotton wrap for early mornings.",
       somaticNote:
-        "Kareena (BSN, RN): Cool morning marine air maximizes negative ion uptake during 4-7-8 vagal breathwork. Armaan (Ironman): Ideal low-thermal-stress window for coastal endurance runs or ocean mobility.",
+        "The coolest part of the day. Best for yoga outside, a run or a swim.",
     },
     midday: {
-      label: "Daytime Cultural & Coastal Excursion",
+      label: "Outings during the day",
       timeRange: "11:30 AM – 3:30 PM",
       tempC: baseHighC,
       humidity: baseHumidity,
-      uv: `High Radiance (UV ${wp?.uvIndex ?? "8"})`,
-      breeze: "Onshore Pacific Trade Breeze (16 km/h)",
+      uv: `High (UV ${wp?.uvIndex ?? "8"})`,
+      breeze: "Sea breeze (about 16 km/h)",
       whatToWear:
         wp?.whatToWear.daytimeExcursion ||
         "UPF 50+ linen overshirt, polarized sunglasses, reef-safe mineral swimwear, and woven walking sandals.",
       somaticNote:
-        "Kareena (BSN, RN): Peak sunshine hours support natural serotonin & circadian anchoring—pair outdoor boat or artisan walks with trace-mineral electrolyte hydration.",
+        "Strongest sun of the day. Bring water, a hat and sunscreen on outings.",
     },
     sunset: {
-      label: "Golden Hour 432Hz Sound Bath",
+      label: "Sunset sound bath",
       timeRange: "5:00 PM – 6:30 PM",
       tempC: Math.round((baseHighC - 2.8) * 10) / 10,
       humidity: baseHumidity + 2,
-      uv: "Gentle Golden Light (UV 1–2)",
-      breeze: "Calm Twilight Thermal Shift (11 km/h)",
+      uv: "Low (UV 1–2)",
+      breeze: "Cooler, light wind (11 km/h)",
       whatToWear:
-        "Relaxed linen lounge set with a soft cashmere or woven cotton shawl as your body cools during deep parasympathetic stillness.",
+        "Relaxed linen lounge set with a soft cashmere or woven cotton shawl for when it cools down.",
       somaticNote:
-        "Kareena (BSN, RN): Core body temperature naturally drops 0.5°C during 432Hz crystal bowl immersion—having a light wrap keeps muscles warm and vagal tone high.",
+        "You lie still for a while, so bring something warm.",
     },
     evening: {
-      label: "Starlight Farm-to-Table Dining",
+      label: "Dinner outside",
       timeRange: "7:30 PM – 10:00 PM",
       tempC: Math.round((baseLowC + 1.0) * 10) / 10,
       humidity: baseHumidity + 4,
-      uv: "Zero UV (Starlight Canopy)",
-      breeze: "Balmy Evening Ocean Air (9 km/h)",
+      uv: "None, after dark",
+      breeze: "Light wind (about 9 km/h)",
       whatToWear:
         wp?.whatToWear.eveningDining ||
-        "Elevated resort linen trousers or maxi dress with a light knit layer for open-air coastal dining.",
+        "Linen trousers or maxi dress with a light knit layer for open-air coastal dining.",
       somaticNote:
-        "Kareena & Armaan: Mild evening coastal temperatures (66°F–70°F) support deep, restorative delta-wave sleep without heavy air-conditioning.",
+        "It cools down after dark. A light layer is enough.",
     },
   };
 
   const activeSlot = dailySlots[selectedSlot];
+  // Years without measurements are filled in from averages, so they are not offered as past weather.
+  const measuredYears = historical?.historical_years.filter((y) => !y.estimated) ?? [];
   const activeYearRecord =
     selectedYear === "30YR"
       ? historical?.historical_years?.[0]
@@ -293,13 +306,11 @@ export default function MicroclimateWeatherTab({
                 <Sun className="w-4 h-4" />
               </span>
               <h2 className="font-serif text-lg font-bold text-[#2D3E35]">
-                Interactive Historical Weather Patterns, Live APIs &amp; Packing Intelligence
+                Typical weather and what to pack
               </h2>
             </div>
             <p className="text-xs text-[#5C6B5E] mt-1">
-              Powered by <strong className="text-[#2D3E35]">Open-Meteo Live Forecast API</strong>,{" "}
-              <strong className="text-[#2D3E35]">ERA5 Historical Archive API</strong>, and{" "}
-              <strong className="text-[#2D3E35]">30-Year NOAA/ECMWF Climatology</strong> for our exact retreat dates.
+              Usual weather for the retreat dates, from Open-Meteo and 30-year averages.
             </p>
           </div>
 
@@ -335,7 +346,7 @@ export default function MicroclimateWeatherTab({
               className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-[#2D3E35] bg-[#F2ECE4] hover:bg-[#EBE3D8] border border-[#E5DDD0] rounded-lg transition-all shadow-2xs"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-              <span>Sync Live APIs</span>
+              <span>Refresh</span>
             </button>
           </div>
         </div>
@@ -344,7 +355,7 @@ export default function MicroclimateWeatherTab({
         <div className="pt-2 border-t border-[#E5DDD0]">
           <div className="text-[11px] font-bold uppercase tracking-wider text-[#5C6B5E] mb-2 flex items-center gap-1.5">
             <Compass className="w-3.5 h-3.5 text-[#C07D63]" />
-            <span>1-Click Sanctuary &amp; Target Retreat Dates:</span>
+            <span>Retreat and dates:</span>
           </div>
           <div className="flex flex-wrap gap-2">
             {PRESET_DATE_WINDOWS.map((preset) => {
@@ -377,7 +388,7 @@ export default function MicroclimateWeatherTab({
                       className={`text-[10px] ${isSelected ? "text-[#FAF7F2]/80" : "text-[#5C6B5E]"
                         }`}
                     >
-                      Target Window: {preset.datesLabel}
+                      Dates: {preset.datesLabel}
                     </div>
                   </div>
                 </button>
@@ -391,9 +402,9 @@ export default function MicroclimateWeatherTab({
           <div className="flex items-center gap-2 text-xs text-[#2D3E35]">
             <Calendar className="w-4 h-4 text-[#C07D63] shrink-0" />
             <span>
-              <strong>Test Any Potential Retreat Dates:</strong> Enter a Month-Day window (e.g.{" "}
+              <strong>Check other dates:</strong> type a month and day (for example{" "}
               <code className="px-1 py-0.5 bg-white rounded border border-[#E5DDD0]">10-15</code> to{" "}
-              <code className="px-1 py-0.5 bg-white rounded border border-[#E5DDD0]">10-18</code>) to query 5-year historical ERA5 records:
+              <code className="px-1 py-0.5 bg-white rounded border border-[#E5DDD0]">10-18</code>) to see the usual weather and recent years:
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -425,18 +436,18 @@ export default function MicroclimateWeatherTab({
         </div>
       </div>
 
-      {/* 2. Live Conditions + 30-Year Historical Target Window Summary */}
+      {/* 2. Weather now and usual weather for the dates */}
       {weather && (
         <div className="p-6 rounded-2xl bg-gradient-to-br from-[#FAF7F2] via-white to-[#F2ECE4] border border-[#E5DDD0] shadow-sm space-y-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#E5DDD0] pb-5">
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold text-[#C07D63] uppercase tracking-wider">
-                  {matchedRetreat.destination} • {wp?.climateClassification || "Coastal Microclimate"}
+                  {matchedRetreat.destination}
                 </span>
                 <span className="text-[10px] font-semibold px-2.5 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-full flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                  <span>{historical?.data_source || weather.api_source || "Open-Meteo + NOAA Climatology"}</span>
+                  <span>{WEATHER_NOT_LIVE.test(weather.conditions) ? "Usual weather for the season" : "Weather from Open-Meteo"}</span>
                 </span>
               </div>
               <h3 className="font-serif text-2xl font-bold text-[#2D3E35] mt-1">
@@ -445,8 +456,8 @@ export default function MicroclimateWeatherTab({
               <div className="text-sm text-[#5C6B5E] mt-0.5 flex items-center space-x-2">
                 <CloudSun className="w-4 h-4 text-amber-600" />
                 <span>
-                  Current Conditions: {weather.conditions} • Target Retreat Window:{" "}
-                  <strong className="text-[#2D3E35]">{wp?.targetWindow}</strong>
+                  Now: {weather.conditions} • Retreat dates:{" "}
+                  <strong className="text-[#2D3E35]">{wp?.targetWindow || matchedRetreat.dates}</strong>
                 </span>
               </div>
             </div>
@@ -454,7 +465,7 @@ export default function MicroclimateWeatherTab({
             <div className="flex items-center gap-5">
               <div className="text-right">
                 <div className="text-[10px] uppercase tracking-wider font-bold text-[#5C6B5E]">
-                  Live Right Now
+                  {WEATHER_NOT_LIVE.test(weather.conditions) ? "Usual for the season" : "Right now"}
                 </div>
                 <div className="text-4xl font-serif font-bold text-[#2D3E35]">
                   {formatTemp(weather.current_temp_c)}
@@ -487,20 +498,20 @@ export default function MicroclimateWeatherTab({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] shadow-2xs">
               <div className="flex items-center justify-between text-[#5C6B5E]">
-                <span className="text-xs font-medium">Relative Humidity</span>
+                <span className="text-xs font-medium">Humidity</span>
                 <Droplets className="w-4 h-4 text-sky-600" />
               </div>
               <div className="mt-2 text-xl font-serif font-bold text-[#2D3E35]">
                 {baseHumidity}%
               </div>
               <div className="text-[11px] text-[#5C6B5E] mt-0.5">
-                Live: {weather.humidity}% • Dry-Season Comfort
+                Now: {weather.humidity}%
               </div>
             </div>
 
             <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] shadow-2xs">
               <div className="flex items-center justify-between text-[#5C6B5E]">
-                <span className="text-xs font-medium">Ocean Temperature</span>
+                <span className="text-xs font-medium">Sea temperature</span>
                 <Waves className="w-4 h-4 text-teal-600" />
               </div>
               <div className="mt-2 text-xl font-serif font-bold text-[#2D3E35]">
@@ -511,32 +522,32 @@ export default function MicroclimateWeatherTab({
                   : formatTemp(24.4)}
               </div>
               <div className="text-[11px] text-teal-800 font-medium mt-0.5">
-                Swimmable without wetsuit
+                Usual for these dates
               </div>
             </div>
 
             <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] shadow-2xs">
               <div className="flex items-center justify-between text-[#5C6B5E]">
-                <span className="text-xs font-medium">Sunshine &amp; UV Index</span>
+                <span className="text-xs font-medium">Sun strength (UV)</span>
                 <Sun className="w-4 h-4 text-amber-600" />
               </div>
               <div className="mt-2 text-xl font-serif font-bold text-[#2D3E35]">
                 UV {weather.uv_index}
               </div>
               <div className="text-[11px] text-amber-800 font-medium mt-0.5">
-                9+ hrs golden daily sun
+                6 and above needs sunscreen
               </div>
             </div>
 
             <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] shadow-2xs">
               <div className="flex items-center justify-between text-[#5C6B5E]">
-                <span className="text-xs font-medium">Coastal Breeze</span>
+                <span className="text-xs font-medium">Wind</span>
                 <Wind className="w-4 h-4 text-emerald-600" />
               </div>
               <div className="mt-2 text-xl font-serif font-bold text-[#2D3E35]">
                 {weather.wind_speed_kmh} <span className="text-xs font-normal">km/h</span>
               </div>
-              <div className="text-[11px] text-[#5C6B5E] mt-0.5">Gentle afternoon sea breeze</div>
+              <div className="text-[11px] text-[#5C6B5E] mt-0.5">Usually stronger in the afternoon</div>
             </div>
           </div>
 
@@ -546,11 +557,11 @@ export default function MicroclimateWeatherTab({
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#E5DDD0] pb-3">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[#C07D63]">
-                    Interactive Historical Weather Pattern Explorer ({historical.start_md} to{" "}
+                    Weather on these dates ({historical.start_md} to{" "}
                     {historical.end_md})
                   </span>
                   <h4 className="font-serif text-base font-bold text-[#2D3E35]">
-                    Compare Past 5 Years of Actual Observed Weather vs. 30-Year Climatology
+                    {measuredYears.length > 0 ? "Measured weather next to the usual average" : "Usual average (past years could not be loaded)"}
                   </h4>
                 </div>
 
@@ -564,9 +575,9 @@ export default function MicroclimateWeatherTab({
                         : "bg-[#FAF7F2] text-[#5C6B5E] hover:text-[#2D3E35] border border-[#E5DDD0]"
                       }`}
                   >
-                    30-Yr Baseline
+                    Usual
                   </button>
-                  {historical.historical_years.map((yr) => (
+                  {measuredYears.map((yr) => (
                     <button
                       key={yr.year}
                       type="button"
@@ -584,7 +595,7 @@ export default function MicroclimateWeatherTab({
 
               {/* Multi-Year Summary Comparison Bar */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                {historical.historical_years.map((yr) => {
+                {measuredYears.map((yr) => {
                   const isFocused = selectedYear === yr.year;
                   return (
                     <button
@@ -597,7 +608,7 @@ export default function MicroclimateWeatherTab({
                         }`}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-[#2D3E35]">{yr.year} Window</span>
+                        <span className="text-xs font-bold text-[#2D3E35]">{yr.year}</span>
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-800 font-semibold">
                           {yr.total_precip_mm === 0 ? "100% Dry" : `${yr.total_precip_mm}mm`}
                         </span>
@@ -608,7 +619,7 @@ export default function MicroclimateWeatherTab({
                           : `${yr.avg_high_c}° / ${yr.avg_low_c}°C`}
                       </div>
                       <div className="text-[10px] text-[#5C6B5E] mt-0.5">
-                        Avg Breeze: {yr.avg_wind_kmh} km/h
+                        Wind: {yr.avg_wind_kmh} km/h
                       </div>
                     </button>
                   );
@@ -620,11 +631,11 @@ export default function MicroclimateWeatherTab({
                 <div className="space-y-2.5 pt-2">
                   <div className="flex items-center justify-between text-xs text-[#5C6B5E]">
                     <span>
-                      Showing Day-by-Day Retreat Window Pattern (
+                      Day by day (
                       <strong className="text-[#2D3E35]">
                         {selectedYear === "30YR"
-                          ? `Typical 30-Year Daily Rhythm (${activeYearRecord.year} Reference)`
-                          : `${activeYearRecord.year} Historical Observations`}
+                          ? "usual weather, approximate"
+                          : `weather in ${activeYearRecord.year}`}
                       </strong>
                       ):
                     </span>
@@ -686,16 +697,16 @@ export default function MicroclimateWeatherTab({
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-2">
                   <div className="p-3.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] space-y-1">
                     <strong className="text-[#2D3E35] block">
-                      Climate Profile ({wp.climateClassification}):
+                      Usual weather:
                     </strong>
                     <p className="text-[#5C6B5E] leading-relaxed">{wp.climateSummary}</p>
                   </div>
                   <div className="p-3.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] space-y-1">
-                    <strong className="text-[#2D3E35] block">30-Year Regional Pattern:</strong>
+                    <strong className="text-[#2D3E35] block">What to expect:</strong>
                     <p className="text-[#5C6B5E] leading-relaxed">{wp.historicalPattern}</p>
                   </div>
                   <div className="p-3.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] space-y-1">
-                    <strong className="text-[#2D3E35] block">Weather Model Projection:</strong>
+                    <strong className="text-[#2D3E35] block">About these numbers:</strong>
                     <p className="text-[#5C6B5E] leading-relaxed">{wp.weatherModelNote}</p>
                   </div>
                 </div>
@@ -703,20 +714,20 @@ export default function MicroclimateWeatherTab({
             </div>
           )}
 
-          {/* 4. INTERACTIVE DAILY RHYTHM & "WHAT TO WEAR" SIMULATOR */}
+          {/* 4. What to wear by time of day */}
           <div className="p-5 rounded-2xl bg-white border border-[#E5DDD0] space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E5DDD0] pb-3">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#C07D63]">
-                  Interactive Time-of-Day Simulator
+                  By time of day
                 </span>
                 <h4 className="font-serif text-base font-bold text-[#2D3E35] flex items-center gap-2">
                   <Shirt className="w-4 h-4 text-[#C07D63]" />
-                  <span>Click a Time of Day to See Expected Weather &amp; What to Wear</span>
+                  <span>Pick a time to see the weather and what to wear</span>
                 </h4>
               </div>
               <span className="text-xs text-[#5C6B5E]">
-                Tailored for {matchedRetreat.destination}
+                For {matchedRetreat.destination}
               </span>
             </div>
 
@@ -758,14 +769,14 @@ export default function MicroclimateWeatherTab({
                 </div>
                 <div className="text-[#5C6B5E] space-y-1">
                   <p>
-                    <strong className="text-[#2D3E35]">Expected Temp:</strong>{" "}
+                    <strong className="text-[#2D3E35]">Temperature:</strong>{" "}
                     {formatTemp(activeSlot.tempC)} • Humidity: {activeSlot.humidity}%
                   </p>
                   <p>
-                    <strong className="text-[#2D3E35]">UV &amp; Light:</strong> {activeSlot.uv}
+                    <strong className="text-[#2D3E35]">Sun:</strong> {activeSlot.uv}
                   </p>
                   <p>
-                    <strong className="text-[#2D3E35]">Airflow:</strong> {activeSlot.breeze}
+                    <strong className="text-[#2D3E35]">Wind:</strong> {activeSlot.breeze}
                   </p>
                 </div>
               </div>
@@ -773,7 +784,7 @@ export default function MicroclimateWeatherTab({
               <div className="space-y-1.5">
                 <div className="font-bold text-[#2D3E35] flex items-center gap-1.5">
                   <Shirt className="w-4 h-4 text-[#C07D63]" />
-                  <span>What to Wear for This Window</span>
+                  <span>What to wear</span>
                 </div>
                 <p className="text-[#2D3E35] leading-relaxed bg-white p-3 rounded-lg border border-[#E5DDD0]">
                   {activeSlot.whatToWear}
@@ -783,7 +794,7 @@ export default function MicroclimateWeatherTab({
               <div className="space-y-1.5">
                 <div className="font-bold text-[#2D3E35] flex items-center gap-1.5">
                   <HeartPulse className="w-4 h-4 text-[#C07D63]" />
-                  <span>Founders Clinical &amp; Endurance Note</span>
+                  <span>Tip</span>
                 </div>
                 <p className="text-[#5C6B5E] leading-relaxed bg-white p-3 rounded-lg border border-[#E5DDD0]">
                   {activeSlot.somaticNote}
@@ -860,7 +871,7 @@ export default function MicroclimateWeatherTab({
                   type="text"
                   value={customPackInput}
                   onChange={(e) => setCustomPackInput(e.target.value)}
-                  placeholder="Add a custom packing item for this cohort or guest..."
+                  placeholder="Add something to pack"
                   className="flex-1 px-3 py-2 text-xs bg-[#FAF7F2] border border-[#E5DDD0] rounded-xl text-[#2D3E35]"
                 />
                 <button
@@ -874,18 +885,18 @@ export default function MicroclimateWeatherTab({
             </div>
           )}
 
-          {/* Restorative Somatic Windows */}
+          {/* Best times outdoors */}
           <div className="space-y-3 pt-1">
             <h4 className="font-serif text-sm font-bold text-[#2D3E35] flex items-center space-x-2">
               <ShieldCheck className="w-4 h-4 text-[#C07D63]" />
-              <span>Nurse-Guided Restorative Windows</span>
+              <span>Best times outdoors</span>
             </h4>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               <div className="p-4 rounded-xl bg-white border border-[#E5DDD0] space-y-1.5">
                 <div className="font-semibold text-[#2D3E35] flex items-center space-x-1.5">
                   <Clock className="w-3.5 h-3.5 text-sky-700" />
-                  <span>Optimal Prana Breathwork Window</span>
+                  <span>Morning yoga</span>
                 </div>
                 <p className="text-[#5C6B5E] leading-relaxed">
                   {weather.prana_breathwork_window}
@@ -895,7 +906,7 @@ export default function MicroclimateWeatherTab({
               <div className="p-4 rounded-xl bg-white border border-[#E5DDD0] space-y-1.5">
                 <div className="font-semibold text-[#2D3E35] flex items-center space-x-1.5">
                   <Clock className="w-3.5 h-3.5 text-amber-700" />
-                  <span>Twilight Sound Bath Window</span>
+                  <span>Sunset sound bath</span>
                 </div>
                 <p className="text-[#5C6B5E] leading-relaxed">
                   {weather.sunset_sound_bath_recommendation}
@@ -907,7 +918,7 @@ export default function MicroclimateWeatherTab({
               <Sparkles className="w-5 h-5 text-[#C07D63] shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <span className="font-bold text-[#2D3E35]">
-                  Founders Kareena Islam, BSN, RN &amp; Armaan Islam &mdash; Somatic &amp; Endurance Climate Guidance:
+                  Advice for this weather:
                 </span>
                 <p className="text-[#2D3E35] leading-relaxed">
                   {weather.nurse_somatic_guidance}

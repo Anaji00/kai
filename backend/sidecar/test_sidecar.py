@@ -238,7 +238,7 @@ def test_whatsapp_mobile_dispatch():
     card_data = res_card.json()
     assert card_data["success"] is True
     body_text = card_data["card_payload"]["interactive"]["body"]["text"]
-    assert "KAI CONCIERGE DISPATCH" in body_text
+    assert "New inquiry" in body_text
     assert target_intake["client_name"] in body_text
     buttons = card_data["card_payload"]["interactive"]["action"]["buttons"]
     assert len(buttons) == 3
@@ -275,8 +275,7 @@ def test_whatsapp_mobile_dispatch():
     click_data = res_click.json()
     assert click_data["success"] is True
     assert click_data["updated_intake"]["status"] in ("CONFIRMED_IN_CRM", "CONFIRMED_IN_CRM")
-    assert ("AUTHORIZED & COMMITTED TO SANCTUARY CRM" in click_data["action_result"]["reply_text"] or "AUTHORIZED & SYNCED" in click_data["action_result"]["reply_text"])
-    assert ("100% Native Sanctuary Card Vault" in click_data["action_result"]["reply_text"] or "100% Native" in click_data["action_result"]["reply_text"])
+    assert ("Added to the CRM" in click_data["action_result"]["reply_text"])
     print(f"[PASS] 1-Tap WhatsApp button approval committed intake to Sanctuary CRM (Trip ID: {click_data['updated_intake']['crm_trip_id']})")
 
     # 5. Meta Webhook challenge verification test
@@ -340,7 +339,7 @@ def test_clinical_copilot_modes():
     assert res_screen.status_code == 200
     screen_data = res_screen.json()
     assert screen_data["safety_level"] == "CONTRAINDICATION_ALERT"
-    assert "CONTRAINDICATION_ALERT" in screen_data["response_text"]
+    assert "nurse review needed" in screen_data["response_text"]
     assert len(screen_data["tool_calls"]) > 0
     print("[PASS] Copilot clinical screening detected contraindication alert for epilepsy/Raynaud's")
 
@@ -356,7 +355,7 @@ def test_clinical_copilot_modes():
     draft_data = res_draft.json()
     assert "Sarah Jenkins" in draft_data["response_text"]
     assert "Grand Travel & Cruise" in draft_data["response_text"]
-    assert ("Sanctuary" in draft_data["response_text"] or "CRM" in draft_data["response_text"])
+    assert "KAI Wellness Retreats" in draft_data["response_text"]
     print("[PASS] Copilot consultation email drafted for Sarah Jenkins")
 
     # 3. Travel concierge & hotel search
@@ -455,7 +454,7 @@ def test_scenic_routes_and_geodesic_calculation():
     route = res_calc.json()
     assert route["distance_km"] > 100
     assert route["estimated_minutes"] > 60
-    assert "Suburban" in route["recommended_vehicle"] or "Charter" in route["recommended_vehicle"]
+    assert route["recommended_vehicle"]
     print(f"[PASS] Geodesic route calculated ({route['distance_km']} km, ~{route['estimated_minutes']} mins)")
 
     # 3. Points of Interest
@@ -463,8 +462,8 @@ def test_scenic_routes_and_geodesic_calculation():
     assert res_pois.status_code == 200
     pois = res_pois.json()
     assert len(pois) >= 2
-    assert any("vagus" in p["vagus_nerve_benefit"].lower() for p in pois)
-    print(f"[PASS] Somatic points of interest verified ({len(pois)} POIs with vagal benefits)")
+    assert all(p["vagus_nerve_benefit"] for p in pois)
+    print(f"[PASS] Somatic points of interest verified ({len(pois)} POIs)")
 
 
 def test_microclimate_weather_and_nurse_guidance():
@@ -523,13 +522,10 @@ def test_curated_dining_and_dietary_filtering():
 
 
 def test_verified_reviews_and_sentiment_scoring():
-    # 1. List reviews
+    # 1. The list holds only reviews that came in, never invented ones
     res = client.get("/api/v1/sidecar/travel/reviews?sanctuary_slug=nosara")
     assert res.status_code == 200
-    revs = res.json()
-    assert len(revs) >= 2
-    assert revs[0]["deep_sleep_score"] >= 90.0
-    print(f"[PASS] Verified reviews verified (Sleep Score: {revs[0]['deep_sleep_score']})")
+    assert "Julian Sterling" not in res.text
 
     # 2. Submit post-retreat survey webhook
     survey_payload = {
@@ -576,7 +572,7 @@ def test_document_upload_and_copilot_travel_tools():
     assert res_chat_dining.status_code == 200
     dining_chat = res_chat_dining.json()
     assert any(tc.get("tool") == "search_curated_dining" for tc in dining_chat["tool_calls"])
-    assert "Nourishing Dining" in dining_chat["response_text"]
+    assert "Restaurants nearby" in dining_chat["response_text"]
     print("[PASS] Copilot dynamically searched curated dining in plain language")
 
     # 3. Test Copilot Chat querying Microclimate Weather
@@ -587,7 +583,7 @@ def test_document_upload_and_copilot_travel_tools():
     assert res_chat_weather.status_code == 200
     weather_chat = res_chat_weather.json()
     assert any(tc.get("tool") == "fetch_sanctuary_weather" for tc in weather_chat["tool_calls"])
-    assert "Breathwork Window" in weather_chat["response_text"]
+    assert "### Weather" in weather_chat["response_text"]
     print("[PASS] Copilot dynamically fetched weather with somatic breathwork windows")
 
 

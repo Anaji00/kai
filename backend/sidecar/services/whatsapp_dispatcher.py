@@ -24,12 +24,11 @@ def build_interactive_intake_card(intake: StagingIntake) -> Dict[str, Any]:
     wellness = getattr(intake, "wellness_profile", {}) or {}
 
     sanctuary_title = (intake.sanctuary_slug or "nosara").replace("-", " ").title()
-    room_tier = intake.room_tier or "Private Villa Sanctuary"
+    room_tier = intake.room_tier or "room not chosen"
     cabin_class = flight.get("cabin_class") or "cabin not chosen"
     dep_airport = flight.get("departure_airport") or "airport not given"
 
-    primary_focus = wellness.get("primary_focus", "Deep Rest & Nervous System Reset")
-    intention = wellness.get("intention", "Restore circadian rhythm, quiet luxury hospitality.")
+    primary_focus = wellness.get("primary_focus") or clinical.get("intentions") or "not given"
 
     # Clinical highlights (elevated feature)
     clinical_enabled = getattr(intake, "clinical_screening_enabled", False)
@@ -37,27 +36,27 @@ def build_interactive_intake_card(intake: StagingIntake) -> Dict[str, Any]:
     if not flags and clinical_enabled:
         flags = ["ELEVATED_SCREENING_ACTIVE"]
 
-    sleep_bullet = clinical.get("health_notes") or wellness.get("sleep_notes", "Circadian rest and unbroken sleep prioritized.")
+    health_line = clinical.get("health_notes") or wellness.get("sleep_notes") or "none given"
 
     card_text = (
-        f"🌿 *KAI CONCIERGE DISPATCH (WELLNESS & TRAVEL)*\n"
-        f"*Guest:* {intake.client_name} | *Focus:* {primary_focus}\n"
-        f"*Sanctuary:* {sanctuary_title}\n"
-        f"*Room:* {room_tier} | *VIP Air:* {cabin_class} ({dep_airport})\n\n"
-        f"✨ *RESTIVE ITINERARY & WELLNESS INTENTION:*\n"
-        f"• Intention: {intention[:140]}\n"
-        f"• Rest Notes: {sleep_bullet[:120]}\n"
+        f"*New inquiry*\n"
+        f"*Guest:* {intake.client_name}\n"
+        f"*Retreat:* {sanctuary_title}\n"
+        f"*Room:* {room_tier}\n"
+        f"*Flight:* {cabin_class} ({dep_airport})\n"
+        f"*Wants from the trip:* {primary_focus[:140]}\n"
+        f"*Health and food notes:* {health_line[:120]}\n"
     )
 
     if clinical_enabled and flags:
-        card_text += f"\n🛡️ *Elevated Clinical Safety Flags:* {', '.join(flags[:3])}\n"
+        card_text += f"\n*Health flags to check:* {', '.join(flags[:3])}\n"
 
-    card_text += "\n⚡ *Quick Operator Actions:*"
+    card_text += "\nWhat would you like to do?"
 
     interactive_buttons = [
-        {"id": f"approve_sync_{intake.id}", "title": "⚡ Approve & Sync"},
-        {"id": f"view_dossier_{intake.id}", "title": "📝 View Dossier"},
-        {"id": f"route_flights_{intake.id}", "title": "✈️ Route Flights"},
+        {"id": f"approve_sync_{intake.id}", "title": "Add to the CRM"},
+        {"id": f"view_dossier_{intake.id}", "title": "See the details"},
+        {"id": f"route_flights_{intake.id}", "title": "Flight help"},
     ]
 
     return {
@@ -104,15 +103,15 @@ def build_drafts_digest_card(pending_drafts: list) -> Dict[str, Any]:
 
     summary_lines = []
     if travel_count:
-        summary_lines.append(f"• ✈️ *Travel Logistics:* {travel_count} pending")
+        summary_lines.append(f"• Flights and transfers: {travel_count}")
     if intake_count:
-        summary_lines.append(f"• 🌿 *Guest Itineraries & CRM:* {intake_count} pending")
+        summary_lines.append(f"• Inquiries and bookings: {intake_count}")
     if routine_count:
-        summary_lines.append(f"• ✉️ *Routine Outreach & Replies:* {routine_count} pending")
+        summary_lines.append(f"• Emails and replies: {routine_count}")
     if clinical_count:
-        summary_lines.append(f"• 🛡️ *Elevated Safety Reviews:* {clinical_count} pending")
+        summary_lines.append(f"• Health questions: {clinical_count}")
 
-    breakdown_text = "\n".join(summary_lines) if summary_lines else "• All queues clear."
+    breakdown_text = "\n".join(summary_lines) if summary_lines else "• Nothing is waiting."
 
     top_items = []
     for d in pending_drafts[:3]:
@@ -122,16 +121,15 @@ def build_drafts_digest_card(pending_drafts: list) -> Dict[str, Any]:
     top_items_text = "\n".join(top_items)
 
     card_text = (
-        f"📱 *KAI FOUNDER CONCIERGE DIGEST*\n"
-        f"*{total} Action Drafts Pending Review*\n\n"
-        f"*Queue Overview:*\n{breakdown_text}\n\n"
-        f"*Priority Items:*\n{top_items_text}\n\n"
-        f"⚡ Tap below to approve routine outreach or open the Action Portal:"
+        f"*{total} messages are waiting for your review*\n\n"
+        f"{breakdown_text}\n\n"
+        f"*First in line:*\n{top_items_text}\n\n"
+        f"Approve the routine ones here, or open the CRM to read them:"
     )
 
     interactive_buttons = [
-        {"id": "batch_approve_routine", "title": "⚡ Approve Routine"},
-        {"id": "open_portal", "title": "🌐 Open Portal"},
+        {"id": "batch_approve_routine", "title": "Approve routine"},
+        {"id": "open_portal", "title": "Open the CRM"},
     ]
 
     return {
@@ -219,7 +217,7 @@ def handle_whatsapp_action(
                 "action": "APPROVE_AND_SYNC",
                 "intake_id": intake.id,
                 "crm_trip_id": intake.crm_trip_id,
-                "reply_text": f"✅ *ALREADY AUTHORIZED & COMMITTED TO SANCTUARY CRM*\n*Guest:* {intake.client_name}\n*Trip ID:* `{intake.crm_trip_id}`",
+                "reply_text": f"*Already in the CRM*\n*Guest:* {intake.client_name}\n*Booking:* `{intake.crm_trip_id}`",
             }
 
         from backend.sidecar.services.clinical_governance_engine import clinical_hold_conflict, screen_intake
@@ -254,14 +252,11 @@ def handle_whatsapp_action(
         db.commit()
 
         receipt_text = (
-            f"✅ *AUTHORIZED & COMMITTED TO SANCTUARY CRM*\n"
+            f"*Added to the CRM*\n"
             f"*Guest:* {intake.client_name}\n"
-            f"*Trip ID:* `{intake.crm_trip_id}`\n"
-            f"*Contact ID:* `{intake.crm_contact_id}`\n"
-            f"*Clinical Tags:* {', '.join(sync_result['applied_tags'])}\n\n"
-            f"💳 *Payments & Invoicing:* 100% Native Sanctuary Card Vault\n"
-            f"🔗 Proposal: {sync_result['deep_links']['proposal_url']}\n"
-            f"🔗 Payments: {sync_result['deep_links']['payments_url']}"
+            f"*Booking:* `{intake.crm_trip_id}`\n\n"
+            f"Trip: {sync_result['deep_links']['proposal_url']}\n"
+            f"Payments: {sync_result['deep_links']['payments_url']}"
         )
 
         return {
@@ -279,11 +274,8 @@ def handle_whatsapp_action(
         client_name = intake.client_name if intake else "Guest"
 
         receipt_text = (
-            f"✈️ *ROUTED TO GRAND TRAVEL FLIGHT DESK*\n"
-            f"*Guest:* {client_name}\n"
-            f"*Partner Agency:* {settings.HOST_AGENCY_NAME} (Funjet 500 Club)\n"
-            f"*Notification:* Sent to `{settings.FLIGHT_CONCIERGE_EMAIL}`\n"
-            f"Lie-flat airfare coordination initiated."
+            f"*Flight help for {client_name}*\n"
+            f"Nothing has been sent yet. Write to {settings.HOST_AGENCY_NAME} at {settings.FLIGHT_CONCIERGE_EMAIL} with the guest's dates and airport."
         )
 
         return {

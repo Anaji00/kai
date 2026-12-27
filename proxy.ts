@@ -68,7 +68,7 @@ function redirectToLogin(request: NextRequest, loginPath: string): NextResponse 
 
 export async function proxy(request: NextRequest) {
   const response = await route(request);
-  // Private areas stay out of search results, without naming them in the public robots.txt.
+  // Private areas stay out of search results, whatever robots.txt says.
   if (/^\/(portal|my-retreat)(\/|$)/.test(request.nextUrl.pathname)) {
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
   }

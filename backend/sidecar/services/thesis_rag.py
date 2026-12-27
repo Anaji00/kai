@@ -1,6 +1,8 @@
 import logging
+import re
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
+from backend.services.retreats_service import get_retreat_by_slug_or_id
 from backend.sidecar.models import SanctuaryKnowledge
 
 logger = logging.getLogger("kai_thesis_rag")
@@ -8,166 +10,79 @@ logger = logging.getLogger("kai_thesis_rag")
 # gpt-oss spends part of its budget on reasoning, so this leaves room for the JSON answer as well.
 PLAN_MAX_TOKENS = 1500
 
-# -----------------------------------------------------------------------------
-# Core Seed Knowledge Repository
-# -----------------------------------------------------------------------------
+# How KAI works, for the assistant. Only facts the site or the contract also state: the assistant repeats them to staff.
 SANCTUARY_KNOWLEDGE_SEEDS = [
     {
-        "category": "clinical",
-        "title": "4-7-8 Vagal Nerve Down-Regulation & Autonomic Balance",
+        "category": "business_operations",
+        "title": "Prices, deposits and payment terms",
         "content": (
-            "Clinical mechanism: Inhaling for 4 counts, retaining for 7 counts, and audibly exhaling for 8 counts "
-            "stimulates the vagus nerve (cranial nerve X), promoting acetylcholine release, reducing heart rate, "
-            "elevating heart rate variability (HRV), and shifting the autonomic nervous system from sympathetic "
-            "fight-or-flight overdrive into parasympathetic restorative mode."
+            "Each retreat has its own price per room, shown on its page and in the CRM. A 30% deposit holds the place and is not refundable. "
+            "The balance is due 60 days before the retreat unless the retreat sets its own deadline."
         ),
-        "metadata_json": {"protocol": "4-7-8", "target": "vagal_tone", "biomarkers": ["HRV", "cortisol", "blood_pressure"]}
-    },
-    {
-        "category": "clinical",
-        "title": "432Hz & 528Hz Acoustic Frequency Attunement",
-        "content": (
-            "Acoustic physics: 432Hz harmonic resonance mirrors natural biological ratios, entraining cerebral alpha and "
-            "theta brainwaves for profound meditative stillness. 528Hz ('Miracle Tone' / Solfeggio frequency) supports "
-            "cellular homeostasis, reduces oxidative stress markers, and deepens somatic relaxation during twilight sound baths."
-        ),
-        "metadata_json": {"frequencies": [432, 528], "modality": "sound_bath", "target": "brainwave_entrainment"}
-    },
-    {
-        "category": "logistics",
-        "title": "Grand Travel & Cruise Flight Desk & VIP Ground Operations",
-        "content": (
-            "Grand Travel & Cruise (25+ years host agency legacy, Funjet 500 Club member) negotiates preferred transcontinental "
-            "airfare, guaranteed lie-flat seating blocks, and coordinates private airport meet-and-greets directly on the tarmac. "
-            "Guests experience smooth, chauffeured transfers with expedited customs assistance and zero ground travel stress."
-        ),
-        "metadata_json": {"partner": "Grand Travel & Cruise", "agency_experience": 25, "tier": "Funjet 500 Club"}
+        "metadata_json": {"deposit_percent": 30, "balance_due_days": 60},
     },
     {
         "category": "itinerary",
-        "title": "Intimate Sanctuary Capacity & Circadian Rhythm Arc",
+        "title": "Group size and daily rhythm",
         "content": (
-            "KAI Sanctuaries are strictly limited to 12–14 guests to protect emotional safety and individualized clinical "
-            "attention. The 6-day circadian arc begins with Day 1 Decompression & Nervous System Unloading, progressing through "
-            "Day 2-3 Somatic Movement & Vagal Reset, Day 4 Deep Cellular Restoration, and concluding with Day 5-6 Sustainable "
-            "Integration."
+            "A retreat takes at most 14 guests. A normal day has an optional morning class, free time or an outing at midday, "
+            "and dinner together. Each retreat has its own schedule."
         ),
-        "metadata_json": {"cohort_cap_min": 12, "cohort_cap_max": 14, "duration_days": 6}
+        "metadata_json": {"cohort_cap_max": 14},
     },
     {
-        "category": "objection",
-        "title": "Corporate Leader & High-Performer Schedule Friction",
+        "category": "logistics",
+        "title": "Flights and airport transfers",
         "content": (
-            "Objection: 'I cannot step away from my company or executive duties for 6 uninterrupted days.' "
-            "Clinical response: Chronic sympathetic overdrive degrades executive cognitive acuity, strategic foresight, and sleep quality. "
-            "A 6-day circadian reset is not downtime; it is high-leverage cognitive maintenance that restores autonomic equilibrium "
-            "and emotional stamina. High-speed private Starlink connectivity is available for necessary morning briefings."
+            "Grand Travel & Cruise is KAI's travel agency. It can help guests with flights and airport transfers. "
+            "It needs the guest's departure airport, dates, cabin and, once booked, the flight number."
         ),
-        "metadata_json": {"objection_type": "time_commitment", "target_audience": "executives"}
-    },
-    {
-        "category": "objection",
-        "title": "Somatic Movement & Breathwork Intensity Apprehension",
-        "content": (
-            "Objection: 'I am not flexible / have never done breathwork / fear intense emotional release.' "
-            "Clinical response: Kareena's registered nurse foundation ensures that all somatic practices are trauma-informed, "
-            "gentle, and medically supervised. Breathwork is gently adapted to your individual comfort without forced hyperventilation."
-        ),
-        "metadata_json": {"objection_type": "practice_intensity", "target_audience": "beginners"}
-    },
-    {
-        "category": "business_operations",
-        "title": "Retreat Group Pricing, Deposits & Financial Terms",
-        "content": (
-            "All KAI Retreats operate on an all-inclusive pricing structure: Private Ocean Canopy Villas ($9,800 – $14,500 "
-            "per traveler depending on sanctuary season) and Shared Ocean Pavilions ($6,800 – $8,200). "
-            "Payment schedules: A 30% non-refundable reservation deposit is authorized natively through KAI Sanctuary CRM upon Founder review, "
-            "with the 70% balance due 60 days before the retreat unless it sets its own deadline. Strict 12–14 guest maximum per retreat group."
-        ),
-        "metadata_json": {"deposit_percent": 30, "balance_due_days": 60, "pricing_tier_min": 6800, "pricing_tier_max": 14500}
-    },
-    {
-        "category": "kai_crm",
-        "title": "KAI Sanctuary CRM Supplier Architecture & Native Authorizations",
-        "content": (
-            "KAI Sanctuary Travel CRM is KAI's official native operating system for agency suppliers, credit card authorizations, and traveler sync. "
-            "All travel suppliers (Grand Travel & Cruise, private chauffeurs, charter airlines, organic caterers) are registered "
-            "within KAI Sanctuary CRM -> Suppliers with contractual commission rates (typically 10%–15% preferred partner tier). "
-            "Clients authorize trip deposits natively through KAI's bank-grade PCI card authorization vault—no credit cards are ever handled manually."
-        ),
-        "metadata_json": {"system": "KAI Sanctuary CRM", "commission_standard": "10-15%", "payment_security": "PCI DSS Native"}
-    },
-    {
-        "category": "hospitality_concierge",
-        "title": "Villa Accommodations, Quiet Decks & Spatial Rest",
-        "content": (
-            "Each sanctuary features secluded luxury villas with private open-air quiet decks, non-toxic organic bedding, "
-            "bespoke herbal botanical apothecaries, and direct proximity to morning prana trails. High-speed private Starlink "
-            "is discreetly integrated to give executives peace of mind without disturbing collective quietude."
-        ),
-        "metadata_json": {"amenities": ["private_deck", "organic_bedding", "botanical_apothecary", "starlink"]}
+        "metadata_json": {"partner": "Grand Travel & Cruise"},
     },
     {
         "category": "partnerships",
-        "title": "Partner Wellness Studios & Functional Medicine Practices",
-        "content": (
-            "KAI maintains referral alliances with elite functional medicine clinics, holistic psychiatric practices, and "
-            "private sound healing studios across major wellness hubs (Austin, Houston, New York, Los Angeles). Aligned practitioners "
-            "receive preferred booking windows for their patients requiring intensive nervous system recovery."
-        ),
-        "metadata_json": {"partner_types": ["functional_medicine", "holistic_psychiatry", "sound_studios"]}
+        "title": "Partner studios and commissions",
+        "content": "Partner studios that send guests earn a 15% commission. Record each one in the CRM under Billing so that it gets paid.",
+        "metadata_json": {"commission_rate": 15},
     },
     {
-        "category": "executive_finance",
-        "title": "Executive Villa Buyout Splits, Margin Protection & 30/70 Wire Reconciliation",
-        "content": (
-            "Executive villa buyouts allow single syndicates, private family offices, or C-suite executive teams to reserve "
-            "an entire sanctuary (strictly 12–14 guests maximum). Financial folios are apportioned by suite tier with an initial "
-            "30% non-refundable deposit authorized through KAI Sanctuary CRM's secure vault, followed by the remaining 70% balance "
-            "due 60 days before the retreat. Net contribution margins are maintained at 38%–44% after accounting for "
-            "Grand Travel & Cruise wholesale contracts, private chef botanical banquets, and airport tarmac transfers. "
-            "International wire settlements (USD, EUR, GBP) are cleared with zero merchant surcharge via direct SWIFT/Fedwire reconciliation."
-        ),
-        "metadata_json": {"module": "executive_finance", "target": "buyout_split", "margin_standard": "38-44%", "deposit_percent": 30, "balance_due_days": 60}
+        "category": "objection",
+        "title": "First call: a guest cannot take that much time off",
+        "content": "Ask which days are hard, go through the dates, and say which parts of the schedule are optional.",
+        "metadata_json": {"objection_type": "time_commitment"},
     },
     {
-        "category": "flight_radar_logistics",
-        "title": "Cirium Live Flight Radar, Arrival Waves & FAA Part 135 Tarmac Logistics",
+        "category": "objection",
+        "title": "First call: a guest is new to yoga or not very fit",
         "content": (
-            "Powered by Grand Travel & Cruise and live Cirium flight tracking, arrival waves are clustered into luxury 4WD "
-            "Suburban or Mercedes-Benz Sprinter waves with a maximum guest dwell time of 35 minutes. When private aviation "
-            "(e.g. Gulfstream G650ER, Bombardier Global 7500) is chartered, ground crews audit passenger baggage weights, "
-            "runway load factors, and FAA Part 135 14-hour flight crew duty limits. In the event of coastal tropical storms, "
-            "chauffeurs execute pre-mapped inland mountain reroutes to bypass swollen river crossings."
+            "Classes are optional and suit beginners. Ask about injuries and health conditions, so that Kareena, a registered nurse, "
+            "can look at them before the trip."
         ),
-        "metadata_json": {"module": "flight_radar_logistics", "radar_provider": "Cirium", "max_dwell_minutes": 35, "charter_compliance": "FAA Part 135"}
+        "metadata_json": {"objection_type": "practice_intensity"},
     },
     {
-        "category": "b2b_sales_syndicates",
-        "title": "B2B Studio Syndicates, 15% Partner Commissions & Corporate Burnout Retreats",
+        "category": "hospitality",
+        "title": "Food allergies and diets",
         "content": (
-            "KAI's B2B Studio Syndicate program partners with elite reformer pilates studios, functional medicine clinics, "
-            "and holistic longevity practices. Aligned partners receive a standardized 15% contractual commission on all "
-            "client referrals, logged natively in KAI CRM. For corporate enterprise teams, KAI provides comprehensive executive "
-            "burnout restorative retreat proposals designed for 12 C-suite leaders featuring high-speed Starlink executive desks, "
-            "1-on-1 nurse consultation, and restorative circadian sleep arcs."
+            "Write allergies and diets on the guest's profile. The kitchen list is made from there. "
+            "Confirm every allergy with the guest and the kitchen, and never promise a kitchen free of allergens."
         ),
-        "metadata_json": {"module": "b2b_sales_syndicates", "commission_rate": 15, "target_partners": ["pilates_studios", "functional_medicine", "corporate_burnout"]}
+        "metadata_json": {"module": "dining"},
     },
-    {
-        "category": "chef_hospitality_dining",
-        "title": "Private Villa Chef Dietary Banquet Matrix & Anti-Inflammatory Blue Zone Cuisine",
-        "content": (
-            "Every meal served at KAI Sanctuaries is prepared by private villa chefs adhering strictly to zero-seed-oil, "
-            "100% organic, regenerative farm-to-table protocols. Chefs maintain an active Dietary Banquet Matrix cross-referencing "
-            "celiac gluten-free certification, allium intolerance, histamine sensitivities, and vegan preferences with dedicated "
-            "cookware to prevent cross-contamination. Menus emphasize anti-inflammatory Blue Zone staples: cold-pressed extra virgin "
-            "olive oil, wild-harvested coastal herbs, mineral-rich broths, and adaptogenic evening teas (reishi, ashwagandha, passionflower) "
-            "promoting deep delta-wave sleep."
-        ),
-        "metadata_json": {"module": "chef_hospitality_dining", "oil_policy": "Zero Seed Oils", "standards": ["100% Organic", "Regenerative Farm-to-Table", "Allergen Segregated"]}
-    }
 ]
+
+# How the points to check read in the call notes. The flags themselves are stored and used by the health screening.
+FLAG_WORDS = {
+    "HIGH_BURNOUT_RISK": "stress or burnout",
+    "CIRCADIAN_SLEEP_DISRUPTION": "poor sleep",
+    "SYMPATHETIC_HYPERAROUSAL": "anxiety or heart symptoms",
+    "SOMATIC_RESTRICTION_PROTOCOL": "back, joint or injury",
+    "CARDIO_VASCULAR_RISK": "heart or blood pressure",
+    "PREGNANCY_MODIFIED_SOMATICS": "pregnancy",
+    "ANAPHYLACTIC_ALLERGEN_ALERT": "severe allergy",
+    "ORTHOPEDIC_RESTRICTED": "joint or bone injury",
+    "LIE_FLAT_VIP_AIR": "wants business or first class",
+}
 
 
 def seed_sanctuary_knowledge(db: Session):
@@ -189,6 +104,17 @@ def seed_sanctuary_knowledge(db: Session):
 # -----------------------------------------------------------------------------
 # Pre-Call Thesis RAG Generator
 # -----------------------------------------------------------------------------
+NO_RETREAT_YET = "Retreat not chosen yet"
+
+
+def _retreat_label(slug: str) -> str:
+    """The retreat as staff know it. "custom" is what the site sends when the guest has not picked one."""
+    if slug.startswith("custom"):
+        return NO_RETREAT_YET
+    retreat = get_retreat_by_slug_or_id(slug)
+    return f"{retreat['title']} ({retreat['dates']})" if retreat else f"{slug.replace('-', ' ').title()} retreat"
+
+
 def generate_pre_call_thesis(
     client_name: str,
     sanctuary_slug: str | None,
@@ -197,8 +123,7 @@ def generate_pre_call_thesis(
     flight_request: Dict[str, Any] | None = None
 ) -> Dict[str, Any]:
     """
-    RAG-driven clinical hypothesis, talk tracks, objection scripts,
-    and sanctuary-ready itinerary activities.
+    Notes for the first call with a guest: what they want, points to check, what to say and a first trip outline.
     """
     health_notes = str(clinical_profile.get("health_notes", "")).lower()
     intentions = str(clinical_profile.get("intentions", "")).lower()
@@ -229,142 +154,115 @@ def generate_pre_call_thesis(
     if not clinical_flags:
         clinical_flags.append("GENERAL_NERVOUS_SYSTEM_RESET")
 
-    # Sympathetic tone hypothesis
+    wish = str(clinical_profile.get("intentions") or "").strip()
+    flag_words = ", ".join(FLAG_WORDS[flag] for flag in clinical_flags if flag in FLAG_WORDS) or "nothing special in their notes"
     hypothesis_text = (
-        f"Guest displays clear markers of {', '.join(clinical_flags).lower().replace('_', ' ')}. "
-        f"Primary intention states: '{clinical_profile.get('intentions', 'Deep nervous system recovery')}'. "
-        f"Experience with movement/somatics: {movement_exp}. Recommended clinical pathway prioritizes "
-        f"titrated vagal down-regulation (4-7-8 method), acoustic grounding (432Hz/528Hz), and anti-inflammatory "
-        f"cellular nutrition."
+        f"{'What they want from the trip: ' + wish if wish else 'They have not said what they want from the trip yet. Ask on the call'}. "
+        f"Yoga and movement experience: {movement_exp}. Points to check: {flag_words}."
     )
 
-    # Sanctuary & Tier recommendation
     target_slug = (sanctuary_slug or "puerto-vallarta-2027").lower()
-    sanctuary_names = {
-        "puerto-vallarta": "Puerto Vallarta • Marival Harmony (Armony) Luxury Sanctuary (Fall 2027)",
-        "puerto-vallarta-2027": "Puerto Vallarta • Marival Harmony (Armony) Luxury Sanctuary (Fall 2027)",
-        "puerto-vallarta-mexico-2027": "Puerto Vallarta • Marival Harmony (Armony) Luxury Sanctuary (Fall 2027)",
-        "nosara": "Nosara Costa Rica Blue Zone Sanctuary",
-        "nosara-2027": "Nosara Costa Rica Blue Zone Sanctuary",
-        "amalfi": "Amalfi Coast Cliffside Stillness Retreat",
-        "amalfi-2027": "Amalfi Coast Cliffside Stillness Retreat",
-        "bali": "Bali Sacred Water & Jungle Sanctuary",
-        "bali-2027": "Bali Sacred Water & Jungle Sanctuary",
-        "riviera-maya": "Riviera Maya Coastal Grounding Sanctuary",
-        "riviera-2026": "Riviera Maya Coastal Grounding Sanctuary",
-    }
-    rec_sanctuary = sanctuary_names.get(target_slug, "Puerto Vallarta • Marival Harmony (Fall 2027)")
-    rec_room = room_tier or "Private Luxury Ocean-View Suite"
+    retreat = get_retreat_by_slug_or_id(target_slug)
+    rec_sanctuary = _retreat_label(target_slug)
+    trip_words = "our retreats" if rec_sanctuary == NO_RETREAT_YET else rec_sanctuary
+    first_number = re.match(r"\d+", str((retreat or {}).get("duration") or ""))
+    last_day = int(first_number.group()) if first_number else 5
+    rec_room = room_tier or "Room to be chosen"
 
-    # Circadian schedule
-    circadian_protocol = (
-        "06:30 Sunrise Circadian Hydration & Grounding -> 07:15 Gentle Vagal Activation & Breathwork -> "
-        "08:30 Organic Anti-Inflammatory Breakfast -> 11:00 Guided Somatic Release -> "
-        "13:00 Nutrient-Dense Coastal Dining -> 15:30 Ocean/Thermal Mineral Therapy -> "
-        "18:00 Sunset 432Hz Acoustic Immersion -> 20:30 Melatonin Support & Delta Sleep Induction"
+    daily_outline = (
+        "Morning: an optional class and breakfast. Midday: free time or an outing. "
+        "Afternoon: beach, pool or spa. Evening: group dinner. The final schedule comes from the retreat's own plan."
     )
 
-    # High-converting talk tracks for Kareena's call
     talk_tracks = [
         {
-            "phase": "Opening & Empathy",
-            "talking_point": f"Acknowledge {client_name}'s daily mental stress and executive demands: 'I saw your reflection on {clinical_profile.get('intentions', 'seeking calm')}. In my clinical practice, we see high achievers carrying nervous system tension long before physical symptoms appear.'"
+            "phase": "Start with them",
+            "talking_point": (
+                f"Ask {client_name} what made them write to us. " + (f"They told us: '{wish}'." if wish else "They have not told us what they hope for yet.")
+            )
         },
         {
-            "phase": "Intimate Group Exclusivity",
-            "talking_point": "Reassure small group safety: 'We strictly cap this retreat at 12 to 14 guests. This ensures you never feel like part of a crowd, and every somatic session is dialed into your personal baseline.'"
+            "phase": "The trip",
+            "talking_point": f"Describe {trip_words}: the hotel, the days and what is included. Groups are kept to 14 guests at most."
         },
         {
-            "phase": "Grand Travel Logistics Ease",
-            "talking_point": "Address travel friction: 'Through our partnership with Grand Travel & Cruise, our flight desk coordinates your routing directly. From private meet-and-greets at the terminal to luxury transfers, you will not have to solve a single logistical problem.'"
+            "phase": "Getting there",
+            "talking_point": "Ask where they would fly from, and offer help from Grand Travel & Cruise with flights and airport transfers."
+        },
+        {
+            "phase": "Next step",
+            "talking_point": "Agree on one next step: a second call, a room choice, or the deposit that holds their place."
         }
     ]
 
-    # Objection handling scripts
     objection_scripts = [
         {
-            "objection": "Time Away / Business Demands",
-            "clinical_script": "Remind guest that 6 days of parasympathetic restoration enhances strategic decision-making and protects against executive burnout. High-speed Starlink is accessible for essential early morning check-ins."
+            "objection": "I can't take that much time off",
+            "clinical_script": "Ask which days are hard. Go through the dates and say which parts of the schedule are optional."
         },
         {
-            "objection": "Somatic / Breathwork Apprehension",
-            "clinical_script": "Reassure guest that as a Registered Nurse, Kareena gently adapts all sessions safely. There is no forced hyperventilation or extreme physical strain—everything is voluntary, gentle, and medically grounded."
+            "objection": "I'm new to yoga, or not very fit",
+            "clinical_script": "Classes are optional and suit beginners. Ask about injuries or health conditions so that Kareena, a registered nurse, can look at them before the trip."
         },
         {
-            "objection": "Private Villa vs Shared Ocean Pavilion",
-            "clinical_script": "Highlight nervous system safety: For high-stress recovery, a Private Villa guarantees unbroken delta sleep and solitude, while Shared Pavilions offer quiet camaraderie with a like-minded companion."
+            "objection": "Should I share a room?",
+            "clinical_script": "Compare the price and privacy of each room type. If they want to share, ask whether they are coming with someone or would like us to look for a roommate."
         }
     ]
-
-    # Sanctuary activities draft (LODGING, ACTIVITY, TRANSFER) with preferred supplier linkage
-    supplier_chauffeur = "Carlos Mendez VIP Chauffeurs & Private Aviation Transfer"
-    supplier_catering = "Harmony Organic Farm & Botanical Kitchen"
-    supplier_sound = "Alchemy Sound & Crystal Bowls Institute" if "bali" in rec_sanctuary.lower() else "Ravello Ancient Herbal Apothecary" if "amalfi" in rec_sanctuary.lower() else "Alchemy Sound & Crystal Bowls Institute"
 
     itinerary_draft = [
         {
             "type": "TRANSFER",
             "day": 1,
-            "title": "Private VIP Airport Meet-and-Greet & Sanctuary Transfer",
-            "supplier_name": supplier_chauffeur,
+            "title": "Airport pickup and transfer to the hotel",
+            "supplier_name": "To be confirmed",
             "supplier_category": "TRANSPORTATION_CHAUFFEUR",
-            "description": "Curated by Grand Travel & Cruise flight desk. Executive 4WD luxury transport with chilled hydration and young coconut water."
+            "description": "Needs the guest's flight number and landing time."
         },
         {
             "type": "LODGING",
             "day": 1,
-            "title": f"6-Night Stay in {rec_room}",
-            "supplier_name": f"KAI {rec_sanctuary} Exclusive Villas",
+            "title": f"Hotel stay: {rec_room}",
+            "supplier_name": "To be confirmed",
             "supplier_category": "LODGING_VILLA",
-            "description": f"Private accommodations at {rec_sanctuary}. High-thread linen, non-toxic botanicals, and bespoke sleep environment."
+            "description": f"{rec_sanctuary}."
         },
         {
             "type": "ACTIVITY",
             "day": 1,
-            "title": "Welcome Circle & Nourishing Ayurvedic Dinner",
-            "supplier_name": supplier_catering,
+            "title": "Welcome dinner",
+            "supplier_name": "To be confirmed",
             "supplier_category": "ORGANIC_CATERING",
-            "description": "Opening twilight grounding, welcoming dinner by private chef, and 4-7-8 vagal nerve calibration."
+            "description": "Meet the group. Check food allergies with the kitchen first."
         },
         {
             "type": "ACTIVITY",
             "day": 2,
-            "title": "Morning Vagal Stimulation & Somatic Prana Flow",
-            "supplier_name": "KAI Somatic Faculty",
+            "title": "Optional morning class and a group outing",
+            "supplier_name": "To be confirmed",
             "supplier_category": "WELLNESS_SOMATIC",
-            "description": "Breathwork titrated to parasympathetic activation followed by anti-inflammatory coastal breakfast."
-        },
-        {
-            "type": "ACTIVITY",
-            "day": 3,
-            "title": "432Hz & 528Hz Acoustic Sound Immersion",
-            "supplier_name": supplier_sound,
-            "supplier_category": "WELLNESS_SOMATIC",
-            "description": "Full-body acoustic resonance session designed to lower salivary cortisol and induce alpha/theta entrainment."
+            "description": "Follows the retreat's schedule."
         },
         {
             "type": "TRANSFER",
-            "day": 6,
-            "title": "Post-Integration Departure Transfer",
-            "supplier_name": supplier_chauffeur,
+            "day": last_day,
+            "title": "Transfer to the airport",
+            "supplier_name": "To be confirmed",
             "supplier_category": "TRANSPORTATION_CHAUFFEUR",
-            "description": "Private chauffeured transfer coordinated directly with flight departure times, including a curated travel nourishment package."
+            "description": "Timed to the guest's flight home."
         }
     ]
 
-    # Personalized follow-up consultation email
     personalized_email = (
         f"Dear {client_name},\n\n"
-        f"Thank you for sharing your intentions for {rec_sanctuary}. Based on your reflection around "
-        f"'{clinical_profile.get('intentions', 'nervous system rejuvenation')}', I have outlined a personalized restorative pathway for you.\n\n"
-        f"At KAI, we strictly maintain an intimate circle of 12–14 guests to ensure each person receives individualized "
-        f"clinical guidance. Your recommended accommodation is our {rec_room}, paired with our 4-7-8 vagal calibration "
-        f"and 432Hz acoustic therapy protocols.\n\n"
-        f"Our partners at Grand Travel & Cruise are also prepared to assist with your preferred flight arrangements and private transfers.\n\n"
-        f"I look forward to our consultation call.\n\n"
-        f"Warmly,\n"
-        f"Kareena Islam, BSN, RN\n"
-        f"Founder, KAI Wellness Retreats"
+        f"Thank you for your interest in {trip_words}."
+        + (f" You told us what you are hoping for: '{wish}'. I would like to hear more about that." if wish else "")
+        + "\n\n"
+        "We keep each group to 14 guests at most, and Grand Travel & Cruise can help with flights and airport transfers.\n\n"
+        "Is there a good time this week for a short call? Tell me what suits you and I will ring you then.\n\n"
+        "Warm regards,\n"
+        "Kareena Islam\n"
+        "KAI Wellness Retreats"
     )
 
     return {
@@ -372,7 +270,7 @@ def generate_pre_call_thesis(
         "clinical_flags": clinical_flags,
         "recommended_sanctuary": rec_sanctuary,
         "recommended_room_tier": rec_room,
-        "circadian_protocol": circadian_protocol,
+        "circadian_protocol": daily_outline,
         "consultation_talk_tracks": talk_tracks,
         "objection_scripts": objection_scripts,
         "itinerary_draft": itinerary_draft,
@@ -423,99 +321,58 @@ def generate_llm_suggested_plan(
     intentions: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Immediately parses a guest inquiry using the LLM (with instant clinical/cultural fallback)
-    to create a personalized Suggested Retreat Plan for Kareena Islam & Armaan Islam.
+    A first plan for a new inquiry, for Kareena and Armaan to work from. Uses the model when there is one, else a template.
     """
     import json
     from backend.config import settings
     from backend.sidecar.services.llm_service import query_llm_chat
 
     slug_lower = (retreat_id or "puerto-vallarta-2027").lower()
-    is_pv = "puerto" in slug_lower or "vallarta" in slug_lower or slug_lower == "custom"
 
-    sanctuary_label = (
-        "Puerto Vallarta, Mexico • Marival Harmony (Armony) — Fall 2027"
-        if is_pv
-        else f"{retreat_id.replace('-', ' ').title()} Sanctuary (2027 Season)"
-    )
+    sanctuary_label = _retreat_label(slug_lower)
 
     room_label_map = {
-        "private-suite": "Private Ocean-View Luxury Suite (Single Occupancy)",
-        "shared-luxury": "Shared Luxury Botanical / Ocean Suite (Double Occupancy)",
-        "flexible": "Flexible Luxury Sanctuary Suite (Best Available Tier)",
+        "private-suite": "Private suite",
+        "shared-luxury": "Shared suite",
+        "flexible": "Flexible, best available room",
     }
-    room_label = room_label_map.get(room_preference, room_preference or "Private Ocean-View Luxury Suite")
+    room_label = room_label_map.get(room_preference, room_preference or "Not chosen yet")
 
-    health_str = (health_notes or "No acute restrictions noted; prioritize anti-inflammatory whole-food nourishment").strip()
-    intentions_str = (intentions or "Deep nervous system decompression, restorative sleep, and cultural connection").strip()
-
-    # Deterministic baseline plan tailored to the guest's inputs
-    daily_rhythm = [
-        "07:00 AM — Sunrise Banderas Bay Pranayama (4-7-8 Vagal Calibration) & Anatomical Alignment Vinyasa with Kareena Islam, BSN, RN, RYT",
-        "10:30 AM — Founders Resilience & Endurance Recovery Clinic with Ironman Athlete Armaan Islam (HRV Pacing, Mobility & Zone-2 Longevity)",
-        "02:00 PM — Melange World Spa Thermal Hydrotherapy Circuit & Personalized Dietary Nourishment",
-        "05:30 PM — Cultural Integration Circle & Sunset 432Hz Crystal Singing Bowl Sound Bath for Theta Sleep Entrainment",
-    ]
-
-    cultural_highlights = (
-        [
-            "Wixárika (Huichol) indigenous beadwork & ancestral storytelling dialogue with local Sierra Madre artisans",
-            "Sacred coastal Jalisco cacao & copal intention ceremony overlooking Banderas Bay",
-            "Nayarit & Jalisco sea-to-table healing gastronomy with anti-inflammatory heritage botanicals",
-            "Morning coastal meditation overlooking Banderas Bay",
-        ]
-        if is_pv
-        else [
-            "Authentic regional artisan & ancestral botanical immersion curated with local elders",
-            "Farm-and-sea-to-table anti-inflammatory culinary masterclass honoring regional heritage",
-            "Sacred acoustic & water grounding ceremony where your peace within blends with the pieces around",
-        ]
-    )
-
-    weather_and_packing = (
-        [
-            "Fall in Puerto Vallarta: warm, humid days and warm evenings, with a chance of rain early in the season. Exact dates to be confirmed",
-            "Morning Practice Attire: Breathable yoga layers + light bamboo/linen wrap for sunrise ocean breezes",
-            "Daytime & Cultural Excursion: UPF linen shirt, resort shorts/flowy dress, polarized sunglasses, reef-safe SPF 30+, and supportive sandals",
-            "Evening Sound Bath & Dining: Elevated coastal resort casual with a lightweight cashmere shawl or linen jacket",
-        ]
-        if is_pv
-        else [
-            "Pack breathable moisture-wicking yoga layers for sunrise vinyasa and a cozy wrap for evening 432Hz sound baths",
-            "Bring 2 swimsuits for saltwater hydrotherapy, polarized sunglasses, and reef-safe mineral sunscreen",
-            "Ensure passport has 6+ months validity beyond departure date",
-        ]
-    )
-
-    clinical_and_endurance = (
-        f"Movement Tier ({movement_experience}): Kareena Islam, BSN, RN will provide orthopedic prop modifications and "
-        f"titrated breathwork tailored to '{intentions_str}'. Dietary & Somatic Flag ('{health_str}'): Private culinary brief "
-        f"registered with executive kitchen; Armaan Islam's endurance recovery protocol (electrolyte hydration + myofascial psoas release) "
-        f"included for sustained cellular energy."
-    )
+    health_str = (health_notes or "").strip()
+    intentions_str = (intentions or "").strip()
 
     fallback_plan = {
         "summary": (
-            f"Custom 4-Day Somatic, Cultural & Endurance Restoration Plan prepared for {client_name} at {sanctuary_label}. "
-            f"Designed around your intention ('{intentions_str}') with {movement_experience} movement adaptations."
+            f"First plan for {client_name} at {sanctuary_label}. "
+            + (f"What they are hoping for: '{intentions_str}'. " if intentions_str else "They have not said what they are hoping for yet. ")
+            + f"Yoga and movement experience: {movement_experience}."
         ),
-        "peaceAndPiecesThesis": (
-            f"At KAI Wellness Retreats, where your peace within can blend with the pieces around, {client_name}'s internal "
-            f"parasympathetic reset (432Hz crystal bowls + nurse-led vagal breathwork) is woven into the living cultural fabric "
-            f"of Banderas Bay and the Sierra Madre."
-        ),
+        "peaceAndPiecesThesis": "Ask on the first call what would make this trip a good one for them, and build the plan around the answer.",
         "recommendedSanctuary": sanctuary_label,
         "recommendedRoom": room_label,
-        "dailyRhythm": daily_rhythm,
-        "culturalHighlights": cultural_highlights,
-        "weatherAndPacking": weather_and_packing,
-        "travelLogisticsNote": (
-            "Grand Travel & Cruise VIP Concierge (kareena@grandtravelcruise.com & armaan@grandtravelcruise.com) will coordinate "
-            "direct flight routing into Puerto Vallarta (PVR) and private chauffeured transfer to Marival Harmony."
+        "dailyRhythm": [
+            "Morning: an optional class, then breakfast",
+            "Midday: free time or a group outing",
+            "Afternoon: beach, pool or spa",
+            "Evening: group dinner",
+        ],
+        "culturalHighlights": [
+            "Local food and restaurants near the hotel",
+            "A guided outing with a local guide, to be confirmed",
+        ],
+        "weatherAndPacking": [
+            "Light clothes, two swimsuits, and a layer for the evening",
+            "Sunscreen, sunglasses and comfortable shoes",
+            "Passport with at least 6 months left after the trip",
+        ],
+        "travelLogisticsNote": "Grand Travel & Cruise can help with flights and the airport transfer. Ask which airport the guest would fly from.",
+        "clinicalAndEnduranceNotes": (
+            f"Health and food notes from the guest: '{health_str}'. Confirm allergies with the guest and the kitchen, and have Kareena look at any health condition."
+            if health_str
+            else "The guest gave no health or food notes. Ask about allergies and health conditions before booking."
         ),
-        "clinicalAndEnduranceNotes": clinical_and_endurance,
         "routedTo": list(settings.FOUNDER_INQUIRY_EMAILS),
-        "generatedBy": "KAI Clinical & Endurance AI Concierge",
+        "generatedBy": "KAI template",
     }
 
     # Attempt live fast LLM enrichment if GROQ_API_KEY is configured
@@ -526,17 +383,17 @@ def generate_llm_suggested_plan(
                 f"Selected Retreat: {sanctuary_label}\n"
                 f"Room Preference: {room_label}\n"
                 f"Movement Experience: {movement_experience}\n"
-                f"Health/Dietary Notes: {health_str}\n"
-                f"Intentions: {intentions_str}\n\n"
-                "Create a concise JSON object with keys: 'summary' (2 sentences personalized to the guest's intentions and health notes), "
-                "'peaceAndPiecesThesis' (1 sentence connecting 'where your peace within can blend with the pieces around' to their goals), "
-                "and 'clinicalAndEnduranceNotes' (2 sentences combining Kareena Islam BSN RN somatic care and Armaan Islam Ironman recovery)."
+                f"Health/Dietary Notes: {health_str or 'none given'}\n"
+                f"Hopes for the trip: {intentions_str or 'none given'}\n\n"
+                "Create a concise JSON object with keys: 'summary' (2 sentences on what the guest wants and what to ask them), "
+                "'peaceAndPiecesThesis' (1 sentence: how to make this trip a good one for them), "
+                "and 'clinicalAndEnduranceNotes' (2 sentences: health and food points to confirm, or what to ask if none were given)."
             )
             raw_llm = query_llm_chat(
-                "You are the KAI Wellness Retreats AI Concierge for Founders Kareena Islam (BSN, RN, RYT) and Armaan Islam (Ironman Athlete & Business Lead). "
+                "You help Kareena and Armaan Islam, who run KAI Wellness Retreats, a small group travel company. "
                 "You draft a plan for the founders to review. Use only the details given. Never promise an allergen-free environment, "
                 "medical safety or a health outcome: note allergies and health details as items for the founders to confirm with the kitchen and the guest. "
-                "Write plainly and warmly, without words like serene, seamless, harmonious or journey. Return valid JSON only.",
+                "Write plainly and warmly, without words like serene, seamless, harmonious, somatic or journey. Return valid JSON only.",
                 prompt,
                 temperature=0.3,
                 max_tokens=PLAN_MAX_TOKENS,

@@ -340,7 +340,7 @@ export default function CohortWorkspace({
                 });
               }}
               className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FAF7F2] hover:bg-[#F2ECE4] text-[#2D3E35] border border-[#E5DDD0] transition-colors cursor-pointer"
-              title="Print rooming and guest manifest"
+              title="Print the room and guest list"
             >
               <Printer className="w-3.5 h-3.5 text-[#2D3E35]" />
               <span>Rooming List</span>

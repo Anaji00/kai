@@ -199,7 +199,7 @@ def cancellation_terms(paid: float, deposit: float, days_prior: int, medical_cer
             "forfeiture_penalty": fee,
             "policy_note": (
                 f"Over 60 days before retreat start. Paid funds above deposit (${above_deposit:,.2f}) refunded. "
-                f"Paid deposit converted to Future Sanctuary Credit (${credit:,.2f}) minus ${fee:.2f} administration fee. "
+                f"Paid deposit kept as credit for a later retreat (${credit:,.2f}) minus ${fee:.2f} administration fee. "
                 f"(Total collected to date: ${paid:,.2f})."
             ),
         }
@@ -210,8 +210,8 @@ def cancellation_terms(paid: float, deposit: float, days_prior: int, medical_cer
             "concierge_credit": paid,
             "forfeiture_penalty": 0.0,
             "policy_note": (
-                f"Physician medical exemption certificate verified. 100% of collected funds (${paid:,.2f}) "
-                f"converted to 18-month KAI Sanctuary Concierge Credit with zero penalty."
+                f"Cancelled for a medical reason with a doctor's certificate. 100% of collected funds (${paid:,.2f}) "
+                f"kept as credit for a later retreat within 18 months, without a fee."
             ),
         }
     if days_prior >= 30:
@@ -233,7 +233,7 @@ def cancellation_terms(paid: float, deposit: float, days_prior: int, medical_cer
         "forfeiture_penalty": paid,
         "policy_note": (
             f"Less than 30 days prior to departure. Collected funds (${paid:,.2f}) are non-refundable. "
-            f"Official Itemized Insurance Claim Statement staged for travel insurance reimbursement."
+            f"A statement for the travel insurance can be prepared."
         ),
     }
 

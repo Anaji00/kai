@@ -254,7 +254,7 @@ def test_email_forwarded_from_founder_without_explicit_label_never_leaks_founder
     assert "<" not in entities["extracted_name"]
     assert "kareena" not in entities["extracted_name"].lower()
     assert entities["flight_number"] == "UA 1420"
-    assert entities["cabin_class"] == "Lie-Flat Business / First Class"
+    assert entities["cabin_class"] == "Business or first class"
 
 
 def test_email_prompt_injection_and_xss_sanitized_in_staging_intake_and_draft(client_and_db):

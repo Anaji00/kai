@@ -112,10 +112,10 @@ export default function LeadsQueuePage() {
   ];
 
   const modalities = [
-    { id: "reformer_pilates", label: "Reformer Pilates & Somatics" },
-    { id: "practitioner", label: "Sound (432Hz) & Breathwork" },
-    { id: "clinic", label: "Longevity & Cellular Clinics" },
-    { id: "corporate", label: "Executive Leadership Circles" },
+    { id: "reformer_pilates", label: "Pilates and movement" },
+    { id: "practitioner", label: "Sound and breathwork" },
+    { id: "clinic", label: "Health clinics" },
+    { id: "corporate", label: "Business groups" },
   ];
 
   return (
@@ -124,10 +124,10 @@ export default function LeadsQueuePage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="font-serif text-3xl font-bold text-[#2D3E35] tracking-tight">
-            Partner Wellness Studios &amp; Practices
+            Partner studios
           </h1>
           <p className="text-sm text-[#5C6B5E] mt-1">
-            Discover, curate, and invite premier holistic studios to refer private guests to KAI retreats.
+            Studios and clinics that could send guests to our retreats.
           </p>
         </div>
 
@@ -147,18 +147,18 @@ export default function LeadsQueuePage() {
           <div className="flex items-center space-x-2">
             <Sparkles className="w-4 h-4 text-[#C07D63]" />
             <span className="font-serif text-base font-bold text-[#2D3E35]">
-              Studio Discovery Finder (Personalized Founder Approval)
+              Find studios
             </span>
           </div>
           <span className="text-[11px] font-medium text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-            Awaiting Founder Review
+            Waiting for you
           </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-semibold text-[#5C6B5E] mb-1">
-              Metropolitan Feeder Market
+              City
             </label>
             <select
               value={selectedCity}
@@ -175,7 +175,7 @@ export default function LeadsQueuePage() {
 
           <div>
             <label className="block text-xs font-semibold text-[#5C6B5E] mb-1">
-              Practice Focus / Partner Specialization
+              Type of studio
             </label>
             <select
               value={selectedCategory}
@@ -197,7 +197,7 @@ export default function LeadsQueuePage() {
               className="w-full inline-flex items-center justify-center space-x-2 px-4 py-2.5 text-xs font-bold text-white bg-[#2D3E35] hover:bg-[#1F2C25] rounded-lg transition-all shadow-sm"
             >
               <Sparkles className={`w-3.5 h-3.5 text-[#C07D63] ${discovering ? "animate-spin" : ""}`} />
-              <span>{discovering ? "Discovering Studios..." : "Run Studio Discovery Worker"}</span>
+              <span>{discovering ? "Searching…" : "Search"}</span>
             </button>
           </div>
         </div>
@@ -218,7 +218,7 @@ export default function LeadsQueuePage() {
                 : "text-[#5C6B5E] hover:bg-[#F2ECE4]"
             }`}
           >
-            {st === "ALL" ? "All Targets" : st.replace(/_/g, " ")}
+            {st === "ALL" ? "All studios" : st.replace(/_/g, " ")}
           </button>
         ))}
       </div>
@@ -227,9 +227,9 @@ export default function LeadsQueuePage() {
       {leads.length === 0 ? (
         <div className="text-center py-12 bg-white rounded-xl border border-[#E5DDD0] shadow-sm">
           <Building2 className="w-8 h-8 text-[#5C6B5E] mx-auto mb-2 opacity-60" />
-          <div className="text-sm font-semibold text-[#2D3E35]">No partner leads in queue</div>
+          <div className="text-sm font-semibold text-[#2D3E35]">No studios yet</div>
           <p className="text-xs text-[#5C6B5E] mt-1">
-            Click &quot;Run Studio Discovery Worker&quot; above to scan metropolitan feeder markets.
+            Search for a city above.
           </p>
         </div>
       ) : (
@@ -372,7 +372,7 @@ export default function LeadsQueuePage() {
                 {/* Footer Action */}
                 <div className="pt-2 border-t border-[#E5DDD0]/70 flex items-center justify-between">
                   <span className="text-[11px] text-[#5C6B5E]">
-                    {isApproved && lead.reviewed_by ? `Approved by ${lead.reviewed_by}` : "1-Click approval"}
+                    {isApproved && lead.reviewed_by ? `Approved by ${lead.reviewed_by}` : "Needs your approval"}
                   </span>
 
                   {isPending ? (
@@ -382,12 +382,12 @@ export default function LeadsQueuePage() {
                       className="inline-flex items-center space-x-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#2D3E35] hover:bg-[#1F2C25] rounded-md transition-all shadow-sm"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      <span>{approvingId === lead.id ? "Approving..." : "Approve & Authorize Outreach"}</span>
+                      <span>{approvingId === lead.id ? "Approving..." : "Approve"}</span>
                     </button>
                   ) : (
                     <span className="inline-flex items-center space-x-1 text-xs text-emerald-800 font-semibold bg-emerald-100 px-2.5 py-1 rounded-md">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Authorized for Co-Hosting</span>
+                      <span>Approved</span>
                     </span>
                   )}
                 </div>

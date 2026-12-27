@@ -565,7 +565,7 @@ def test_communications_health_and_copilot_ops_tools(test_db_client, monkeypatch
     assert sweep_plan is not None
     assert sweep_plan["handled"] is True
     assert sweep_plan["safety_tier"] == "tier_c"
-    assert "Milestone sweep complete" in sweep_plan["response_text"]
+    assert "Reminders checked" in sweep_plan["response_text"]
 
 
 # ──── 7. Production DB Schema Migration Verification ────

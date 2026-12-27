@@ -69,7 +69,7 @@ class KaiTravelCRMClient:
                 own.commit()
                 return result
         from backend.sidecar.models import CRMClient, CRMTrip
-        from backend.sidecar.services.cohort_capacity import lock_cohort, refresh_spots, require_place
+        from backend.sidecar.services.cohort_capacity import find_cohort, lock_cohort, refresh_spots, require_place
         from backend.sidecar.services.crm_ledger import refresh_client_totals
 
         clinical_profile = clinical_profile or {}
@@ -148,19 +148,21 @@ class KaiTravelCRMClient:
                 "cabin_class": flight_request.get("cabin_class") or "not chosen yet",
                 "smart_tracking": "PENDING_TICKET_NUMBER",
                 "live_status": "AWAITING_FLIGHT_DETAILS",
-                "meet_and_greet": "Chilled adaptogenic welcome at arrivals"
+                "meet_and_greet": "Airport pickup to be arranged"
             }
             activities.insert(0, {
                 "type": "FLIGHT",
                 "day": 1,
-                "title": f"Smart Flight: {flight_block['airline']} ({flight_block['departure_airport']} -> {flight_block['arrival_airport']})",
-                "description": f"Cabin Class: {flight_block['cabin_class']} | VIP Ground Transfer Synced"
+                "title": f"Flight {flight_block['departure_airport']} to {flight_block['arrival_airport']}" + (f" with {flight_block['airline']}" if flight_block["airline"] else ""),
+                "description": f"Cabin: {flight_block['cabin_class']}"
             })
 
         # 3. UPSERT CRMTrip in native database
         sanctuary_title = (sanctuary_slug or "puerto-vallarta-2027").replace("-", " ").title()
         trip_id = f"kai_trp_{uuid.uuid4().hex[:12]}"
-        dates_label = "Fall 2027" if "puerto" in (sanctuary_slug or "") else "2027 Cohort Window"
+        cohort = find_cohort(db, slug)
+        dates_label = (cohort.dates if cohort else None) or "Dates to be confirmed"
+        trip_title = cohort.title if cohort else f"KAI Retreat: {sanctuary_title}"
 
         crm_trip = CRMTrip(
             crm_trip_id=trip_id,
@@ -168,7 +170,7 @@ class KaiTravelCRMClient:
             client_name=client_name,
             client_email=clean_email,
             sanctuary_slug=sanctuary_slug or "puerto-vallarta-2027",
-            title=f"KAI Wellness Sanctuary - {sanctuary_title}",
+            title=trip_title,
             dates=dates_label,
             room_tier=room_tier or "Private Luxury Suite",
             status="PROPOSED_ITINERARY",
@@ -216,7 +218,7 @@ class KaiTravelCRMClient:
 
         trip_payload = {
             "id": trip_id,
-            "title": f"KAI Wellness Sanctuary - {(sanctuary_slug or 'puerto-vallarta-2027').replace('-', ' ').title()}",
+            "title": trip_title,
             "contact_id": contact_id,
             "room_tier": room_tier or "Private Luxury Suite",
             "capacity_limit": 14,
@@ -231,7 +233,7 @@ class KaiTravelCRMClient:
             "payment_authorization": {
                 "status": "PENDING_CLIENT_AUTHORIZATION",
                 "managed_by": "KAI_NATIVE_CRM",
-                "description": "Handled natively in KAI Travel CRM with card authorization and deposit scheduling.",
+                "description": "Deposit and payments are recorded in the CRM.",
             },
             "smart_flights": [flight_block] if flight_block else [],
             "activities": activities

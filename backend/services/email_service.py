@@ -411,12 +411,12 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
     <div style="font-family: 'Georgia', serif; color: #2D3E35; max-width: 640px; margin: 0 auto; padding: 32px; background-color: #FAF7F2; border: 1px solid #E5DDD0; border-radius: 12px; line-height: 1.6;">
         {_reply_goes_to_guest_notice(guest_email)}
         <div style="border-bottom: 1px solid #E5DDD0; padding-bottom: 16px; margin-bottom: 20px;">
-            <span style="font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #5C6B5E; font-weight: 600;">KAI Sanctuary Reservation Desk</span>
-            <h2 style="color: #2D3E35; margin: 4px 0 0 0; font-size: 24px; font-weight: normal;">New Sanctuary Reservation Inquiry</h2>
+            <span style="font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #5C6B5E; font-weight: 600;">KAI Wellness Retreats</span>
+            <h2 style="color: #2D3E35; margin: 4px 0 0 0; font-size: 24px; font-weight: normal;">New booking request</h2>
         </div>
 
         <p style="font-size: 14px; margin: 0 0 16px 0;">
-            A new guest has submitted a reservation inquiry and signed the liability waiver. Details below:
+            A guest asked to book on the website and signed the waiver.
         </p>
 
         <div style="background-color: #F2ECE4; padding: 18px; border-radius: 8px; border: 1px solid #E5DDD0; margin-bottom: 20px; font-size: 13px;">
@@ -426,18 +426,18 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
             <p style="margin: 0;"><strong>Suite Preference:</strong> {room_pref}</p>
         </div>
 
-        <h3 style="color: #5C6B5E; font-size: 16px; margin: 20px 0 10px 0; border-bottom: 1px solid #E5DDD0; padding-bottom: 6px;">Guest Details &amp; Movement Tier:</h3>
+        <h3 style="color: #5C6B5E; font-size: 16px; margin: 20px 0 10px 0; border-bottom: 1px solid #E5DDD0; padding-bottom: 6px;">Guest</h3>
         <p style="font-size: 13px; margin: 4px 0;"><strong>Full Legal Name:</strong> {guest_name}</p>
         <p style="font-size: 13px; margin: 4px 0;"><strong>Email:</strong> <a href="mailto:{guest_email}" style="color: #C07D63;">{guest_email}</a></p>
         <p style="font-size: 13px; margin: 4px 0;"><strong>Phone:</strong> {phone}</p>
         <p style="font-size: 13px; margin: 4px 0;"><strong>Movement Experience:</strong> {movement_exp}</p>
         <p style="font-size: 13px; margin: 4px 0;"><strong>Passport Status:</strong> {passport_status}</p>
 
-        <h3 style="color: #5C6B5E; font-size: 16px; margin: 20px 0 10px 0; border-bottom: 1px solid #E5DDD0; padding-bottom: 6px;">Dietary, Health &amp; Intentions:</h3>
-        <p style="font-size: 13px; margin: 4px 0;"><strong>Dietary Requirements &amp; Health:</strong> {health_notes}</p>
-        <p style="font-size: 13px; margin: 4px 0;"><strong>Personal Intention:</strong> {intentions}</p>
+        <h3 style="color: #5C6B5E; font-size: 16px; margin: 20px 0 10px 0; border-bottom: 1px solid #E5DDD0; padding-bottom: 6px;">Food, health and wishes</h3>
+        <p style="font-size: 13px; margin: 4px 0;"><strong>Food and health:</strong> {health_notes}</p>
+        <p style="font-size: 13px; margin: 4px 0;"><strong>Wants from the trip:</strong> {intentions}</p>
 
-        <h3 style="color: #C07D63; font-size: 16px; margin: 20px 0 10px 0; border-bottom: 1px solid #E5DDD0; padding-bottom: 6px;">Legal Release of Liability:</h3>
+        <h3 style="color: #C07D63; font-size: 16px; margin: 20px 0 10px 0; border-bottom: 1px solid #E5DDD0; padding-bottom: 6px;">Waiver</h3>
         <p style="font-size: 13px; margin: 4px 0;"><strong>Electronic Signature:</strong> {waiver_signed_by}</p>
         <p style="font-size: 13px; margin: 4px 0;"><strong>Timestamp:</strong> {waiver_signed_at}</p>
         <p style="font-size: 12px; color: #5C6B5E; margin: 4px 0;">Assumption of Risk &amp; Release of Liability Waiver accepted.</p>
@@ -445,7 +445,7 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
         <hr style="border: none; border-top: 1px solid #E5DDD0; margin: 24px 0;" />
         <p style="font-size: 11px; color: #738475; margin: 0;">
             Routed directly to <strong>kareena@grandtravelcruise.com</strong> &amp; <strong>armaan@grandtravelcruise.com</strong>.
-            This inquiry is staged in the Concierge Portal for personal review.
+            The request is waiting in the CRM.
         </p>
     </div>
     """

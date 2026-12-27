@@ -8,6 +8,7 @@ from backend.sidecar.schemas import CalendarEventCreate, CalendarEventResponse
 from backend.sidecar.services.calendar_service import (
     get_all_calendar_events,
     create_calendar_event,
+    utc_text,
     generate_ical_feed
 )
 
@@ -74,8 +75,8 @@ def add_calendar_event(
             title=event.title,
             sanctuary_slug=event.sanctuary_slug,
             category=event.category,
-            start_time=event.start_time.isoformat(),
-            end_time=event.end_time.isoformat(),
+            start_time=utc_text(event.start_time),
+            end_time=utc_text(event.end_time),
             guest_name=event.guest_name,
             location=event.location,
             notes=event.notes,

@@ -15,7 +15,7 @@ CURATED_WELLNESS_PARTNERS: List[Dict[str, Any]] = [
         "phone": "+1 713-555-0142",
         "location": "Houston, TX",
         "website": "https://riveroaksreformer.com",
-        "focus": "High-net-worth reformer Pilates & postural rehabilitation",
+        "focus": "Reformer Pilates",
     },
     {
         "business_name": "Atelier Sound & Breathwork Austin",
@@ -25,7 +25,7 @@ CURATED_WELLNESS_PARTNERS: List[Dict[str, Any]] = [
         "phone": "+1 512-555-0188",
         "location": "Austin, TX",
         "website": "https://ateliersoundaustin.com",
-        "focus": "Acoustic frequency therapy (432Hz) & somatic emotional release",
+        "focus": "Sound baths and breathwork",
     },
     {
         "business_name": "Preston Hollow Longevity & Hyperbaric Clinic",
@@ -35,7 +35,7 @@ CURATED_WELLNESS_PARTNERS: List[Dict[str, Any]] = [
         "phone": "+1 214-555-0199",
         "location": "Dallas, TX",
         "website": "https://prestonhollowlongevity.com",
-        "focus": "Vagal tone diagnostics, cellular biomarker rejuvenation, executive health",
+        "focus": "Health checks and longevity care",
     },
     {
         "business_name": "SoHo Sanctuary Movement Studio",
@@ -45,7 +45,7 @@ CURATED_WELLNESS_PARTNERS: List[Dict[str, Any]] = [
         "phone": "+1 212-555-0164",
         "location": "New York, NY",
         "website": "https://sohosanctuary.com",
-        "focus": "Boutique Pilates, restorative yoga, corporate burnout decompression",
+        "focus": "Pilates and yoga",
     },
     {
         "business_name": "Gold Coast Restorative & Sound Arts",
@@ -55,7 +55,7 @@ CURATED_WELLNESS_PARTNERS: List[Dict[str, Any]] = [
         "phone": "+1 312-555-0173",
         "location": "Chicago, IL",
         "website": "https://goldcoastrestorative.com",
-        "focus": "Sound architecture, bio-field entrainment, nervous system recovery",
+        "focus": "Sound baths",
     },
     {
         "business_name": "Brentwood Executive Health Circle",
@@ -65,7 +65,7 @@ CURATED_WELLNESS_PARTNERS: List[Dict[str, Any]] = [
         "phone": "+1 310-555-0155",
         "location": "Los Angeles, CA",
         "website": "https://brentwoodhealthcircle.com",
-        "focus": "Founders, venture partners, and leaders seeking restorative retreats",
+        "focus": "Health program for company leaders",
     }
 ]
 
@@ -102,12 +102,9 @@ def discover_and_stage_leads(
 
         # Formulate custom B2B collaboration thesis
         outreach_thesis = (
-            f"Target Partner: {item['business_name']} ({item['location']}). "
-            f"Specialization: {item['focus']}. "
-            f"Partnership Vision: Co-curate an exclusive, private 12–14 guest immersion for their top-tier clientele. "
-            f"KAI provides clinical nurse oversight by Kareena Islam, 4-7-8 vagal restoration protocols, and full VIP flight "
-            f"and ground logistics coordinated by Grand Travel & Cruise. Studio founder receives co-host honorarium and "
-            f"customized group booking portal."
+            f"{item['business_name']} in {item['location']}. What they do: {item['focus']}. "
+            f"Idea: ask whether they would like to bring a group on one of our trips. Groups are kept to 14 guests at most, "
+            f"and Grand Travel & Cruise can help with flights and transfers."
         )
 
         lead = StagedLead(
@@ -128,7 +125,7 @@ def discover_and_stage_leads(
         draft = ActionDraft(
             type="partner_outreach",
             guest_name=item["business_name"],
-            content=f"PROPOSED PARTNER OUTREACH ({item['location']}):\n{outreach_thesis}\nContact: {item['contact_name']} ({item['email']})",
+            content=f"Possible partner:\n{outreach_thesis}\nContact: {item['contact_name']} ({item['email']})",
             status="pending_review"
         )
         db.add(draft)

@@ -98,7 +98,7 @@ def submit_flight_request(data: FlightRequestCreate, db: Session = Depends(get_d
             db=db,
             recipient_phone=settings.OPERATOR_NOTIFICATION_PHONE,
             recipient_name="Grand Travel Flight Desk",
-            message_body=f"Grand Travel Flight Desk: VIP {clean_cabin} request from {clean_guest_name} ({clean_airport}). Staged for itinerary review.",
+            message_body=f"Flight request from {clean_guest_name}: {clean_cabin} from {clean_airport}.",
             dispatch_type="OPERATIONAL_ALERT"
         )
 
@@ -107,12 +107,12 @@ def submit_flight_request(data: FlightRequestCreate, db: Session = Depends(get_d
             type="flight_coordination",
             guest_name=clean_guest_name,
             content=(
-                f"VIP Flight Coordination Request: {clean_guest_name}\n"
-                f"Departure Airport: {clean_airport} | Cabin: {clean_cabin}\n"
-                f"Preferred Airline: {clean_airline or 'Flexible / Host Agency Preferred'}\n"
-                f"Booking Ref: {clean_ref or 'Direct Air Request'}\n"
-                f"Special Requests: {clean_special or 'Lie-flat seating & tarmac chauffeur meet'}\n\n"
-                f"Approving this draft dispatches the flight booking request to Grand Travel & Cruise (Funjet 500 Club volume desk)."
+                f"Flight request from {clean_guest_name}\n"
+                f"Flying from: {clean_airport} | Cabin: {clean_cabin}\n"
+                f"Airline: {clean_airline or 'no preference'}\n"
+                f"Booking: {clean_ref or 'none given'}\n"
+                f"Special Requests: {clean_special or 'none'}\n\n"
+                f"Approving sends this request to Grand Travel & Cruise."
             ),
             status="pending_review"
         )

@@ -231,7 +231,7 @@ def _extract_missing_items(trip: CRMTrip, client: Optional[CRMClient], today: da
 
     owed = balance_due(trip)
     if owed > 0:
-        missing.append(f"Remaining sanctuary balance (${owed:,.2f} {trip.currency or 'USD'})")
+        missing.append(f"Remaining balance (${owed:,.2f} {trip.currency or 'USD'})")
 
     return missing
 

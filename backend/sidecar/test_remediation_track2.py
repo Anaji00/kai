@@ -552,7 +552,7 @@ def test_bad_weather_moves_one_day_of_one_retreat(admin_client):
     assert res.json()["updated_trips_count"] == 1
     first, second = read(CRMTrip, here["id"]).itinerary_blocks
     assert first == blocks[0]
-    assert (second["title"], second["description"]) == ("Pranayama", "Bring a mat") and "Dome" in second["location"]
+    assert (second["title"], second["description"]) == ("Pranayama", "Bring a mat") and second["location"].startswith("Indoors")
     assert read(CRMTrip, there["id"]).itinerary_blocks == read(CRMTrip, quote["id"]).itinerary_blocks == blocks
 
 

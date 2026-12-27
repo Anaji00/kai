@@ -276,7 +276,7 @@ export default function DraftsQueuePage() {
             onClick={handleSendWhatsAppDigest}
             disabled={sendingDigest}
             className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-xl transition-colors shadow-sm disabled:opacity-50"
-            title="Send a summary of what is waiting to the founders' WhatsApp"
+            title="Send a summary of what is waiting to Kareena and Armaan on WhatsApp"
           >
             {sendingDigest ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />

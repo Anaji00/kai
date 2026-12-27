@@ -18,6 +18,17 @@ import {
   StagedEmail,
 } from "@/lib/sidecar-api";
 import { formatMoment } from "@/lib/crm-display";
+import { retreatName } from "@/lib/staff-retreats";
+
+const INTENT_WORDS: Record<string, string> = {
+  GUEST_INQUIRY: "Guest inquiry",
+  GUEST_INTAKE_INQUIRY: "Guest inquiry",
+  VOUCHER_CONFIRMATION: "Booking confirmation",
+  FLIGHT_TRANSFER_UPDATE: "Flight or transfer",
+  CORPORATE_RETREAT_PROPOSAL: "Company retreat",
+};
+
+const DETAIL_WORDS: Record<string, string> = { matched_sanctuary: "retreat", cabin_class: "cabin", confirmation_code: "booking number" };
 
 export default function EmailsTriagePage() {
   const [emails, setEmails] = useState<StagedEmail[]>([]);
@@ -25,13 +36,9 @@ export default function EmailsTriagePage() {
   const [loading, setLoading] = useState(true);
 
   // Ingest simulation modal/form
-  const [sender, setSender] = useState("concierge@grandtravel.com");
-  const [subject, setSubject] = useState(
-    "Flight Itinerary & VIP Transfer: Eleanor Vance (NOS-VILLA-2026-884)"
-  );
-  const [rawBody, setRawBody] = useState(
-    `Hello Kareena,\n\nGrand Travel & Cruise has issued Eleanor Vance's business class flight from Houston (IAH) to Liberia Costa Rica (LIR).\nBooking Reference: KAI-VANCE88\nConfirmation Code: NOS-VILLA-2026-884\nArrival: Nov 14, 2026 at 13:45 local time.\nPrivate ground transfer coordinated with adaptogenic hydration.\n\nWarm regards,\nGrand Travel Flight Desk`
-  );
+  const [sender, setSender] = useState("");
+  const [subject, setSubject] = useState("");
+  const [rawBody, setRawBody] = useState("");
   const [ingesting, setIngesting] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
 
@@ -71,6 +78,9 @@ export default function EmailsTriagePage() {
     setIngesting(true);
     try {
       await ingestEmail(sender, subject, rawBody);
+      setSender("");
+      setSubject("");
+      setRawBody("");
       await loadEmails();
       notify("The email was read and is waiting for your review.");
     } catch (e) {
@@ -100,10 +110,10 @@ export default function EmailsTriagePage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="font-serif text-3xl font-bold text-[#2D3E35] tracking-tight">
-            Guest Concierge Inbox &amp; Message Queue
+            Emails
           </h1>
           <p className="text-sm text-[#5C6B5E] mt-1">
-            AI Assistant automatically reads guest emails, organizes flight details &amp; booking numbers, and drafts replies for your 1-click review.
+            Kai reads each email, picks out flights and booking numbers, and writes a reply for you to check.
           </p>
         </div>
 
@@ -117,24 +127,24 @@ export default function EmailsTriagePage() {
         </button>
       </div>
 
-      {/* Simulator: Send inbound test email */}
+      {/* For an email that arrived somewhere else */}
       <div className="bg-white rounded-xl border border-[#E5DDD0] p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between border-b border-[#E5DDD0]/70 pb-3">
           <div className="flex items-center space-x-2">
             <Mail className="w-4 h-4 text-[#C07D63]" />
             <h2 className="font-serif text-base font-bold text-[#2D3E35]">
-              Simulate Inbound Concierge / Supplier Email
+              Add an email by hand
             </h2>
           </div>
           <span className="text-[11px] font-medium text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 flex items-center space-x-1">
             <ShieldCheck className="w-3 h-3 text-emerald-600" />
-            <span>Prepared for Your Review (Not Sent Yet)</span>
+            <span>Nothing is sent</span>
           </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
           <div>
-            <label className="block font-semibold text-[#5C6B5E] mb-1">Sender Email</label>
+            <label className="block font-semibold text-[#5C6B5E] mb-1">From (email address)</label>
             <input
               type="email"
               value={sender}
@@ -144,7 +154,7 @@ export default function EmailsTriagePage() {
           </div>
 
           <div>
-            <label className="block font-semibold text-[#5C6B5E] mb-1">Email Subject</label>
+            <label className="block font-semibold text-[#5C6B5E] mb-1">Subject</label>
             <input
               type="text"
               value={subject}
@@ -155,7 +165,7 @@ export default function EmailsTriagePage() {
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-[#5C6B5E] mb-1">Email Body Text</label>
+          <label className="block text-xs font-semibold text-[#5C6B5E] mb-1">Text of the email</label>
           <textarea
             rows={4}
             value={rawBody}
@@ -167,11 +177,11 @@ export default function EmailsTriagePage() {
         <div className="flex justify-end">
           <button
             onClick={handleIngest}
-            disabled={ingesting}
+            disabled={ingesting || !sender.trim() || !rawBody.trim()}
             className="inline-flex items-center space-x-2 px-4 py-2 text-xs font-bold text-white bg-[#2D3E35] hover:bg-[#1F2C25] rounded-md transition-all shadow-sm"
           >
             <Send className="w-3.5 h-3.5" />
-            <span>{ingesting ? "Agent Parsing..." : "Ingest & Run AI Parsing Agent"}</span>
+            <span>{ingesting ? "Reading…" : "Read this email"}</span>
           </button>
         </div>
       </div>
@@ -200,9 +210,9 @@ export default function EmailsTriagePage() {
       {emails.length === 0 ? (
         <div className="text-center py-12 bg-white rounded-xl border border-[#E5DDD0] shadow-sm">
           <Mail className="w-8 h-8 text-[#5C6B5E] mx-auto mb-2 opacity-60" />
-          <div className="text-sm font-semibold text-[#2D3E35]">No staged emails in queue</div>
+          <div className="text-sm font-semibold text-[#2D3E35]">No emails yet</div>
           <p className="text-xs text-[#5C6B5E] mt-1">
-            Simulate an inbound email above or wait for concierge forwards.
+            Paste one above, or wait for the next to arrive.
           </p>
         </div>
       ) : (
@@ -225,7 +235,7 @@ export default function EmailsTriagePage() {
                         {email.subject}
                       </h3>
                       <span className="px-2 py-0.5 rounded font-mono text-[10px] font-bold bg-[#F2ECE4] text-[#5C6B5E] uppercase">
-                        {email.parsed_intent || "GENERAL_INQUIRY"}
+                        {INTENT_WORDS[email.parsed_intent ?? ""] ?? "Question"}
                       </span>
                     </div>
                     <div className="text-xs text-[#5C6B5E]">
@@ -243,7 +253,7 @@ export default function EmailsTriagePage() {
                     {isPending ? (
                       <>
                         <Clock className="w-3 h-3 text-amber-700" />
-                        <span>PENDING OPERATOR TRIAGE</span>
+                        <span>Waiting for you</span>
                       </>
                     ) : (
                       <>
@@ -254,19 +264,20 @@ export default function EmailsTriagePage() {
                   </span>
                 </div>
 
-                {/* Extracted Entities Chips */}
+                {/* Details found in the email */}
                 <div className="flex flex-wrap gap-2 text-xs bg-[#FAF7F2] p-3 rounded-lg border border-[#E5DDD0]">
                   <span className="font-semibold text-[#5C6B5E] text-[11px] self-center">
-                    Extracted Entities:
+                    Found in the email:
                   </span>
                   {Object.entries(email.parsed_entities || {}).map(([k, v]) => {
-                    if (!v) return null;
+                    if (!v || k === "routed_founders") return null;
                     return (
                       <span
                         key={k}
                         className="px-2 py-0.5 rounded bg-white border border-[#E5DDD0] font-mono text-[10px] text-[#2D3E35]"
                       >
-                        <strong>{k.replace("extracted_", "")}:</strong> {String(v)}
+                        <strong>{DETAIL_WORDS[k] ?? k.replace("extracted_", "").replace(/_/g, " ")}:</strong>{" "}
+                        {k === "matched_sanctuary" ? retreatName(String(v)) : String(v)}
                       </span>
                     );
                   })}
@@ -275,7 +286,7 @@ export default function EmailsTriagePage() {
                 {/* Suggested Action Box */}
                 <div className="p-3 bg-[#FAF7F2]/60 rounded-lg border border-[#E5DDD0] space-y-1 text-xs">
                   <div className="font-semibold text-[#5C6B5E] uppercase tracking-wider text-[10px]">
-                    AI Agent Suggested Triage Action:
+                    Suggested next step:
                   </div>
                   <div className="text-[#2D3E35] leading-relaxed">
                     {email.suggested_action || "Review email and coordinate with guest."}
@@ -285,7 +296,7 @@ export default function EmailsTriagePage() {
                 {/* Footer Action */}
                 <div className="pt-2 border-t border-[#E5DDD0]/70 flex items-center justify-between">
                   <span className="text-[11px] text-[#5C6B5E]">
-                    {isApproved && email.reviewed_by ? `Authorized by ${email.reviewed_by}` : "1-Click Operator Approval"}
+                    {isApproved && email.reviewed_by ? `Approved by ${email.reviewed_by}` : "Needs your approval"}
                   </span>
 
                   {isPending ? (
@@ -295,12 +306,12 @@ export default function EmailsTriagePage() {
                       className="inline-flex items-center space-x-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#2D3E35] hover:bg-[#1F2C25] rounded-md transition-all shadow-sm"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>{approvingId === email.id ? "Approving..." : "Authorize & Execute Action"}</span>
+                      <span>{approvingId === email.id ? "Approving..." : "Approve"}</span>
                     </button>
                   ) : (
                     <span className="inline-flex items-center space-x-1 text-xs text-emerald-800 font-semibold bg-emerald-100 px-2.5 py-1 rounded-md">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Triaged & Action Completed</span>
+                      <span>Done</span>
                     </span>
                   )}
                 </div>

@@ -14,7 +14,6 @@ from backend.sidecar.models import (
 from backend.sidecar.services.thesis_rag import seed_sanctuary_knowledge, generate_pre_call_thesis
 from backend.sidecar.services.geo_routing_service import seed_default_routes_and_pois_if_empty
 from backend.sidecar.services.dining_service import seed_default_dining_if_empty
-from backend.sidecar.services.reviews_service import seed_default_reviews_if_empty
 
 logger = logging.getLogger("kai_synthetic_data_seeder")
 
@@ -408,7 +407,6 @@ def seed_all_synthetic_data(db: Session, force_reset: bool = False) -> Dict[str,
     seed_sanctuary_knowledge(db)
     seed_default_routes_and_pois_if_empty(db)
     seed_default_dining_if_empty(db)
-    seed_default_reviews_if_empty(db)
 
     # 2. Synthetic Intakes
     for itk in SYNTHETIC_INTAKES:

@@ -3,7 +3,8 @@ How many places a retreat has left. Every screen and every way of adding a guest
 
 A place is held by each live CRM trip, and by each open website booking whose guest has no trip in that retreat yet.
 """
-from typing import Optional, Tuple
+import re
+from typing import List, Optional, Tuple
 
 from fastapi import HTTPException
 from sqlalchemy import func
@@ -31,6 +32,15 @@ def lock_cohort(db: Session, slug: Optional[str]) -> None:
 
 def find_cohort(db: Session, slug: Optional[str]) -> Optional[SanctuaryCohort]:
     return db.query(SanctuaryCohort).filter(slug_equals(SanctuaryCohort.slug, slug)).populate_existing().first()
+
+
+def retreat_names(slug: str) -> List[str]:
+    """Every name a retreat's records may carry: "nosara-2027" from the website, "nosara" from calls, emails and older rows."""
+    name = slug.strip().lower()
+    place = re.sub(r"-20\d\d$", "", name)
+    if place.startswith("riviera"):
+        return ["riviera-maya", "riviera-2026", "riviera-maya-2026"]
+    return list({name, place})
 
 
 def occupied_places(db: Session, slug: Optional[str], besides_email: Optional[str] = None) -> int:

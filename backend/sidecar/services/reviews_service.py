@@ -45,6 +45,8 @@ def normalize_sanctuary_slug(slug: Optional[str]) -> Optional[str]:
     s = slug.lower().strip().replace("_", "-")
     if "puerto" in s or "vallarta" in s or "marival" in s:
         return "puerto-vallarta"
+    if "cozumel" in s:
+        return "cozumel"
     if "nosara" in s:
         return "nosara"
     if "amalfi" in s:
@@ -106,11 +108,11 @@ def process_inbound_review_webhook(
         type="guest_reflection",
         guest_name=guest_name,
         content=(
-            f"Inbound Guest Reflection ({sanctuary_slug.title()} Sanctuary):\n"
-            f"Guest: {guest_name} ({stay_dates}) | Rating: {rating}★ ({label})\n"
-            f"Scores: Deep Sleep {sleep_score}/100, Quietude {quiet_score}/100, Attentiveness {care_score}/100\n"
-            f"Reflection: \"{comment}\"\n\n"
-            f"Approving this draft authorizes publishing this reflection to the public website."
+            f"New guest review ({sanctuary_slug.replace('-', ' ').title()})\n"
+            f"Guest: {guest_name} ({stay_dates})\n"
+            f"Rating: {rating}/5\n"
+            f"Review: \"{comment}\"\n\n"
+            f"Approving this publishes the review on the website."
         ),
         status="pending_review",
         target_entity_type="destination_reviews",
@@ -121,116 +123,3 @@ def process_inbound_review_webhook(
     db.commit()
     db.refresh(review)
     return review
-
-
-def seed_default_reviews_if_empty(db: Session) -> None:
-    """
-    Seeds baseline verified guest reviews across all retreats.
-    Ensures Puerto Vallarta (2027 flagship) is always seeded.
-    """
-    existing_slugs = set(r.sanctuary_slug for r in db.query(DestinationReview).all())
-    reviews_to_add = []
-
-    if "puerto-vallarta" not in existing_slugs and "puerto-vallarta-2027" not in existing_slugs:
-        reviews_to_add.extend([
-            DestinationReview(
-                id=generate_uuid_str(),
-                sanctuary_slug="puerto-vallarta",
-                guest_name="Julian Sterling",
-                stay_dates="January 2026 Preview Cohort",
-                overall_rating=5.0,
-                deep_sleep_score=99.0,
-                quietude_score=99.5,
-                clinical_attentiveness_score=100.0,
-                review_text="The 432Hz crystal bowl sound bath at sunset over Banderas Bay with Nurse Kareena completely shifted my nervous system out of fight-or-flight. The private suites at Marival Harmony are acoustic sanctuaries.",
-                sentiment_label="DEEPLY_RESTORATIVE",
-                source="VERIFIED_GUEST",
-                status="PUBLISHED"
-            ),
-            DestinationReview(
-                id=generate_uuid_str(),
-                sanctuary_slug="puerto-vallarta",
-                guest_name="Lady Victoria Beck",
-                stay_dates="January 2026 Preview Cohort",
-                overall_rating=5.0,
-                deep_sleep_score=98.0,
-                quietude_score=98.5,
-                clinical_attentiveness_score=99.5,
-                review_text="Armaan's endurance pacing and Kareena's clinical attention to sleep restoration made this retreat exceptional. The oceanfront villas at Marival Harmony are unmatched for peace.",
-                sentiment_label="HELD_WITH_CARE",
-                source="VERIFIED_GUEST",
-                status="PUBLISHED"
-            )
-        ])
-
-    if "nosara" not in existing_slugs:
-        reviews_to_add.extend([
-            DestinationReview(
-                id=generate_uuid_str(),
-                sanctuary_slug="nosara",
-                guest_name="Elena Rostova",
-                stay_dates="October 2025 Cohort",
-                overall_rating=5.0,
-                deep_sleep_score=98.5,
-                quietude_score=99.0,
-                clinical_attentiveness_score=100.0,
-                review_text="For the first time in four years of tech leadership, I slept eight hours unbroken. Kareena's gentle evening tea ritual and the complete absence of road noise reset my nervous system completely.",
-                sentiment_label="DEEPLY_RESTORATIVE",
-                source="VERIFIED_GUEST",
-                status="PUBLISHED"
-            ),
-            DestinationReview(
-                id=generate_uuid_str(),
-                sanctuary_slug="nosara",
-                guest_name="Dr. Marcus Vance",
-                stay_dates="January 2026 Cohort",
-                overall_rating=5.0,
-                deep_sleep_score=96.0,
-                quietude_score=97.5,
-                clinical_attentiveness_score=99.5,
-                review_text="As an ER physician, I was skeptical of wellness retreats. Having a Registered Nurse lead the circle made all the difference. The sound baths at dusk and organic coastal nutrition were pure medicine.",
-                sentiment_label="HELD_WITH_CARE",
-                source="VERIFIED_GUEST",
-                status="PUBLISHED"
-            )
-        ])
-
-    if "amalfi" not in existing_slugs:
-        reviews_to_add.append(
-            DestinationReview(
-                id=generate_uuid_str(),
-                sanctuary_slug="amalfi",
-                guest_name="Camilla B.",
-                stay_dates="September 2025 Cohort",
-                overall_rating=5.0,
-                deep_sleep_score=97.0,
-                quietude_score=98.0,
-                clinical_attentiveness_score=98.5,
-                review_text="Waking up to the sea breeze on the private terrace in Amalfi and doing gentle breathwork was sublime. Every detail was curated with serene, quiet elegance.",
-                sentiment_label="DEEPLY_RESTORATIVE",
-                source="VERIFIED_GUEST",
-                status="PUBLISHED"
-            )
-        )
-
-    if "bali" not in existing_slugs:
-        reviews_to_add.append(
-            DestinationReview(
-                id=generate_uuid_str(),
-                sanctuary_slug="bali",
-                guest_name="Siddharth M.",
-                stay_dates="November 2025 Cohort",
-                overall_rating=5.0,
-                deep_sleep_score=99.0,
-                quietude_score=99.5,
-                clinical_attentiveness_score=100.0,
-                review_text="The private water blessing at sunrise felt transformative. The quietude in the Ubud hills and tridoshic Ayurvedic meals melted away months of chronic stress.",
-                sentiment_label="DEEPLY_RESTORATIVE",
-                source="VERIFIED_GUEST",
-                status="PUBLISHED"
-            )
-        )
-
-    if reviews_to_add:
-        db.add_all(reviews_to_add)
-        db.commit()

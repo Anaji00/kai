@@ -82,7 +82,7 @@ function openPrintWindow(title: string, bodyHtml: string): void {
 <html lang="en">
 <head>
   <meta charset="utf-8"/>
-  <title>${escHtml(title)} — KAI Sanctuary Dossier</title>
+  <title>${escHtml(title)} — KAI Wellness Retreats</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Inter:wght@300;400;500;600&display=swap');
     
@@ -204,7 +204,7 @@ function openPrintWindow(title: string, bodyHtml: string): void {
   </div>
   ${bodyHtml}
   <div class="footer">
-    <span>KAI Wellness Retreats • Confidential Sanctuary Operations</span>
+    <span>KAI Wellness Retreats • Confidential</span>
     <span>Generated: ${new Date().toISOString()} • Host Agency: Grand Travel & Cruise</span>
   </div>
 </body>
@@ -235,7 +235,7 @@ export function printCohortManifest(data: CohortPrintData): void {
       ? `
     <div class="summary-card" style="margin-top: 12px;">
       <h4 style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #5C6B5E; margin-bottom: 6px;">
-        Operational &amp; Kitchen Protocols
+        Notes for the hotel and kitchen
       </h4>
       <ul style="padding-left: 18px; font-size: 12px; color: #2D3E35;">
         ${data.kitchen_protocols.map((p) => `<li style="margin-bottom: 3px;">${escHtml(p)}</li>`).join("")}
@@ -249,7 +249,7 @@ export function printCohortManifest(data: CohortPrintData): void {
         <img src="/kai-logo.png" style="width: 38px; height: 38px; border-radius: 50%; object-fit: contain;" alt="KAI Logo" />
         <div>
           <h1 class="brand-title">KAI Wellness Retreats</h1>
-          <p class="brand-subtitle">Sanctuary Cohort Manifest &amp; Transit Slip</p>
+          <p class="brand-subtitle">Guest list and arrivals</p>
         </div>
       </div>
       <div style="text-align: right;">
@@ -270,10 +270,10 @@ export function printCohortManifest(data: CohortPrintData): void {
         <tr>
           <th>#</th>
           <th>Guest Name</th>
-          <th>Villa Allocation</th>
+          <th>Room</th>
           <th>Flight / Arrival</th>
           <th>Dietary Requirements</th>
-          <th>Clinical Guidance</th>
+          <th>Health notes</th>
         </tr>
       </thead>
       <tbody>
@@ -283,7 +283,7 @@ export function printCohortManifest(data: CohortPrintData): void {
     ${protocolsHtml}
   `;
 
-  openPrintWindow(`Cohort_Manifest_${data.title.replace(/\s+/g, "_")}`, body);
+  openPrintWindow(`Guest_List_${data.title.replace(/\s+/g, "_")}`, body);
 }
 
 export function printBillingFolio(data: BillingFolioPrintData): void {
@@ -314,7 +314,7 @@ export function printBillingFolio(data: BillingFolioPrintData): void {
         <img src="/kai-logo.png" style="width: 38px; height: 38px; border-radius: 50%; object-fit: contain;" alt="KAI Logo" />
         <div>
           <h1 class="brand-title">KAI Wellness Retreats</h1>
-          <p class="brand-subtitle">Itemized Billing Folio &amp; Wire Settlement Voucher</p>
+          <p class="brand-subtitle">Receipt</p>
         </div>
       </div>
       <div style="text-align: right;">
@@ -364,7 +364,7 @@ export function printBillingFolio(data: BillingFolioPrintData): void {
     </table>
   `;
 
-  openPrintWindow(`Billing_Folio_${data.guest_name.replace(/\s+/g, "_")}`, body);
+  openPrintWindow(`Statement_${data.guest_name.replace(/\s+/g, "_")}`, body);
 }
 
 export function printGuestClinicalDossier(data: ClinicalDossierPrintData): void {
@@ -386,7 +386,7 @@ export function printGuestClinicalDossier(data: ClinicalDossierPrintData): void 
         <img src="/kai-logo.png" style="width: 38px; height: 38px; border-radius: 50%; object-fit: contain;" alt="KAI Logo" />
         <div>
           <h1 class="brand-title">KAI Wellness Retreats</h1>
-          <p class="brand-subtitle">Clinical Safety Protocol &amp; Grounding Dossier</p>
+          <p class="brand-subtitle">Health and activity sheet</p>
         </div>
       </div>
       <div style="text-align: right;">
@@ -400,27 +400,27 @@ export function printGuestClinicalDossier(data: ClinicalDossierPrintData): void 
     <div class="summary-card">
       <h3 style="font-size: 14px; margin-bottom: 4px;">Guest: ${escHtml(data.client_name)}</h3>
       <p style="font-size: 11px; color: #5C6B5E;">
-        Sanctuary: ${escHtml(data.sanctuary)} • Room: ${escHtml(data.room_tier)} • Dietary: ${escHtml(data.dietary_notes || DIET_UNKNOWN)}
+        Retreat: ${escHtml(data.sanctuary)} • Room: ${escHtml(data.room_tier)} • Dietary: ${escHtml(data.dietary_notes || DIET_UNKNOWN)}
       </p>
       ${
         data.blocked_modalities.length > 0
           ? `<p style="margin-top: 8px; font-size: 11px; color: #CF1322; font-weight: 600;">
-              Contraindicated / Blocked Modalities: ${escHtml(data.blocked_modalities.join(" • "))}
+              Not suitable for this guest: ${escHtml(data.blocked_modalities.join(" • "))}
             </p>`
           : `<p style="margin-top: 8px; font-size: 11px; color: #389E0D;">No blocked activities found by the automatic check. This is not a medical clearance.</p>`
       }
     </div>
 
     <h4 style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.1em; color: #5C6B5E; margin-bottom: 8px;">
-      Deterministic Protocol Findings &amp; Safe Adaptations
+      What to watch for
     </h4>
     <table>
       <thead>
         <tr>
           <th>#</th>
           <th>Category</th>
-          <th>Clinical Guidance Rule</th>
-          <th>Prescribed Safe Alternative</th>
+          <th>What to know</th>
+          <th>Do this instead</th>
         </tr>
       </thead>
       <tbody>
@@ -429,7 +429,7 @@ export function printGuestClinicalDossier(data: ClinicalDossierPrintData): void 
     </table>
   `;
 
-  openPrintWindow(`Clinical_Dossier_${data.client_name.replace(/\s+/g, "_")}`, body);
+  openPrintWindow(`Health_Notes_${data.client_name.replace(/\s+/g, "_")}`, body);
 }
 
 export interface PaymentDisputeData {
