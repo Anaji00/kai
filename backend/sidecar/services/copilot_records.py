@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -41,7 +42,8 @@ from backend.sidecar.services.copilot_toolkit import (
     normalize_voice_transcript,
     resolve_cohort_slug,
 )
-from backend.sidecar.services.cohort_capacity import refresh_spots
+from backend.sidecar.services.cohort_capacity import holds_place, lock_cohort, refresh_spots, require_place
+from backend.sidecar.services.companions import unlink_companion
 from backend.sidecar.services.crm_ledger import (
     FROZEN_TRIP_STATUSES,
     ledger_history,
@@ -56,6 +58,7 @@ from backend.sidecar.services.crm_ledger import (
     set_trip_total,
 )
 from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
+from backend.sidecar.services.reviews_service import analyze_somatic_sentiment
 from backend.sidecar.services.task_templates import remove_from_trip
 
 EMAIL_PATTERN = r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
@@ -328,7 +331,7 @@ def _locate(fields: Fields, db: Session) -> Tuple[Optional[Any], Optional[Any]]:
     return _find_client_and_trip({"client_name": name}, db) if name else (None, None)
 
 
-def _correct_paid_total(trip: Any, client: Any, raw: Any, db: Session, admin: AdminPrincipal) -> Result:
+def correct_paid_total(trip: Any, client: Any, raw: Any, db: Session, admin: AdminPrincipal) -> Result:
     """Sets the total paid by adding one adjustment line, so the ledger still shows how it got there."""
     paid, error = _money(raw, "total paid", allow_zero=True)
     if error or paid is None:
@@ -401,7 +404,7 @@ def update_record(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
                 if fields.get("total_investment") is not None:
                     results.append(_change_price(trip, client, fields["total_investment"]))
                 if fields.get("amount_paid") is not None:
-                    results.append(_correct_paid_total(trip, client, fields["amount_paid"], db, admin))
+                    results.append(correct_paid_total(trip, client, fields["amount_paid"], db, admin))
                 db.commit()
             if fields.get("payment_amount") is not None:
                 run("record_payment", {"amount": fields["payment_amount"], "payment_method": fields.get("payment_method")})
@@ -441,43 +444,57 @@ def _change_price(trip: Any, client: Any, raw: Any) -> Result:
                  {"total_investment": f"${total:,.2f}", "remaining_balance": f"${trip.final_balance:,.2f}"})
 
 
+def booking_delete_block(trip: Any) -> Optional[Tuple[str, str]]:
+    """Why this booking must be cancelled instead of deleted: (reason code, sentence). None when it can go."""
+    paid = compute_trip_paid(trip)
+    if paid > 0:
+        return "SETTLED_PAYMENTS_ON_LEDGER", (
+            f"{trip.client_name}'s booking has ${paid:,.2f} in payments, so it cannot be deleted. "
+            "Cancel it from Billing instead, which keeps the accounting record."
+        )
+    if trip.cancellation_record or any(payment_entry_amount(p) for p in (trip.payment_history if isinstance(trip.payment_history, list) else [])):
+        # The payments add up to nothing, but the lines still say who paid what and why it was reversed.
+        return "PAYMENT_RECORDS_ON_LEDGER", (
+            f"{trip.client_name}'s booking has payment or refund records, so it cannot be deleted. Cancel it instead, which keeps them."
+        )
+    return None
+
+
+def remove_booking(db: Session, trip: Any, client: Any) -> None:
+    """Deletes a booking that has no money on it, and frees its place, roommate and checklist. The guest's profile stays."""
+    unlink_companion(db, trip)
+    remove_from_trip(db, trip)
+    slug = trip.sanctuary_slug
+    db.delete(trip)
+    db.flush()
+    refresh_spots(db, slug)
+    if client:
+        refresh_client_totals(db, client)
+        if not db.query(CRMTrip.id).filter(CRMTrip.client_id == client.id).first():
+            client.total_trips_count, client.total_lifetime_spend = 0, 0.0
+
+
 def delete_record(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
     client, trip = _locate(fields, db)
     if not client and not trip:
         return _failure("No guest or booking matches that request. Nothing was deleted.")
-    paid = compute_trip_paid(trip) if trip else 0.0
-    if paid > 0:
+    blocked = booking_delete_block(trip) if trip else None
+    if blocked:
         return {
-            **_failure(
-                f"{trip.client_name}'s booking has ${paid:,.2f} in payments, so it cannot be deleted. "
-                "Cancel it from Billing instead, which keeps the accounting record."
-            ),
+            **_failure(blocked[1]),
             "record_id": trip.crm_trip_id,
-            "changes": {"blocked_reason": "SETTLED_PAYMENTS_ON_LEDGER", "paid_amount": paid},
-        }
-    if trip and (trip.cancellation_record or any(payment_entry_amount(p) for p in (trip.payment_history if isinstance(trip.payment_history, list) else []))):
-        # The payments add up to nothing, but the lines still say who paid what and why it was reversed.
-        return {
-            **_failure(f"{trip.client_name}'s booking has payment or refund records, so it cannot be deleted. Cancel it instead, which keeps them."),
-            "record_id": trip.crm_trip_id,
-            "changes": {"blocked_reason": "PAYMENT_RECORDS_ON_LEDGER", "paid_amount": paid},
+            "changes": {"blocked_reason": blocked[0], "paid_amount": compute_trip_paid(trip)},
         }
     label = client.full_name if client else trip.client_name
     record_id = trip.crm_trip_id if trip else client.crm_contact_id
     if trip:
-        for partner in db.query(CRMTrip).filter(CRMTrip.companion_trip_id.in_([trip.id, trip.crm_trip_id])):
-            partner.companion_trip_id = None
-        remove_from_trip(db, trip)
-        slug = trip.sanctuary_slug
-        db.delete(trip)
-        db.flush()
-        refresh_spots(db, slug)
-        refresh_client_totals(db, client)
-    if client and not db.query(CRMTrip).filter(CRMTrip.client_id == client.id).count():
+        remove_booking(db, trip, client)
+    elif client and not db.query(CRMTrip).filter(CRMTrip.client_id == client.id).count():
         db.delete(client)
     _audit_copilot(db, admin, "COPILOT_DELETE_RECORD", "crm_trips" if trip else "crm_clients", record_id, {"guest": label})
     db.commit()
-    return _done("CRMRecordDeleted", record_id, f"Removed: {label}", f"Removed {label} ({record_id}) from the CRM.",
+    done = f"Removed {label}'s booking ({record_id}). Their guest profile is kept." if trip else f"Removed {label} ({record_id}) from the CRM."
+    return _done("CRMRecordDeleted", record_id, f"Removed: {label}", done,
                  {"deleted_guest": label, "record_id": record_id, "status": "REMOVED"})
 
 
@@ -539,14 +556,26 @@ def split_booking(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
 
     if theirs and compute_trip_paid(theirs) > share_b + 0.005:
         return _failure(f"{theirs.client_name} has already paid more than a half share. Nothing was split.")
+    if not theirs and holds_place(trip.status):
+        # The roommate becomes a guest of their own, and takes a place of their own.
+        lock_cohort(db, trip.sanctuary_slug)
+        try:
+            require_place(db, trip.sanctuary_slug, companion_email or None, guest=companion_name)
+        except HTTPException as refusal:
+            return _failure(f"{refusal.detail} Nothing was split.")
     if not companion:
-        created = execute_universal_action(
-            "upsert_client", {"full_name": companion_name, "email": companion_email, "tags": ["KAI_GUEST", "SPLIT_FOLIO_50_50"]}, db=db, admin=admin
+        # Saved together with both bookings below, so a failed split leaves no half-made guest behind.
+        companion = CRMClient(
+            id=str(uuid.uuid4()),
+            crm_contact_id=f"kai_cnt_{uuid.uuid4().hex[:8]}",
+            full_name=companion_name,
+            email=companion_email or f"{re.sub(r'[^a-z0-9]+', '.', companion_name.lower()).strip('.')}.{uuid.uuid4().hex[:4]}@kai-guest.com",
+            tags=["KAI_GUEST", "SPLIT_FOLIO_50_50"],
+            companion_id=trip.client_id,
+            companion_name=trip.client_name,
         )
-        if not created.get("success"):
-            return created
-        companion = db.query(CRMClient).filter(CRMClient.id == created["record_id"]).first()
-        companion.companion_id, companion.companion_name = trip.client_id, trip.client_name
+        db.add(companion)
+        db.flush()
 
     title = re.sub(r"\s*\(50%\s*Split[^)]*\)", "", trip.title or "Retreat Package", flags=re.IGNORECASE).strip()
     trip.title = f"{title} (50% Split Folio A)"
@@ -561,7 +590,7 @@ def split_booking(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
             sanctuary_slug=trip.sanctuary_slug,
             title=f"{title} (50% Split Folio B)",
             dates=trip.dates,
-            status="PROPOSED_ITINERARY",
+            status="CONFIRMED" if trip.status in ("DEPOSIT_PAID", "CONFIRMED", "IN_PROGRESS") else "PROPOSED_ITINERARY",
             room_tier=trip.room_tier,
             total_investment=share_b,
             deposit_amount=round(share_b * 0.3, 2),
@@ -574,6 +603,9 @@ def split_booking(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
     else:
         set_trip_total(theirs, share_b)
     theirs.companion_trip_id, trip.companion_trip_id = trip.id, theirs.id
+    refresh_client_totals(db, companion)
+    refresh_client_totals(db, db.get(CRMClient, trip.client_id))
+    refresh_spots(db, trip.sanctuary_slug)
     _audit_copilot(db, admin, "COPILOT_SPLIT_BOOKING", "crm_trips", trip.id, {"with": theirs.id, "total": total})
     db.commit()
     return _done(
@@ -615,7 +647,7 @@ def batch_update(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
             client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
             due = round(float(trip.total_investment or 0) - compute_trip_paid(trip), 2)
             if due > 0 and client:
-                _correct_paid_total(trip, client, trip.total_investment, db, admin)
+                correct_paid_total(trip, client, trip.total_investment, db, admin)
                 updated += 1
     elif signs:
         for client in db.query(CRMClient).filter(CRMClient.id.in_({t.client_id for t in trips})):
@@ -712,6 +744,7 @@ def add_dining_spot(fields: Fields, db: Session, admin: AdminPrincipal) -> Resul
         nurse_notes=str(fields.get("nurse_notes") or ""),
     )
     db.add(spot)
+    _audit_copilot(db, admin, "COPILOT_ADD_DINING", "curated_dining_spots", spot.id, {"name": spot.name, "sanctuary": slug})
     db.commit()
     return _done("CuratedDiningSpot", spot.id, f"Dining Added: {spot.name}", f"Added {spot.name} to the dining list.", {"name": spot.name, "sanctuary": slug})
 
@@ -726,18 +759,42 @@ def add_review(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
         return error or slug_error
     if rating > 5:
         return _failure("A rating is between 1 and 5.")
+    text = _strip_html(fields["reflection_text"])
+    sleep, quiet, care, label = analyze_somatic_sentiment(text, rating)
     review = DestinationReview(
         id=str(uuid.uuid4()),
         sanctuary_slug=slug,
         guest_name=_strip_html(fields["guest_name"]),
         stay_dates=str(fields["stay_dates"]),
         overall_rating=rating,
-        review_text=_strip_html(fields["reflection_text"]),
-        status="PUBLISHED",
+        deep_sleep_score=sleep,
+        quietude_score=quiet,
+        clinical_attentiveness_score=care,
+        sentiment_label=label,
+        review_text=text,
+        source="OPERATOR_ENTRY",
+        status="PENDING_REVIEW",  # shown on the public site only once its draft is approved
     )
     db.add(review)
+    db.add(ActionDraft(
+        type="guest_reflection",
+        guest_name=review.guest_name,
+        content=(
+            f"Guest review entered by {admin.full_name}\n"
+            f"Guest: {review.guest_name} ({review.stay_dates}) | Rating: {rating:g} of 5\n"
+            f"Review: \"{text}\"\n\n"
+            "Approving this publishes the review on the public website. Check that these are the guest's own words and that they agreed."
+        ),
+        status="pending_review",
+        target_entity_type="destination_reviews",
+        target_entity_id=review.id,
+    ))
+    _audit_copilot(db, admin, "COPILOT_ADD_REVIEW", "destination_reviews", review.id, {"guest_name": review.guest_name})
     db.commit()
-    return _done("DestinationReview", review.id, f"Review Saved: {review.guest_name}", f"Saved {review.guest_name}'s {rating:g}-star review.", {"guest_name": review.guest_name})
+    return _done(
+        "DestinationReview", review.id, f"Review Ready to Approve: {review.guest_name}",
+        f"Saved {review.guest_name}'s {rating:g}-star review. It goes on the website once you approve it in Drafts.", {"guest_name": review.guest_name},
+    )
 
 
 def add_partner_lead(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
@@ -751,6 +808,7 @@ def add_partner_lead(fields: Fields, db: Session, admin: AdminPrincipal) -> Resu
         status="PENDING_APPROVAL",
     )
     db.add(lead)
+    _audit_copilot(db, admin, "COPILOT_ADD_PARTNER_LEAD", "staged_leads", lead.id, {"business_name": lead.business_name})
     db.commit()
     return _done("StagedLead", lead.id, f"Partner Lead Added: {lead.business_name}", f"Added {lead.business_name} to the partner leads for review.", {"business_name": lead.business_name})
 
@@ -767,6 +825,8 @@ def stage_group_text(fields: Fields, db: Session, admin: AdminPrincipal) -> Resu
     staged = stage_campaign_broadcast(db, target_segment=str(fields.get("target_segment") or "ALL"), message_template=str(fields["message_body"]), sanctuary_slug=slug)
     if not staged:
         return _failure("No guest booked on that retreat has a phone number on file, so there is nobody to text.")
+    _audit_copilot(db, admin, "COPILOT_PREPARE_GROUP_TEXT", "sms_dispatches", staged[0].id, {"sanctuary": slug, "prepared": len(staged)})
+    db.commit()
     return _done("SmsDispatch", staged[0].id, f"{len(staged)} Texts Prepared", f"Prepared {len(staged)} texts for your approval. Nothing was sent.", {"prepared": len(staged)})
 
 
@@ -795,6 +855,7 @@ def schedule_call(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
         notes=str(fields.get("notes") or "") or None,
     )
     db.add(event)
+    _audit_copilot(db, admin, "COPILOT_SCHEDULE_EVENT", "calendar_events", event.id, {"title": title, "start_time": start.isoformat()})
     db.commit()
     return _done("CalendarEvent", event.id, f"Scheduled: {title}", f"Added “{title}” on {start:%B %d, %Y at %I:%M %p}.", {"event": title, "start_time": start.isoformat()})
 

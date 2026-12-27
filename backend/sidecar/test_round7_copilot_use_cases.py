@@ -33,6 +33,8 @@ from backend.sidecar.services.copilot_toolkit import (
     resolve_guest_candidates,
 )
 
+OPERATOR = AdminPrincipal(id="op-test", email="operator@example.com", full_name="Kareena Islam", role="ADMIN")
+
 
 @pytest.fixture()
 def r7_env():
@@ -162,7 +164,7 @@ def r7_env():
 )
 def test_copilot_all_14_ui_navigation_commands(r7_env, prompt, expected_key, expected_val):
     _, db, _, _ = r7_env
-    res = plan_universal_actions(prompt, db=db)
+    res = plan_universal_actions(prompt, db=db, admin=OPERATOR)
     assert res is not None, f"Failed to plan UI command: {prompt}"
     assert res["handled"] is True
     assert res["executed"] is True
@@ -173,7 +175,7 @@ def test_copilot_all_14_ui_navigation_commands(r7_env, prompt, expected_key, exp
 
 def test_copilot_open_guest_drawer_command(r7_env):
     _, db, priya, _ = r7_env
-    res = plan_universal_actions("Open Priya Nair's drawer", db=db)
+    res = plan_universal_actions("Open Priya Nair's drawer", db=db, admin=OPERATOR)
     assert res is not None
     assert res["executed"] is True
     assert res["form_fill_proposal"]["fields"]["open_guest_id"] == priya.id
@@ -187,35 +189,35 @@ def test_copilot_10_realistic_onsite_advisor_use_cases(r7_env):
     client, db, priya, t_priya = r7_env
 
     # 1. Tier A: Find roommate matches for Puerto Vallarta
-    rm = plan_universal_actions("Find roommate matches for Puerto Vallarta", db=db)
+    rm = plan_universal_actions("Find roommate matches for Puerto Vallarta", db=db, admin=OPERATOR)
     assert rm is not None and rm["executed"] is True
 
     # 2. Tier A: Show overdue advisor tasks
-    tasks = plan_universal_actions("Show overdue advisor tasks", db=db)
+    tasks = plan_universal_actions("Show overdue advisor tasks", db=db, admin=OPERATOR)
     assert tasks is not None and tasks["executed"] is True
     assert "Verify Priya passport scan" in tasks["response_text"]
 
     # 3. Tier A: Cancellation policy calculation
-    cancel = plan_universal_actions("Calculate cancellation policy for Priya Nair", db=db)
+    cancel = plan_universal_actions("Calculate cancellation policy for Priya Nair", db=db, admin=OPERATOR)
     assert cancel is not None and cancel["executed"] is True
     assert "Priya Nair" in cancel["response_text"]
 
     # 4. Tier A: Inspect recent staff audit events
-    audit = plan_universal_actions("Inspect recent staff audit events", db=db)
+    audit = plan_universal_actions("Inspect recent staff audit events", db=db, admin=OPERATOR)
     assert audit is not None and audit["executed"] is True
 
     # 5. Tier C: Stage T-30 chasers for Puerto Vallarta (NEVER sends autonomously!)
-    chasers = plan_universal_actions("Stage T-30 chasers for Puerto Vallarta", db=db)
+    chasers = plan_universal_actions("Stage T-30 chasers for Puerto Vallarta", db=db, admin=OPERATOR)
     assert chasers is not None and chasers["safety_tier"] == "tier_c"
     assert db.query(ActionDraft).filter(ActionDraft.type == "pre_departure_chaser", ActionDraft.status == "pending_review").count() >= 1
 
     # 6. Tier C: Stage WhatsApp draft for Priya Nair
-    wa = plan_universal_actions("WhatsApp Priya Nair that her driver Carlos is waiting at Gate 4", db=db)
+    wa = plan_universal_actions("WhatsApp Priya Nair that her driver Carlos is waiting at Gate 4", db=db, admin=OPERATOR)
     assert wa is not None and wa["safety_tier"] == "tier_c"
     assert db.query(ActionDraft).filter(ActionDraft.type == "whatsapp_reply", ActionDraft.guest_name == "Priya Nair", ActionDraft.status == "pending_review").count() >= 1
 
     # 7. Tier B: Update Priya's flight to "delta nine oh five" + Penthouse suite
-    upd = plan_universal_actions("Update Priya Nair's flight to delta nine oh five and move her to Penthouse", db=db)
+    upd = plan_universal_actions("Update Priya Nair's flight to delta nine oh five and move her to Penthouse", db=db, admin=OPERATOR)
     assert upd is not None and upd["executed"] is False
     r_upd = client.post(
         "/api/v1/sidecar/copilot/execute-action",
@@ -228,7 +230,7 @@ def test_copilot_10_realistic_onsite_advisor_use_cases(r7_env):
     assert "Penthouse" in (t_after.room_tier or "")
 
     # 8. Tier B: Mark VAX 99887766 commission PAID
-    comm_plan = plan_universal_actions("Mark VAX 99887766 commission paid", db=db)
+    comm_plan = plan_universal_actions("Mark VAX 99887766 commission paid", db=db, admin=OPERATOR)
     assert comm_plan is not None and comm_plan["executed"] is False
     r_comm = client.post(
         "/api/v1/sidecar/copilot/execute-action",
@@ -241,7 +243,7 @@ def test_copilot_10_realistic_onsite_advisor_use_cases(r7_env):
     assert c_db.received_commission == 679.0
 
     # 9. Tier B: Record EUR payment via spoken words ("two thousand euros")
-    pay_plan = plan_universal_actions("Record payment of 1000 EUR for Priya Nair", db=db)
+    pay_plan = plan_universal_actions("Record payment of 1000 EUR for Priya Nair", db=db, admin=OPERATOR)
     assert pay_plan is not None and pay_plan["executed"] is False
     assert pay_plan["steps"][0]["fields"].get("currency") == "EUR"
 
@@ -257,7 +259,7 @@ def test_copilot_guest_context_pronoun_carryover(r7_env):
         "Mark her waiver signed and add a task to call her tomorrow",
         db=db,
         guest_context={"client_id": priya.id, "full_name": priya.full_name},
-        today=date(2027, 1, 4),
+        today=date(2027, 1, 4), admin=OPERATOR
     )
     assert plan is not None
     assert plan["handled"] is True

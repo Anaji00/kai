@@ -30,6 +30,8 @@ from backend.services.auth_service import AdminPrincipal
 from backend.services.email_service import send_email_with_smtp_fallback
 from backend.sidecar.models import CRMClient, CRMTrip, StagedEmail
 
+OPERATOR = AdminPrincipal(id="op-test", email="operator@example.com", full_name="Kareena Islam", role="ADMIN")
+
 
 @pytest.fixture()
 def test_db_client(tmp_path):
@@ -90,7 +92,7 @@ def test_email_resend_primary_success(monkeypatch):
 
     with patch("backend.services.email_service.requests.post", return_value=mock_resp) as mock_post:
         res = send_email_with_smtp_fallback(
-            to_emails=["guest@example.com"],
+            to_emails=["guest@guest-inbox.com"],
             subject="Welcome to KAI",
             text_body="Hello from KAI.",
         )
@@ -122,7 +124,7 @@ def test_email_resend_failure_automatically_falls_back_to_smtp(monkeypatch):
     with patch("backend.services.email_service.requests.post", return_value=failing_resp), \
          patch("smtplib.SMTP", return_value=mock_smtp_cm) as mock_smtp_cls:
         res = send_email_with_smtp_fallback(
-            to_emails=["maya@example.com"],
+            to_emails=["maya@guest-inbox.com"],
             subject="Pre-Departure Reminder",
             text_body="Please confirm your arrival flight.",
         )
@@ -151,7 +153,7 @@ def test_email_direct_smtp_when_resend_key_absent(monkeypatch):
 
     with patch("smtplib.SMTP_SSL", return_value=mock_smtp_cm) as mock_ssl_cls:
         res = send_email_with_smtp_fallback(
-            to_emails=["elena@example.com"],
+            to_emails=["elena@guest-inbox.com"],
             subject="Suite Confirmation",
             text_body="Your suite is confirmed.",
         )
@@ -169,7 +171,7 @@ def test_email_simulated_when_live_dispatch_disabled(monkeypatch):
     monkeypatch.setattr(settings, "ENVIRONMENT", "development")
 
     res = send_email_with_smtp_fallback(
-        to_emails=["guest@example.com"],
+        to_emails=["guest@guest-inbox.com"],
         subject="Dev Test",
         text_body="Test message",
     )
@@ -193,7 +195,7 @@ def test_approve_chaser_draft_uses_smtp_and_logs_to_crm_activity(test_db_client,
     guest = CRMClient(
         id=str(uuid.uuid4()),
         full_name="Maya Lin",
-        email="maya.lin@example.com",
+        email="maya.lin@guest-inbox.com",
         phone="+1 713-555-0144",
         activity_log=[],
     )
@@ -201,7 +203,7 @@ def test_approve_chaser_draft_uses_smtp_and_logs_to_crm_activity(test_db_client,
     draft = ActionDraft(
         type="pre_departure_chaser",
         guest_name="Maya Lin",
-        recipient_email="maya.lin@example.com",
+        recipient_email="maya.lin@guest-inbox.com",
         content="Subject: [T-30] Arrival Flight Needed\n\nHi Maya, please share your arrival flight.",
         status="pending_review",
     )
@@ -239,7 +241,7 @@ def test_approve_whatsapp_draft_logs_to_crm_activity(test_db_client, monkeypatch
     guest = CRMClient(
         id=str(uuid.uuid4()),
         full_name="Sofia Reyes",
-        email="sofia.reyes@example.com",
+        email="sofia.reyes@guest-inbox.com",
         phone="+1 512-555-0199",
         activity_log=[],
     )
@@ -247,7 +249,7 @@ def test_approve_whatsapp_draft_logs_to_crm_activity(test_db_client, monkeypatch
     draft = ActionDraft(
         type="whatsapp_reply",
         guest_name="Sofia Reyes",
-        recipient_email="sofia.reyes@example.com",
+        recipient_email="sofia.reyes@guest-inbox.com",
         recipient_phone="+1 512-555-0199",
         content="Hi Sofia! Your chauffeur Carlos is confirmed for PVR pickup.",
         status="pending_review",
@@ -341,7 +343,7 @@ def test_milestone_sweep_with_cron_secret_and_idempotency(test_db_client, monkey
     c1 = CRMClient(
         id=str(uuid.uuid4()),
         full_name="Incomplete Guest",
-        email="incomplete@example.com",
+        email="incomplete@guest-inbox.com",
         waiver_status="PENDING",
         medical_clearance_status="PENDING_REVIEW",
     )
@@ -365,7 +367,7 @@ def test_milestone_sweep_with_cron_secret_and_idempotency(test_db_client, monkey
     c2 = CRMClient(
         id=str(uuid.uuid4()),
         full_name="Ready Guest",
-        email="ready@example.com",
+        email="ready@guest-inbox.com",
         passport_expiry="2032-01-01",
         waiver_status="SIGNED",
         medical_clearance_status="CLEARED",
@@ -441,7 +443,7 @@ def test_guest_document_upload_persists_and_stages_review(test_db_client):
     guest_rec = CRMClient(
         id=str(uuid.uuid4()),
         full_name="Camila Vance",
-        email="camila.vance@example.com",
+        email="camila.vance@guest-inbox.com",
         passport_valid_6mo=False,
         # Verification derives the six-month rule from the expiry on file, so the guest needs one.
         passport_expiry="2032-03-01",
@@ -554,12 +556,12 @@ def test_communications_health_and_copilot_ops_tools(test_db_client, monkeypatch
 
     # Copilot voice/text planning for comms health & milestone sweep
     from backend.sidecar.services.copilot_toolkit import plan_universal_actions
-    health_plan = plan_universal_actions("Check email SMTP status", db=db)
+    health_plan = plan_universal_actions("Check email SMTP status", db=db, admin=OPERATOR)
     assert health_plan is not None
     assert health_plan["handled"] is True
     assert "LIVE (Resend + SMTP Fallback)" in health_plan["response_text"]
 
-    sweep_plan = plan_universal_actions("Run the milestone sweep", db=db)
+    sweep_plan = plan_universal_actions("Run the milestone sweep", db=db, admin=OPERATOR)
     assert sweep_plan is not None
     assert sweep_plan["handled"] is True
     assert sweep_plan["safety_tier"] == "tier_c"

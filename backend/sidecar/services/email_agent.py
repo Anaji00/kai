@@ -231,7 +231,7 @@ def parse_and_stage_email(
     db.commit()
     db.refresh(draft)
 
-    logger.info(f"Staged email {staged_email.id} and action draft ({draft_type}) for {entities['extracted_name']}")
+    logger.info(f"Staged email {staged_email.id} and action draft ({draft_type})")
 
     # If guest inquiry, also bridge into staging_intakes in PENDING_APPROVAL
     if intent == "GUEST_INTAKE_INQUIRY":

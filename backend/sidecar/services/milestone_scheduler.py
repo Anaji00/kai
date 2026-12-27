@@ -11,8 +11,8 @@ Every reminder is staged as status='pending_review'.
 import json
 import logging
 import re
-from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import date
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -38,6 +38,17 @@ MONTH_MAP = {
     "dec": 12, "december": 12,
 }
 
+# Only real month names, so "Retreat 1, Jan 28, 2027" is not read as the month "Retreat".
+_MONTH = "|".join(sorted(MONTH_MAP, key=len, reverse=True))
+_ORDINAL = r"(?:st|nd|rd|th)?"
+_MONTH_FIRST = re.compile(
+    rf"\b({_MONTH})\.?\s+(\d{{1,2}}){_ORDINAL}(?!\d)(?:\s*(?:–|—|-|to|through)\s*(?:({_MONTH})\.?\s+)?(\d{{1,2}}){_ORDINAL})?,?\s*(\d{{4}})\b",
+    re.IGNORECASE,
+)
+_DAY_FIRST = re.compile(
+    rf"\b(\d{{1,2}}){_ORDINAL}(?:\s*(?:–|—|-|to)\s*\d{{1,2}}{_ORDINAL})?\s+({_MONTH})\.?,?\s+(\d{{4}})\b", re.IGNORECASE
+)
+
 # Trip statuses that hold no seat and must never receive guest outreach.
 INACTIVE_TRIP_STATUSES = frozenset({
     "CANCELLED",
@@ -49,6 +60,9 @@ INACTIVE_TRIP_STATUSES = frozenset({
     "WAITLIST_PRIORITY",
     "COMPLETED",
 })
+
+# Guests who have not agreed to a trip yet get no reminders and owe nothing.
+NOT_YET_AGREED_STATUSES = frozenset({"INQUIRY", "PROPOSED_ITINERARY"})
 
 MILESTONE_WINDOWS: List[Tuple[str, int, int]] = [
     ("T-60", 58, 62),
@@ -77,21 +91,23 @@ def parse_cohort_start_date(dates_text: Optional[str]) -> Optional[date]:
         except ValueError:
             pass
 
-    # 2. Month Name + Day ... Year (e.g., "Jan 28–31, 2027" or "November 11 - 14, 2027")
-    month_match = re.search(
-        r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?[^\d]{1,20}(?:\d{1,2}(?:st|nd|rd|th)?,?\s*)?(\d{4})\b",
-        cleaned,
-    )
-    if month_match:
-        m_key = month_match.group(1).lower()
-        month = MONTH_MAP.get(m_key)
-        if month:
-            try:
-                return date(int(month_match.group(3)), month, int(month_match.group(2)))
-            except ValueError:
-                pass
-
-    return None
+    # 2. Month name first: "Jan 28–31, 2027", "November 11 - 14, 2027", "Dec 28 – Jan 2, 2027"
+    named = _MONTH_FIRST.search(cleaned)
+    if named:
+        month, day, year = MONTH_MAP[named[1].lower()], int(named[2]), int(named[5])
+        # One year at the end belongs to the last day. A stay that crosses New Year starts the year before.
+        if named[4] and MONTH_MAP.get((named[3] or "").lower(), month) < month:
+            year -= 1
+    else:
+        # 3. Day first: "28–31 January 2027"
+        named = _DAY_FIRST.search(cleaned)
+        if not named:
+            return None
+        day, month, year = int(named[1]), MONTH_MAP[named[2].lower()], int(named[3])
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
 
 
 def resolve_milestone_for_days(days_until: int) -> Optional[str]:
@@ -101,9 +117,54 @@ def resolve_milestone_for_days(days_until: int) -> Optional[str]:
     return None
 
 
-def letter_dates(dates: Optional[str], source: str) -> str:
-    """Kept with a reminder, so it can be told later whether the dates in it still hold. source: "retreat" or "booking"."""
-    return json.dumps({"dates": dates or "", "dates_from": source})
+def letter_dates(dates: Optional[str], source: str, milestone: str) -> str:
+    """
+    Kept with a reminder: which one it is, and the dates it was written for, so it can be told later whether they
+    still hold. source: "retreat" or "booking".
+    """
+    return json.dumps({"dates": dates or "", "dates_from": source, "milestone": milestone})
+
+
+def _kept_facts(draft: ActionDraft) -> Dict[str, Any]:
+    try:
+        kept = json.loads(draft.staged_patch_json or "{}")
+    except ValueError:
+        kept = {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def _milestone_of(draft: ActionDraft) -> Optional[str]:
+    kept = _kept_facts(draft).get("milestone")
+    if kept:
+        return kept
+    # Reminders staged before the milestone was kept name it at the top.
+    named = re.match(r"\s*\[(T-\d+|CUSTOM)\b", draft.content or "")
+    return named[1] if named else None
+
+
+def takes_reminders(trip: CRMTrip) -> bool:
+    return (trip.status or "").strip().upper() not in INACTIVE_TRIP_STATUSES | NOT_YET_AGREED_STATUSES
+
+
+def existing_reminder(drafts: Iterable[ActionDraft], trip: CRMTrip, milestone: str, retreat_dates: Optional[str]) -> Optional[ActionDraft]:
+    """
+    This milestone's reminder for this booking, waiting or sent, whether the daily sweep or a person staged it.
+    A discarded one does not count, nor does one whose dates (the retreat's or the booking's, whichever it was written
+    from) have changed since. A CUSTOM one may be written again once sent.
+    """
+    for draft in drafts:
+        if draft.target_entity_id != str(trip.id) or (draft.status or "") in ("discarded", "rejected"):
+            continue
+        if _milestone_of(draft) != milestone or (milestone == "CUSTOM" and draft.status in ("approved", "sent")):
+            continue
+        from_retreat = _written_for(draft)[1] == "retreat" and retreat_dates
+        if reminder_is_for(draft, retreat_dates if from_retreat else trip.dates):
+            return draft
+    return None
+
+
+# Held while reminders are staged, so the daily sweep and a person pressing the button cannot both add one.
+REMINDER_LOCK = "pre-departure-reminders"
 
 
 def _dates_key(dates: Optional[str]) -> str:
@@ -113,11 +174,8 @@ def _dates_key(dates: Optional[str]) -> str:
 
 def _written_for(draft: ActionDraft) -> Tuple[Optional[str], str]:
     """The dates a reminder was written for, and whose dates they were."""
-    try:
-        kept = json.loads(draft.staged_patch_json or "{}")
-    except ValueError:
-        kept = {}
-    if isinstance(kept, dict) and "dates" in kept:
+    kept = _kept_facts(draft)
+    if "dates" in kept:
         return kept["dates"], kept.get("dates_from") or "retreat"
     # Reminders staged before the dates were kept name them in brackets.
     named = re.search(r"\(([^()\n]*\b20\d\d)\)", draft.content or "")
@@ -151,42 +209,29 @@ def _slug_matches(trip_slug: Optional[str], cohort_slug: str) -> bool:
     return t == c
 
 
-def _extract_missing_items(trip: CRMTrip, client: Optional[CRMClient], milestone: str, today: date) -> List[str]:
+def _extract_missing_items(trip: CRMTrip, client: Optional[CRMClient], today: date, starts_on: Optional[date]) -> List[str]:
+    from backend.sidecar.services.crm_ledger import balance_due
     from backend.sidecar.services.guest_profile import PASSPORT_OK_STATUSES, passport_status
 
     missing: List[str] = []
     sf = trip.smart_flight if isinstance(trip.smart_flight, dict) else {}
-    if not sf.get("flight_number"):
+    if not sf.get("flight_number") and not sf.get("self_arranged"):
         missing.append("Arrival flight number & landing time")
 
     if client:
-        if (client.waiver_status or "PENDING").upper() != "SIGNED":
+        if (client.waiver_status or "PENDING").upper() not in ("SIGNED", "EXEMPT"):
             missing.append("Signed retreat liability & wellness e-waiver")
         if (client.medical_clearance_status or "PENDING_REVIEW").upper() != "CLEARED":
             missing.append("RN medical & dietary clearance confirmation")
-        passport = passport_status(client, [trip], today)
+        passport = passport_status(client, [trip], today, starts_on)
         if passport == "MISSING":
             missing.append("Passport expiry date")
         elif passport not in PASSPORT_OK_STATUSES:
             missing.append("Passport valid for 6 months after arrival")
 
-    balance_status = (trip.final_balance_status or "").strip().upper()
-    balance_paid = balance_status in ("PAID", "PAID_IN_FULL", "SETTLED")
-    if not balance_paid and isinstance(trip.payment_history, list) and trip.payment_history:
-        paid_sum = 0.0
-        for entry in trip.payment_history:
-            if isinstance(entry, dict):
-                try:
-                    paid_sum += float(entry.get("amount") or 0.0)
-                except (TypeError, ValueError):
-                    pass
-        total_inv = float(trip.total_investment or 0.0)
-        if total_inv > 0 and paid_sum >= total_inv - 0.01:
-            balance_paid = True
-
-    balance_due = float(trip.final_balance or 0.0)
-    if balance_due > 0 and not balance_paid and milestone in ("T-60", "T-30", "T-14", "T-7"):
-        missing.append(f"Remaining sanctuary balance (${balance_due:,.2f} {trip.currency or 'USD'})")
+    owed = balance_due(trip)
+    if owed > 0:
+        missing.append(f"Remaining sanctuary balance (${owed:,.2f} {trip.currency or 'USD'})")
 
     return missing
 
@@ -198,11 +243,29 @@ def run_milestone_sweep(
     dry_run: bool = False,
     target_slug: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """One sweep at a time, so two that start together do not both stage the same reminder."""
+    from backend.sidecar.services.crm_ledger import serialized
+
+    with serialized(db, REMINDER_LOCK):
+        result = _sweep(db, operator, today, dry_run, target_slug)
+        db.commit()
+    return result
+
+
+def _sweep(
+    db: Session,
+    operator: Optional[AdminPrincipal] = None,
+    today: Optional[date] = None,
+    dry_run: bool = False,
+    target_slug: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Sweeps active cohorts against T-60 / T-30 / T-14 / T-7 windows and idempotently
     stages missing-item chaser ActionDrafts for operator review in /portal/drafts.
     """
-    ref_date = today or datetime.now(timezone.utc).date()
+    from backend.sidecar.services.guest_profile import office_today
+
+    ref_date = today or office_today()
     cohorts = db.query(SanctuaryCohort).all()
     if target_slug:
         wanted = "-".join(target_slug.lower().replace("_", " ").replace("-", " ").split())
@@ -244,25 +307,18 @@ def run_milestone_sweep(
         cohort_trips = [
             t for t in all_trips
             if _slug_matches(t.sanctuary_slug, cohort.slug)
-            and (t.status or "").upper() not in INACTIVE_TRIP_STATUSES
+            and takes_reminders(t)
         ]
 
         cohort_staged = 0
         for trip in cohort_trips:
             client = clients_by_id.get(trip.client_id) or clients_by_email.get((trip.client_email or "").lower())
-            missing = _extract_missing_items(trip, client, milestone, ref_date)
+            missing = _extract_missing_items(trip, client, ref_date, start_dt)
             if not missing:
                 continue
 
             marker = f"[{milestone}]"
-            already_staged = any(
-                d.target_entity_id == str(trip.id)
-                and marker in (d.content or "")
-                and reminder_is_for(d, cohort.dates)
-                and (d.status or "") not in ("discarded", "rejected")
-                for d in existing_chasers
-            )
-            if already_staged:
+            if existing_reminder(existing_chasers, trip, milestone, cohort.dates):
                 skipped_duplicates += 1
                 continue
 
@@ -300,7 +356,7 @@ def run_milestone_sweep(
                     target_entity_type="crm_trips",
                     target_entity_id=str(trip.id),
                     content=draft_body,
-                    staged_patch_json=letter_dates(cohort.dates, "retreat"),
+                    staged_patch_json=letter_dates(cohort.dates, "retreat", milestone),
                     status="pending_review",
                 )
                 db.add(draft)
@@ -336,7 +392,6 @@ def run_milestone_sweep(
                 },
                 commit=False,
             )
-        db.commit()
 
     logger.info(
         f"[Milestone Sweep] date={ref_date.isoformat()} cohorts_matched={len(matched_cohorts)} "

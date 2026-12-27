@@ -582,6 +582,25 @@ def clinical_hold_conflict(evaluation: Dict[str, Any]) -> Dict[str, Any]:
 # 4. Cryptographic Optimistic Concurrency Control (OCC) Draft Guard
 # =============================================================================
 
+def intake_snapshot(intake: Any) -> Dict[str, Any]:
+    """What a reviewer relied on when a draft was written. Health and flight details appear only as a fingerprint."""
+    def fingerprint(value: Any) -> str:
+        return hashlib.sha256(json.dumps(value or {}, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+
+    return {
+        "id": str(intake.id),
+        "client_name": intake.client_name,
+        "email": intake.email,
+        "phone": intake.phone,
+        "sanctuary_slug": intake.sanctuary_slug,
+        "room_tier": intake.room_tier,
+        "status": intake.status,
+        "health_details": fingerprint(intake.clinical_profile),
+        "wellness_preferences": fingerprint(intake.wellness_profile),
+        "flight_details": fingerprint(intake.flight_request),
+    }
+
+
 class StateDriftConflict(Exception):
     """Raised when an approved draft's base state differs from the live record state."""
     def __init__(self, message: str, diff_payload: Dict[str, Any]):
@@ -652,7 +671,8 @@ class HITLDraftConcurrencyGuard:
                     "staged_base": base_val,
                     "live_record": live_val,
                     "proposed_patch": patch_val,
-                    "is_conflict": (patch_val is not None and str(patch_val) != str(live_val))
+                    # With no patch to compare against, any change since the draft was written needs a look.
+                    "is_conflict": (patch_val is not None and str(patch_val) != str(live_val)) if proposed_patch else True
                 }
                 if diff_table[k]["is_conflict"]:
                     conflicting_fields.append(k)

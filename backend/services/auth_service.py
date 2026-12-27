@@ -25,6 +25,7 @@ from backend.config import settings
 from backend.models import (
     AuditEvent,
     AuthAttempt,
+    ClinicalAuditLog,
     GuestOtpChallenge,
     OperatorUser,
     PasswordResetToken,
@@ -502,3 +503,21 @@ def record_audit(
     ))
     if commit:
         db.commit()
+
+
+def record_clinical_access(
+    db: Session,
+    operator: AdminPrincipal,
+    guest_name: Optional[str],
+    action_type: str,
+    details: Optional[str] = None,
+    intake_id: Optional[str] = None,
+) -> None:
+    """Notes who opened or changed a guest's health records. Joins the caller's transaction; never put the health text in `details`."""
+    db.add(ClinicalAuditLog(
+        operator_name=operator.full_name or operator.email,
+        guest_name=(guest_name or "Unknown guest")[:128],
+        intake_id=intake_id,
+        action_type=action_type,
+        details=details,
+    ))

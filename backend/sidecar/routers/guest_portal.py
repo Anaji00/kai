@@ -1210,6 +1210,9 @@ async def upload_guest_travel_document(
         "verification_status": "PENDING_REVIEW",
     }
 
+    # Two uploads at once, or an upload while staff verify a file, must not drop each other's entry.
+    db.flush()
+    client = db.query(CRMClient).filter(CRMClient.id == client.id).populate_existing().with_for_update().one()
     existing_docs = list(client.uploaded_documents or [])
     existing_docs.insert(0, doc_entry)
     evicted_docs = existing_docs[25:]

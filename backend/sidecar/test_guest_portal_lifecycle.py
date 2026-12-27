@@ -302,7 +302,7 @@ class TestGuestPortalLifecycle:
         assert approve_resp.status_code == 200
         approve_data = approve_resp.json()
         assert approve_data["status"] == "approved"
-        assert approve_data["dispatch_result"]["channel"] == "GUEST_COMPANION_INVITE_DISPATCH"
+        assert approve_data["dispatch_result"]["channel"] == "RESEND_SMTP_EMAIL"
 
     def test_09_proposal_sign_requires_email_and_keeps_offline_settlement_pending(self, db: Session):
         """

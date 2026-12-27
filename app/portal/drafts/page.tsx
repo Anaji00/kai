@@ -65,7 +65,7 @@ export default function DraftsQueuePage() {
     setLoading(true);
     try {
       const [draftsData, statsData] = await Promise.all([
-        fetchPendingDrafts("pending_review", activeTab),
+        fetchPendingDrafts("open", activeTab),
         fetchDraftStats()
       ]);
       setDrafts(draftsData);
@@ -105,6 +105,7 @@ export default function DraftsQueuePage() {
         });
       } else {
         alert(`Approval failed: ${err?.message || "Unknown error"}`);
+        await loadData();
       }
     } finally {
       setDispatchingId(null);
@@ -136,8 +137,10 @@ export default function DraftsQueuePage() {
     try {
       const res = await batchApproveDraftsAction(undefined, "routine");
       setActionNotice({
-        message: `Batch approved ${res.approved_count} routine action drafts. (Protected clinical reviews require explicit review)`,
-        type: "success"
+        message: res.failed_count
+          ? `Approved ${res.approved_count} routine drafts. ${res.failed_count} were not sent: ${(res.failures ?? []).map((f) => f.guest_name).filter(Boolean).join(", ")}. Open each one below to see why.`
+          : `Approved ${res.approved_count} routine drafts. Clinical reviews, texts and staff notices still need your own look.`,
+        type: res.failed_count ? "info" : "success"
       });
       window.dispatchEvent(new Event("drafts-updated"));
       await loadData();
@@ -337,7 +340,7 @@ export default function DraftsQueuePage() {
           <p className="text-2xl font-serif font-bold text-[#2D3E35] mt-1">{stats.total_pending}</p>
           <div className="flex items-center space-x-1 text-[11px] text-amber-700 mt-1">
             <Clock className="w-3 h-3" />
-            <span>Awaiting authorization</span>
+            <span>{stats.total_failed ? `${stats.total_failed} could not be sent` : "Awaiting authorization"}</span>
           </div>
         </div>
 
@@ -492,6 +495,16 @@ export default function DraftsQueuePage() {
                       <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
                         {draft.channel_target || "Founder Dispatch Queue"}
                       </span>
+                      {draft.status === "dispatch_failed" && (
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
+                          Not sent
+                        </span>
+                      )}
+                      {draft.status === "dispatching" && (
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 font-semibold">
+                          Sending
+                        </span>
+                      )}
                       <span className="text-[11px] text-[#738475]">
                         • {new Date(draft.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
@@ -504,6 +517,9 @@ export default function DraftsQueuePage() {
                     <p className="text-xs text-[#5C6B5E] line-clamp-2 leading-relaxed bg-[#FAF7F2]/60 p-2.5 rounded-lg border border-[#E5DDD0]/50 font-sans">
                       {draft.content}
                     </p>
+                    {draft.status === "dispatch_failed" && draft.dispatch_error && (
+                      <p className="text-xs text-rose-800">Why it was not sent: {draft.dispatch_error}</p>
+                    )}
                   </div>
                 </div>
 
@@ -530,7 +546,7 @@ export default function DraftsQueuePage() {
                     ) : (
                       <>
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>1-Click Dispatch</span>
+                        <span>{draft.status === "dispatch_failed" ? "Try again" : "1-Click Dispatch"}</span>
                       </>
                     )}
                   </button>

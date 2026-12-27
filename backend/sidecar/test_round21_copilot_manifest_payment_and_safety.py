@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
 
 from backend.database import Base
 from backend.models import ActionDraft, SanctuaryCohort
+from backend.services.auth_service import AdminPrincipal
 from backend.sidecar.models import CRMClient, CRMTrip
 from backend.sidecar.services.copilot_toolkit import execute_universal_action
 
@@ -33,7 +34,7 @@ def db_session():
 
 @pytest.fixture()
 def admin():
-    return None
+    return AdminPrincipal(id="op-test", email="operator@example.com", full_name="Kareena Islam", role="ADMIN")
 
 
 def _seed_cohort(db, slug="puerto-vallarta-2027"):
@@ -62,25 +63,25 @@ def test_export_manifest_excludes_cancelled_and_survives_corrupted_smart_flight(
     c_active = CRMClient(
         id=f"cli-act-{uuid.uuid4().hex[:6]}",
         full_name="Active Alicia",
-        email="alicia@example.com",
+        email="alicia@guest-inbox.com",
         dietary_requirements="Vegan, gluten-free",
     )
     c_corrupt = CRMClient(
         id=f"cli-cor-{uuid.uuid4().hex[:6]}",
         full_name="Corrupt Flight Carlos",
-        email="carlos@example.com",
+        email="carlos@guest-inbox.com",
         dietary_requirements="Pescatarian",
     )
     c_cancelled = CRMClient(
         id=f"cli-can-{uuid.uuid4().hex[:6]}",
         full_name="Cancelled Carl",
-        email="carl@example.com",
+        email="carl@guest-inbox.com",
         dietary_requirements="Severe peanut allergy",
     )
     c_frozen = CRMClient(
         id=f"cli-frz-{uuid.uuid4().hex[:6]}",
         full_name="Frozen Fiona",
-        email="fiona@example.com",
+        email="fiona@guest-inbox.com",
         dietary_requirements="Dairy-free",
     )
     db_session.add_all([c_active, c_corrupt, c_cancelled, c_frozen])
@@ -158,7 +159,7 @@ def test_record_payment_never_overrides_medical_freeze_and_recovers_corrupted_hi
     client = CRMClient(
         id=f"cli-med-{uuid.uuid4().hex[:6]}",
         full_name="Frozen Mateo",
-        email="mateo@example.com",
+        email="mateo@guest-inbox.com",
         medical_clearance_status="FLAGGED_FOR_RN",
     )
     trip = CRMTrip(
@@ -213,7 +214,7 @@ def test_stage_communication_strips_crlf_header_injection_and_script_tags(db_ses
     client = CRMClient(
         id=f"cli-com-{uuid.uuid4().hex[:6]}",
         full_name="Sofia Reyes",
-        email="sofia@example.com",
+        email="sofia@guest-inbox.com",
     )
     db_session.add(client)
     db_session.commit()

@@ -45,6 +45,8 @@ from backend.sidecar.services.copilot_toolkit import (
     plan_universal_actions,
 )
 
+OPERATOR = AdminPrincipal(id="op-test", email="operator@example.com", full_name="Kareena Islam", role="ADMIN")
+
 
 @pytest.fixture
 def r19_env():
@@ -149,18 +151,18 @@ def test_copilot_handles_mobile_typos_recieved_zele_whatsap_wavier(r19_env):
     """Common mobile typos ('recieved', 'zele', 'Elna Rostva', 'whatsap', 'wavier') still route & execute cleanly."""
     client, db, elena, t_elena = r19_env
 
-    p_pay = plan_universal_actions("recieved $1,200 via zele from Elna Rostva", db=db)
+    p_pay = plan_universal_actions("recieved $1,200 via zele from Elna Rostva", db=db, admin=OPERATOR)
     assert p_pay is not None and p_pay["steps"][0]["tool_name"] == "record_payment"
     assert p_pay["steps"][0]["fields"]["amount"] == 1200.0
     assert p_pay["steps"][0]["fields"].get("payment_method") == "Zelle"
     _exec(client, p_pay)
 
-    p_wa = plan_universal_actions("whatsap Elena Rostova that her driver is here", db=db)
+    p_wa = plan_universal_actions("whatsap Elena Rostova that her driver is here", db=db, admin=OPERATOR)
     assert p_wa is not None and p_wa["safety_tier"] == "tier_c"
     wa_draft = db.query(ActionDraft).filter(ActionDraft.type == "whatsapp_reply").order_by(ActionDraft.id.desc()).first()
     assert wa_draft is not None and "driver is here" in wa_draft.content.lower()
 
-    p_wav = plan_universal_actions("mark Elena's wavier signed", db=db)
+    p_wav = plan_universal_actions("mark Elena's wavier signed", db=db, admin=OPERATOR)
     assert p_wav is not None and p_wav["steps"][0]["tool_name"] == "toggle_client_compliance"
     _exec(client, p_wav)
 
@@ -177,7 +179,7 @@ def test_copilot_dirty_guest_creation_strips_xss_zero_width_and_lowercases_email
     client, db, *_ = r19_env
     plan = plan_universal_actions(
         "Add new guest \ufeff\u200b<script>alert(1)</script>Sofia   Delgado, email SOFIA.DELGADO@GMAIL.COM, phone (312) 555-0198",
-        db=db,
+        db=db, admin=OPERATOR
     )
     assert plan is not None and plan["steps"][0]["tool_name"] == "upsert_client"
     _exec(client, plan)
@@ -201,7 +203,7 @@ def test_copilot_direct_execution_blocks_nan_negative_and_non_numeric_garbage(r1
         res = execute_universal_action(
             "record_payment",
             {"client_id": elena.id, "trip_id": t_elena.id, "amount": bad_amt},
-            db=db,
+            db=db, admin=OPERATOR
         )
         assert res["success"] is False, f"Expected failure for payment amount={bad_amt!r}, got {res}"
 
@@ -209,7 +211,7 @@ def test_copilot_direct_execution_blocks_nan_negative_and_non_numeric_garbage(r1
         res = execute_universal_action(
             "create_trip",
             {"client_id": elena.id, "sanctuary_slug": "nosara", "total_investment": bad_inv},
-            db=db,
+            db=db, admin=OPERATOR
         )
         assert res["success"] is False, f"Expected failure for total_investment={bad_inv!r}, got {res}"
 
@@ -217,7 +219,7 @@ def test_copilot_direct_execution_blocks_nan_negative_and_non_numeric_garbage(r1
         res = execute_universal_action(
             "upsert_cohort",
             {"slug": "bad-cohort", "title": "Bad Cohort", "capacity_limit": bad_cap},
-            db=db,
+            db=db, admin=OPERATOR
         )
         assert res["success"] is False, f"Expected failure for capacity_limit={bad_cap!r}, got {res}"
 
@@ -230,12 +232,12 @@ def test_copilot_dirty_phone_lookup_and_multiline_whatsapp_paste(r19_env):
     """Dotted phone '312.555.8821' resolves Elena's balance; pasted WhatsApp forward updates flight + passport."""
     client, db, elena, t_elena = r19_env
 
-    r_phone = plan_universal_actions("What is the balance for 312.555.8821?", db=db)
+    r_phone = plan_universal_actions("What is the balance for 312.555.8821?", db=db, admin=OPERATOR)
     assert r_phone is not None and r_phone["executed"] is True
     assert "$1,715" in r_phone["response_text"]
 
     pasted_wa = "[11/29, 9:42 PM] Elena Rostova: Hey Kareena!\n\nPut me on Delta 905 and mark my passport valid?? ✈️🙏"
-    p_wa = plan_universal_actions(pasted_wa, db=db)
+    p_wa = plan_universal_actions(pasted_wa, db=db, admin=OPERATOR)
     assert p_wa is not None
     tools = [s["tool_name"] for s in p_wa["steps"]]
     assert "update_trip" in tools
@@ -258,14 +260,14 @@ def test_copilot_strips_xss_from_advisor_tasks_and_activity_logs(r19_env):
     p_task = plan_universal_actions(
         "Add task for Elena Rostova: <script>alert(1)</script>Verify passport scan tomorrow",
         db=db,
-        today=date(2027, 1, 10),
+        today=date(2027, 1, 10), admin=OPERATOR
     )
     assert p_task is not None and p_task["steps"][0]["tool_name"] == "create_advisor_task"
     _exec(client, p_task)
 
     p_act = plan_universal_actions(
         "Log a call with Elena Rostova: <img src=x onerror=alert(1)>Confirmed vegan dinner",
-        db=db,
+        db=db, admin=OPERATOR
     )
     assert p_act is not None and p_act["steps"][0]["tool_name"] == "log_client_activity"
     _exec(client, p_act)

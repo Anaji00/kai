@@ -19,7 +19,7 @@ import {
   RoommateSoloGuest,
   fetchSanctuaryDietaryManifest,
   scheduleBodyworkSession,
-  executeCopilotCrmAction,
+  splitCrmTrip,
   createCrmCohort,
   updateCrmCohort,
   promoteWaitlistGuest,
@@ -345,24 +345,15 @@ export default function CohortCommandTab({
     if (!confirmed) return;
     setBusyAction("pair_split");
     try {
-      const res = await executeCopilotCrmAction({
-        form_type: "split_companion_folio",
-        action_type: "split_companion_folio",
-        target_id: trip.id,
-        sanctuary_slug: selectedSlug,
-        fields: {
-          primary_name: trip.client_name,
-          companion_name: companion,
-          companion_email: companionEmail,
-          total_investment: trip.total_investment,
-          room_tier: trip.room_tier,
-        },
+      const res = await splitCrmTrip(trip.id, {
+        companion_name: companion,
+        companion_email: companionEmail,
+        expected_total: trip.total_investment,
       });
-      if (!res.success) throw new Error(res.summary || "The booking was not split");
       setPairingPrimaryTripId("");
       setPairingCompanionName("");
       setPairingCompanionEmail("");
-      notifyDraftUpdate(res.summary || `Split ${trip.client_name}'s booking with ${companion}.`);
+      notifyDraftUpdate(res.summary);
       onRefresh();
     } catch (err) {
       onNotify(`Notice: ${err instanceof Error ? err.message : "The booking was not split"}`);

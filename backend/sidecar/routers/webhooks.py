@@ -4,14 +4,16 @@ import uuid
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Header
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from backend.database import get_db
-from backend.sidecar.models import WebhookEventLog
+from backend.sidecar.models import StagedEmail, WebhookEventLog
 from backend.sidecar.schemas import WebhookSimulateRequest, WebhookEventLogResponse
 from backend.sidecar.services.hospitality_client import hospitality_service
 from backend.models import ActionDraft
 from backend.config import settings
+from backend.services.auth_service import as_utc
 
 logger = logging.getLogger("kai_webhooks_router")
 
@@ -42,61 +44,54 @@ router = APIRouter(
     tags=["External Integrations & Webhooks"]
 )
 
+# secret: without it the address refuses every message.
 INTEGRATION_PROVIDERS = [
-
     {
         "id": "expedia_pms",
-        "name": "Expedia EPS / Hotel PMS",
-        "category": "Luxury Hospitality Connector",
-        "status": "HEALTHY",
+        "name": "Hotel bookings",
         "webhook_url": "/api/v1/sidecar/webhooks/hospitality",
-        "active_events": ["booking.confirmed", "rate.updated", "inventory.allocated"],
-        "description": "Provides curated pre/post-retreat luxury hotel inventory near sanctuary gateway airports (SJO, LIR, NAP, DPS, CUN).",
-        "icon": "Building"
+        "description": "Booking confirmations and changes sent by a hotel system.",
+        "secret": "WEBHOOK_HMAC_SECRET",
     },
     {
         "id": "cirium_flights",
-        "name": "Grand Travel Flight Desk (Cirium)",
-        "category": "Smart Flights & Flight Tracker",
-        "status": "HEALTHY",
+        "name": "Flight updates",
         "webhook_url": "/api/v1/sidecar/webhooks/flight-desk",
-        "active_events": ["flight.status_update", "gate.assigned", "flight.landed"],
-        "description": "Real-time gate and schedule telemetry for transcontinental flights, alerting private tarmac chauffeurs immediately.",
-        "icon": "Plane"
+        "description": "Delays and gate changes. Each one adds a driver update to the review queue.",
+        "secret": "WEBHOOK_HMAC_SECRET",
     },
     {
         "id": "whatsapp_cloud",
-        "name": "Meta WhatsApp Cloud API",
-        "category": "Mobile Operator Dispatch",
-        "status": "HEALTHY",
-        "webhook_url": "/api/v1/sidecar/whatsapp/webhook",
-        "active_events": ["messages.received", "button.clicked", "message.delivered"],
-        "description": "Sends interactive 1-tap proposal cards to Kareena's phone and parses natural language mobile replies.",
-        "icon": "MessageSquare"
+        "name": "WhatsApp",
+        "webhook_url": "/api/v1/sidecar/webhook/whatsapp",
+        "description": "Replies from WhatsApp.",
+        "secret": "WHATSAPP_WEBHOOK_VERIFY_TOKEN",
     },
     {
         "id": "resend_email",
-        "name": "Resend Transactional Email",
-        "category": "Clinical Concierge Email",
-        "status": "HEALTHY",
+        "name": "Incoming email",
         "webhook_url": "/api/v1/sidecar/email-in/ingest",
-        "active_events": ["email.received", "email.delivered", "email.opened"],
-        "description": "Secure inbound concierge email triage and nurse-guided response drafting.",
-        "icon": "Mail"
-    }
+        "description": "Emails to the concierge address, sorted in the Concierge Inbox.",
+        "secret": "WEBHOOK_HMAC_SECRET",
+    },
 ]
 
 
 @router.get("/providers", dependencies=[Depends(get_current_admin)])
-def get_provider_status():
-    """
-    Returns health status and connection metadata for all 4 external travel & communication providers.
-    """
-    return {
-        "providers": INTEGRATION_PROVIDERS,
-        "total_active": len(INTEGRATION_PROVIDERS),
-        "last_health_check": datetime.now(timezone.utc).isoformat()
-    }
+def get_provider_status(db: Session = Depends(get_db)):
+    """Which services can send messages to KAI, whether each is switched on, and when each last did."""
+    last_events = dict(db.query(WebhookEventLog.provider, func.max(WebhookEventLog.created_at)).group_by(WebhookEventLog.provider).all())
+    last_events["resend_email"] = db.query(func.max(StagedEmail.created_at)).scalar()
+    providers = []
+    for entry in INTEGRATION_PROVIDERS:
+        last = last_events.get(entry["id"])
+        providers.append({
+            **{key: value for key, value in entry.items() if key != "secret"},
+            "enabled": bool(getattr(settings, entry["secret"])) and not settings.uses_published_secret(entry["secret"]),
+            "records_messages": entry["id"] != "whatsapp_cloud",  # WhatsApp replies are handled without keeping a copy
+            "last_event_at": as_utc(last).isoformat() if last else None,
+        })
+    return {"providers": providers, "total_active": sum(p["enabled"] for p in providers)}
 
 
 @router.get("/events", response_model=List[WebhookEventLogResponse], dependencies=[Depends(get_current_admin)])
@@ -107,7 +102,7 @@ def list_webhook_events(
     db: Session = Depends(get_db)
 ):
     """
-    Returns real-time telemetry log of incoming webhooks across KAI CRM, Expedia, Cirium, and WhatsApp.
+    The latest messages received, newest first.
     """
     query = db.query(WebhookEventLog)
     if provider and provider != "ALL":
@@ -116,36 +111,6 @@ def list_webhook_events(
         query = query.filter(WebhookEventLog.status == status)
     
     logs = query.order_by(WebhookEventLog.processed_at.desc()).limit(limit).all()
-
-    # If DB is empty, provide realistic sample telemetry for display
-    if not logs:
-        sample_time = datetime.now(timezone.utc)
-        return [
-            WebhookEventLogResponse(
-                id="log_sample_vault_01",
-                provider="sanctuary_vault",
-                event_type="payment_auth.completed",
-                status="PROCESSED",
-                payload={"trip_id": "kai_trp_nosara_2027", "client": "Sarah Jenkins", "amount_usd": 6800.0, "status": "AUTHORIZED"},
-                processed_at=sample_time
-            ),
-            WebhookEventLogResponse(
-                id="log_sample_expedia_01",
-                provider="expedia_pms",
-                event_type="booking.confirmed",
-                status="PROCESSED",
-                payload={"hotel": "Finca Rosa Blanca Coffee Plantation", "gateway": "SJO", "nights": 1, "status": "CONFIRMED"},
-                processed_at=sample_time
-            ),
-            WebhookEventLogResponse(
-                id="log_sample_cirium_01",
-                provider="cirium_flights",
-                event_type="flight.status_update",
-                status="PROCESSED",
-                payload={"flight": "DL 1928", "route": "MIA -> LIR", "status": "ON_TIME", "eta": "13:45 UTC"},
-                processed_at=sample_time
-            )
-        ]
 
     return [
         WebhookEventLogResponse(

@@ -139,7 +139,7 @@ def retreat():
 
 def book(client, slug, dates=MARCH):
     trip = make_trip(client, name=unique_name())
-    change(CRMTrip, trip["id"], sanctuary_slug=slug, dates=dates)
+    change(CRMTrip, trip["id"], sanctuary_slug=slug, dates=dates, status="CONFIRMED")
     return trip
 
 

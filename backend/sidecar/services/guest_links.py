@@ -13,9 +13,12 @@ def guest_portal_link(trip: CRMTrip) -> str:
     return f"{settings.PUBLIC_SITE_URL.rstrip('/')}/{path.lstrip('/')}"
 
 
+PLACEHOLDER_EMAIL_DOMAINS = ("@kai-guest.com", "@vip.kai", "@example.com")
+
+
 def is_placeholder_email(email: Optional[str]) -> bool:
     """
     True for an address the CRM made up because an email is required and none was given.
-    kai-guest.com is not a domain KAI receives mail at, so a letter sent there would reach nobody, or a stranger.
+    KAI receives no mail at these domains, so a letter sent there would reach nobody, or a stranger.
     """
-    return (email or "").strip().lower().endswith("@kai-guest.com")
+    return (email or "").strip().lower().endswith(PLACEHOLDER_EMAIL_DOMAINS)

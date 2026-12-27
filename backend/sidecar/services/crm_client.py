@@ -65,7 +65,7 @@ class KaiTravelCRMClient:
         thesis = consultation_thesis or {}
         slug = sanctuary_slug or "puerto-vallarta-2027"
 
-        logger.info(f"Operator '{operator_name}' authorized native Travel CRM sync for intake: {intake_id} ({client_name})")
+        logger.info(f"Operator '{operator_name}' authorized native Travel CRM sync for intake: {intake_id}")
 
         # Standard tags for KAI Sanctuary Travel CRM
         tags = ["KAI_GUEST", "COHORT_2026_2027", "VIP_RETREAT", "BLUE_ZONE_DIET", "ORGANIC_NUTRITION"]

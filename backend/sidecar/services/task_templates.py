@@ -87,7 +87,7 @@ def _cohort_of(db: Session, slug: Optional[str]) -> Optional[SanctuaryCohort]:
     return db.query(SanctuaryCohort).filter(slug_equals(SanctuaryCohort.slug, slug)).first() if slug else None
 
 
-def _anchors(dates_text: Optional[str], cohort: Optional[SanctuaryCohort]) -> Dict[str, Optional[date]]:
+def anchors(dates_text: Optional[str], cohort: Optional[SanctuaryCohort]) -> Dict[str, Optional[date]]:
     start, end = parse_trip_window(dates_text)
     return {"start": start, "end": end, "payment": final_payment_date(start, cohort)}
 
@@ -115,19 +115,19 @@ def _existing_titles(db: Session, trip_id: str) -> set:
 def preview(db: Session, trip: CRMTrip, today: Optional[date] = None) -> List[Dict[str, Any]]:
     """Every checklist with this booking's own due dates, before anything is added."""
     today = today or office_today()
-    anchors = _anchors(trip.dates, _cohort_of(db, trip.sanctuary_slug))
+    dates = anchors(trip.dates, _cohort_of(db, trip.sanctuary_slug))
     existing = _existing_titles(db, trip.id)
     result = []
     for template in TASK_TEMPLATES:
         rows = []
         for task in template.tasks:
-            due = _due(task, anchors, today)
+            due = _due(task, dates, today)
             rows.append({
                 "key": task.key,
                 "title": task.title,
                 "timing": task.timing,
                 "due_date": due.isoformat() if due else None,
-                "late": bool(due) and anchors[task.anchor] + timedelta(days=task.offset_days) < today,
+                "late": bool(due) and dates[task.anchor] + timedelta(days=task.offset_days) < today,
                 "assigned_to": task.assigned_to,
                 "priority": task.priority,
                 "already_added": task.title in existing,
@@ -146,12 +146,12 @@ def apply(
 ) -> List[CRMAdvisorTask]:
     """Adds the chosen tasks that this booking does not have yet. The caller holds the lock and commits."""
     today = today or office_today()
-    anchors = _anchors(trip.dates, _cohort_of(db, trip.sanctuary_slug))
+    dates = anchors(trip.dates, _cohort_of(db, trip.sanctuary_slug))
     existing = _existing_titles(db, trip.id)
     wanted = None if keys is None else set(keys)
     added = []
     for task in template.tasks:
-        due = _due(task, anchors, today)
+        due = _due(task, dates, today)
         if due is None or task.title in existing or (wanted is not None and task.key not in wanted):
             continue
         row = CRMAdvisorTask(
@@ -188,13 +188,18 @@ def move_with_trip(db: Session, trip: CRMTrip, old_dates: Optional[str], old_slu
     """
     if (old_dates, old_slug) == (trip.dates, trip.sanctuary_slug):
         return 0
+    return move_open_tasks(
+        db, trip, anchors(old_dates, _cohort_of(db, old_slug)), anchors(trip.dates, _cohort_of(db, trip.sanctuary_slug))
+    )
+
+
+def move_open_tasks(db: Session, trip: CRMTrip, before: Dict[str, Optional[date]], after: Dict[str, Optional[date]]) -> int:
+    """Moves the open checklist tasks that still sit on the date the checklist gave them. Returns how many moved."""
     today = office_today()
-    before = _anchors(old_dates, _cohort_of(db, old_slug))
-    after = _anchors(trip.dates, _cohort_of(db, trip.sanctuary_slug))
     by_title = {task.title: task for template in TASK_TEMPLATES for task in template.tasks}
     moved = 0
     open_tasks = db.query(CRMAdvisorTask).filter(
-        CRMAdvisorTask.trip_id == trip.id, CRMAdvisorTask.status == "OPEN"
+        CRMAdvisorTask.trip_id.in_([trip.id, trip.crm_trip_id]), CRMAdvisorTask.status.in_(["OPEN", "SNOOZED"])
     )
     for row in open_tasks:
         task = by_title.get(row.title)

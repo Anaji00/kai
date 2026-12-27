@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.dependencies.auth import get_current_admin
-from backend.services.auth_service import AdminPrincipal, record_audit
+from backend.services.auth_service import AdminPrincipal, as_utc, record_audit, record_clinical_access
 from backend.models import ActionDraft, Booking, FlightConciergeRequest, NewsletterSubscriber
 from backend.sidecar.models import (
     CRMClient,
@@ -28,6 +28,7 @@ from backend.services.email_service import (
 )
 from backend.sidecar.services.crm_client import KaiTravelCRMClient, crm_client
 from backend.sidecar.services.guest_links import is_placeholder_email
+from backend.sidecar.services.crm_ledger import take_lock
 from backend.sidecar.services.guest_profile import trim_activity_log
 from backend.sidecar.services.messaging import authorize_and_dispatch_sms
 from backend.sidecar.services.whatsapp_dispatcher import build_drafts_digest_card
@@ -52,7 +53,16 @@ GUEST_LETTER_SUBJECTS = {
     "post_retreat_continuity_gratitude": "Thank you from KAI",
     "bodywork_session_confirmation": "Your bodywork session is confirmed",
     "bodywork_slot_collision_notice": "A new time for your bodywork session",
+    "guest_companion_invitation": "Your private KAI retreat page",
+    "guest_companion_invite": "Your private KAI retreat page",
 }
+COMPANION_INVITE_TYPES = ("guest_companion_invitation", "guest_companion_invite")
+
+# Messages that still make sense, or exist only, because the booking was cancelled or postponed.
+SENT_EVEN_IF_CANCELLED = frozenset({
+    "trip_cancellation_insurance_packet", "crisis_rebooking_liaison", "split_payment_receipt",
+    "split_folio_co_occupant_receipt", "email_reply", "whatsapp_reply",
+})
 
 EMAIL_DRAFT_TYPES = frozenset({
     "email_reply",
@@ -66,6 +76,9 @@ EMAIL_DRAFT_TYPES = frozenset({
     "bulk_cohort_update",
     *GUEST_LETTER_SUBJECTS,
 })
+
+
+ROUTINE_BATCH_TYPES = ("email_reply", "priority_circle_welcome", "guest_email_confirmation", "outreach")
 
 
 class ActionDraftUpdate(BaseModel):
@@ -109,7 +122,7 @@ def get_channel_metadata(draft_type: str) -> Dict[str, str]:
             "channel_badge": "sms",
             "icon": "message-square"
         }
-    elif draft_type in EMAIL_DRAFT_TYPES:
+    elif draft_type in EMAIL_DRAFT_TYPES and draft_type not in COMPANION_INVITE_TYPES:
         return {
             "channel_target": "Resend / SMTP Concierge Desk",
             "channel_badge": "email",
@@ -141,7 +154,7 @@ def get_channel_metadata(draft_type: str) -> Dict[str, str]:
         }
     elif draft_type in ("guest_companion_invitation", "guest_companion_invite"):
         return {
-            "channel_target": "Guest Companion Magic-Link Invitation (WhatsApp & Email)",
+            "channel_target": "Guest's private retreat page (email)",
             "channel_badge": "companion",
             "icon": "sparkles"
         }
@@ -238,6 +251,30 @@ def _log_outbound_draft_to_crm(
     return matched_clients[0].id
 
 
+def _record_sent(db: Session, draft: ActionDraft, provider_message_id: str) -> None:
+    """Saved the moment a message leaves, so that nothing that fails afterwards can make it go out twice."""
+    draft.provider_message_id = provider_message_id[:128]
+    db.commit()
+
+
+def _sms_for_draft(db: Session, draft: ActionDraft) -> Optional[SmsDispatch]:
+    if draft.target_entity_type == "sms_dispatches" and draft.target_entity_id:
+        return db.query(SmsDispatch).filter(SmsDispatch.id == draft.target_entity_id).first()
+    # Drafts written before they were linked: one person can have several texts waiting, so match the words too.
+    waiting = db.query(SmsDispatch).filter(
+        _name_is(SmsDispatch.recipient_name, draft.guest_name), SmsDispatch.status == "PENDING_APPROVAL"
+    ).order_by(SmsDispatch.created_at).all()
+    same_words = [sms for sms in waiting if sms.message_body and sms.message_body in (draft.content or "")]
+    return (same_words or waiting or [None])[0]
+
+
+def _edited_sms_body(draft: ActionDraft, sms: SmsDispatch) -> str:
+    """The draft shows "... staged for Name (phone): text". Only the text goes to the guest."""
+    content = (draft.content or "").strip()
+    intro, found, body = content.partition(f"({sms.recipient_phone}): ")
+    return (body if found and " staged for " in intro else content).strip() or sms.message_body
+
+
 def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str = "Kareena Islam") -> Dict[str, Any]:
     """
     Executes the real downstream dispatch for an approved action draft.
@@ -259,24 +296,22 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
     # 1. SMS Dispatches
     if draft.type in ("sms_alert", "campaign_broadcast"):
         dispatch_results["channel"] = "TWILIO_SMS"
-        sms = db.query(SmsDispatch).filter(
-            _name_is(SmsDispatch.recipient_name, draft.guest_name),
-            SmsDispatch.status == "PENDING_APPROVAL"
-        ).first()
-        if sms:
-            res = authorize_and_dispatch_sms(db, str(sms.id), operator_name=operator_name)
-            dispatch_results["action_taken"] = f"Dispatched SMS to {sms.recipient_phone}"
-            dispatch_results["details"] = res
-            _log_outbound_draft_to_crm(
-                db, draft, "SMS", sms.recipient_phone, operator_name, "Twilio SMS", res.get("sid")
-            )
+        sms = _sms_for_draft(db, draft)
+        if not sms:
+            raise RuntimeError(f"The text message for {draft.guest_name} is no longer on file, so nothing was sent.")
+        if sms.status == "DISPATCHED":
+            dispatch_results["action_taken"] = f"This text to {sms.recipient_phone} had already been sent"
+            dispatch_results["details"] = {"sms_id": sms.id, "idempotent": True}
         else:
-            logger.info(f"Verified SMS dispatch authorized by {operator_name} for {draft.guest_name}: {draft.content[:80]}")
-            dispatch_results["action_taken"] = f"Logged verified carrier dispatch for {draft.guest_name}"
-            dispatch_results["details"] = {"carrier": "Twilio / Carrier Fleet", "authorized_by": operator_name}
-            _log_outbound_draft_to_crm(
-                db, draft, "SMS", draft.recipient_phone or draft.guest_name, operator_name, "Twilio SMS"
+            res = authorize_and_dispatch_sms(
+                db, str(sms.id), operator_name=operator_name, body=_edited_sms_body(draft, sms), draft=draft
             )
+            dispatch_results["action_taken"] = res["message"]
+            dispatch_results["details"] = res
+            if res["live_dispatched"]:
+                _log_outbound_draft_to_crm(
+                    db, draft, "SMS", sms.recipient_phone, operator_name, "Twilio SMS", res["provider_message_id"]
+                )
 
     # 1b. WhatsApp Concierge Replies (Meta Cloud API with graceful simulation)
     elif draft.type == "whatsapp_reply":
@@ -291,13 +326,14 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
             settings.ENABLE_LIVE_WHATSAPP_DISPATCH
             and settings.WHATSAPP_CLOUD_API_KEY
             and settings.WHATSAPP_PHONE_NUMBER_ID
-            and recipient_phone
         )
         message_id = None
         provider_label = "WhatsApp Simulated"
         if is_live_wa:
             import httpx
             clean_to = "".join(ch for ch in recipient_phone if ch.isdigit())
+            if len(clean_to) < 7:
+                raise RuntimeError(f"{draft.guest_name} has no usable phone number on file, so nothing was sent.")
             resp = httpx.post(
                 f"https://graph.facebook.com/v20.0/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages",
                 json={
@@ -316,15 +352,19 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
                 raise RuntimeError(f"WhatsApp Cloud API error (HTTP {resp.status_code}): {resp.text[:200]}")
             msgs = resp.json().get("messages") or []
             message_id = msgs[0].get("id") if msgs else None
-            draft.provider_message_id = message_id
+            _record_sent(db, draft, message_id or "whatsapp-accepted")
             provider_label = "WhatsApp Cloud API"
         else:
-            logger.info(f"[SIMULATED WHATSAPP DISPATCH] Approved draft #{draft.id} for {recipient_phone or draft.guest_name}")
+            logger.info(f"[SIMULATED WHATSAPP DISPATCH] Approved draft #{draft.id}")
 
         logged_client_id = _log_outbound_draft_to_crm(
             db, draft, "WHATSAPP", recipient_phone or draft.guest_name, operator_name, provider_label, message_id
         )
-        dispatch_results["action_taken"] = f"Dispatched WhatsApp message to {recipient_phone or draft.guest_name}"
+        dispatch_results["action_taken"] = (
+            f"Dispatched WhatsApp message to {recipient_phone}"
+            if is_live_wa
+            else f"Approved, but no WhatsApp was sent to {recipient_phone or draft.guest_name}: live WhatsApp is switched off"
+        )
         dispatch_results["details"] = {
             "recipient_phone": recipient_phone,
             "provider": provider_label,
@@ -338,9 +378,11 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
     elif draft.type in EMAIL_DRAFT_TYPES:
         dispatch_results["channel"] = "RESEND_SMTP_EMAIL"
         subject = GUEST_LETTER_SUBJECTS.get(draft.type) or f"KAI Sanctuary - {draft.type.replace('_', ' ').title()}"
-        first_line = (draft.content or "").strip().splitlines()[0] if (draft.content or "").strip() else ""
+        body = (draft.content or "").strip()
+        first_line, _, rest = body.partition("\n")
         if first_line.lower().startswith("subject:"):
             subject = first_line.split(":", 1)[1].strip() or subject
+            body = rest.strip()
 
         # An explicitly staged recipient always wins; otherwise resolve by exact guest name only.
         recipient_email = draft.recipient_email
@@ -382,23 +424,24 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
 
         recipient_list = [e.strip() for e in recipient_email.replace(";", ",").split(",") if e.strip()]
         if is_live_email:
-            if all(is_placeholder_email(e) for e in recipient_list):
+            if any(is_placeholder_email(e) for e in recipient_list):
                 raise RuntimeError(f"{draft.guest_name} has no real email address on file. Add one to the guest profile, then approve this again.")
             email_res = send_email_with_smtp_fallback(
                 to_emails=recipient_list,
                 subject=subject,
-                text_body=draft.content,
+                text_body=body,
                 from_email=settings.RESEND_CONCIERGE_FROM_EMAIL,
                 display_name="KAI Concierge Desk",
                 force_live=True,
                 reply_to=settings.RESEND_REPLY_TO_EMAIL,
+                idempotency_key=f"draft-{draft.id}",
             )
             if not email_res.get("delivered"):
                 raise RuntimeError(email_res.get("error") or f"Email delivery failed to {recipient_email}")
             message_id = email_res.get("message_id")
             provider_used = str(email_res.get("provider") or "resend")
             fallback_used = bool(email_res.get("fallback_used"))
-            draft.provider_message_id = message_id
+            _record_sent(db, draft, message_id or provider_used)
         else:
             logger.info(
                 f"[SIMULATED EMAIL DISPATCH] Staged draft '{draft.type}' approved for {recipient_email}. "
@@ -469,7 +512,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
                 intake.crm_trip_id = crm_res.get("crm_trip_id")
                 intake.crm_contact_id = crm_res.get("crm_contact_id")
                 intake.synced_at = datetime.now(timezone.utc)
-                db.commit()
+                db.flush()
                 dispatch_results["action_taken"] = f"Committed intake for {intake.client_name} to Sanctuary CRM"
                 dispatch_results["details"] = crm_res
         else:
@@ -481,38 +524,45 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
         flight_req = db.query(FlightConciergeRequest).filter(
             _name_is(FlightConciergeRequest.guest_name, draft.guest_name)
         ).first()
+        # The desk hears first: the statuses below must not say "confirmed" when the message failed.
+        is_live_email = bool(
+            has_live_email_transport()
+            and settings.FLIGHT_CONCIERGE_EMAIL
+            and (settings.ENABLE_LIVE_EMAIL_DISPATCH or settings.ENVIRONMENT == "production")
+        )
+        if is_live_email:
+            email_res = send_email_with_smtp_fallback(
+                to_emails=[settings.FLIGHT_CONCIERGE_EMAIL],
+                subject=f"[Grand Travel Air Desk Alert] Flight Update: {draft.guest_name}",
+                text_body=draft.content,
+                from_email=settings.RESEND_CONCIERGE_FROM_EMAIL,
+                display_name="KAI Flight Desk",
+                force_live=True,
+                reply_to=settings.RESEND_REPLY_TO_EMAIL,
+                idempotency_key=f"draft-{draft.id}",
+            )
+            if not email_res.get("delivered"):
+                raise RuntimeError(email_res.get("error") or f"Email delivery failed to {settings.FLIGHT_CONCIERGE_EMAIL}")
+            _record_sent(db, draft, email_res.get("message_id") or str(email_res.get("provider")))
         if flight_req:
             flight_req.status = "confirmed_with_air_desk"
-            db.commit()
 
         transfer = db.query(GroundTransferRecord).filter(
             _name_is(GroundTransferRecord.guest_name, draft.guest_name)
         ).first()
         if transfer:
             transfer.status = "DISPATCHED"
-            db.commit()
+        db.flush()
 
-        # Send live flight desk routing email if API key present
-        if settings.RESEND_API_KEY and settings.FLIGHT_CONCIERGE_EMAIL:
-            try:
-                import httpx
-                headers = {"Authorization": f"Bearer {settings.RESEND_API_KEY}", "Content-Type": "application/json"}
-                payload_flight = {
-                    "from": settings.RESEND_CONCIERGE_FROM_EMAIL or "KAI Flight Logistics <concierge@grandtravelcruise.com>",
-                    "to": [settings.FLIGHT_CONCIERGE_EMAIL],
-                    "subject": f"[Grand Travel Air Desk Alert] Flight Update: {draft.guest_name}",
-                    "text": draft.content,
-                }
-                httpx.post("https://api.resend.com/emails", json=payload_flight, headers=headers, timeout=8.0)
-            except Exception as e:
-                logger.warning(f"Flight desk email dispatch notice: {e}")
-
-        logger.info(f"[AIR & CHAUFFEUR DISPATCH] Alerted Grand Travel Funjet 500 Club desk and adjusted chauffeur schedule for {draft.guest_name}")
-        dispatch_results["action_taken"] = "Dispatched flight alert to Grand Travel & Cruise Air Desk and VIP Chauffeur Fleet"
+        dispatch_results["action_taken"] = (
+            f"Emailed the Grand Travel air desk ({settings.FLIGHT_CONCIERGE_EMAIL}). Call the driver yourself if the pickup time changed"
+            if is_live_email
+            else "Approved, but the air desk was not emailed: live email is switched off"
+        )
         dispatch_results["details"] = {
             "air_desk": "Grand Travel & Cruise (Funjet 500 Club Volume Contract)",
-            "radar_telemetry": "Cirium 72h Active Delay Radar",
-            "chauffeur_status": "DISPATCHED_VIP_MEET",
+            "transfer_updated": bool(transfer),
+            "live_dispatched": is_live_email,
             "guest": draft.guest_name
         }
 
@@ -525,7 +575,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
         ).first()
         if lead:
             lead.status = "AGREEMENT_STAGED"
-            db.commit()
+            db.flush()
         dispatch_results["action_taken"] = f"Staged B2B Partnership Agreement for {draft.guest_name}"
         dispatch_results["details"] = {
             "partner": draft.guest_name,
@@ -536,57 +586,54 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
     # 6. Manifest Discrepancies
     elif draft.type == "manifest_discrepancy":
         dispatch_results["channel"] = "MANIFEST_RECONCILIATION_ENGINE"
-        # Manifest drafts are named "<Sanctuary> Ground Manifest"; only resolve that sanctuary's diffs.
-        sanctuary_slug = ((draft.guest_name or "").split() or [""])[0].lower()
-        diffs = db.query(StagedVoucherDiff).filter(
-            StagedVoucherDiff.status == "PENDING_APPROVAL",
-            StagedVoucherDiff.sanctuary_slug == sanctuary_slug
-        ).all()
+        pending = db.query(StagedVoucherDiff).filter(StagedVoucherDiff.status == "PENDING_APPROVAL")
+        if draft.target_entity_type == "staged_voucher_diffs" and draft.target_entity_id:
+            diffs = pending.filter(StagedVoucherDiff.id == draft.target_entity_id).all()
+        else:
+            # Older drafts carry only the name "<Retreat> Ground Manifest".
+            slug = (draft.guest_name or "").strip().lower().removesuffix("ground manifest").strip()
+            diffs = pending.filter(func.lower(StagedVoucherDiff.sanctuary_slug) == slug).all()
         for diff in diffs:
             diff.status = "RESOLVED"
             diff.reconciliation_notes = f"Approved and reconciled by {operator_name} via Action Draft #{draft.id}"
-        db.commit()
+        db.flush()
         dispatch_results["action_taken"] = f"Resolved {len(diffs)} manifest diff records in staged_voucher_diffs"
         dispatch_results["details"] = {"diffs_resolved": len(diffs), "status": "RESOLVED"}
 
     # 7. Clinical Document Reviews
     elif draft.type == "clinical_document_review":
         dispatch_results["channel"] = "CLINICAL_DOCUMENT_REGISTRY"
-        docs = db.query(UploadedDocumentRecord).filter(
-            _name_is(UploadedDocumentRecord.associated_guest_name, draft.guest_name),
-            UploadedDocumentRecord.safety_clearance_status == "ATTENTION_NEEDED"
-        ).all()
+        waiting = db.query(UploadedDocumentRecord).filter(
+            UploadedDocumentRecord.safety_clearance_status.in_(("ATTENTION_NEEDED", "PENDING_RN_REVIEW"))
+        )
+        if draft.target_entity_type == "uploaded_document_records":
+            docs = waiting.filter(UploadedDocumentRecord.id == draft.target_entity_id).all()
+        elif draft.target_entity_type:  # a file the guest uploaded, which is verified on their own profile
+            docs = []
+        else:  # drafts written before documents were linked
+            docs = waiting.filter(_name_is(UploadedDocumentRecord.associated_guest_name, draft.guest_name)).all()
         for doc in docs:
             doc.safety_clearance_status = "CLEARED"
-        db.commit()
-        dispatch_results["action_taken"] = f"Marked {len(docs)} document records as CLEARED"
+        db.flush()
+        dispatch_results["action_taken"] = (
+            f"Marked {len(docs)} document(s) as read" if docs or draft.target_entity_type != "crm_clients"
+            else "Noted as seen. Mark the document verified on the guest's profile."
+        )
         dispatch_results["details"] = {"documents_cleared": len(docs), "status": "CLEARED"}
 
     # 8. Guest Reflections
     elif draft.type == "guest_reflection":
         dispatch_results["channel"] = "DESTINATION_JOURNAL_REVIEWS"
         reviews = db.query(DestinationReview).filter(
-            _name_is(DestinationReview.guest_name, draft.guest_name),
+            DestinationReview.id == draft.target_entity_id if draft.target_entity_type == "destination_reviews"
+            else _name_is(DestinationReview.guest_name, draft.guest_name),
             DestinationReview.status == "PENDING_REVIEW"
         ).all()
         for rev in reviews:
             rev.status = "PUBLISHED"
-        db.commit()
+        db.flush()
         dispatch_results["action_taken"] = f"Published {len(reviews)} guest reflections to Destination Journal"
         dispatch_results["details"] = {"reviews_published": len(reviews), "status": "PUBLISHED"}
-
-    # 9. Guest Companion Invitations
-    elif draft.type in ("guest_companion_invitation", "guest_companion_invite"):
-        dispatch_results["channel"] = "GUEST_COMPANION_INVITE_DISPATCH"
-        recipient_email = draft.recipient_email or "guest@kaiwellnessretreats.com"
-        dispatch_results["action_taken"] = f"Dispatched Sanctuary Companion Magic-Link to {draft.guest_name} ({recipient_email})"
-        dispatch_results["details"] = {
-            "guest_name": draft.guest_name,
-            "recipient_email": recipient_email,
-            "recipient_phone": draft.recipient_phone,
-            "authorized_by": operator_name,
-            "status": "DISPATCHED"
-        }
 
     # 10. Clinical Dietary Refinements
     elif draft.type in ("clinical_dietary_refinement", "dietary_chef_update"):
@@ -596,7 +643,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
             wellness = dict(intake.wellness_profile or {})
             wellness["last_dietary_refinement_approved"] = datetime.now(timezone.utc).isoformat()
             intake.wellness_profile = wellness
-            db.commit()
+            db.flush()
         dispatch_results["action_taken"] = f"Updated culinary profile & briefed executive chef for {draft.guest_name}"
         dispatch_results["details"] = {"guest_name": draft.guest_name, "chef_briefed": True, "authorized_by": operator_name}
 
@@ -655,26 +702,65 @@ def _intake_from_booking(db: Session, draft: ActionDraft) -> Optional[StagingInt
     return intake
 
 
-APPROVABLE_STATUSES = ("pending_review", "SCHEDULED")
+APPROVABLE_STATUSES = ("pending_review", "SCHEDULED", "dispatch_failed")
 DISPATCHING_STATUS = "dispatching"
 DISPATCH_CLAIM_EXPIRY_MINUTES = 5
 
 
+def _load_for_change(db: Session, draft_id: int) -> ActionDraft:
+    """Locks the draft, so an edit, discard or delete cannot slip in while the same draft is being sent."""
+    take_lock(db, f"draft:{draft_id}")
+    draft = db.query(ActionDraft).filter(ActionDraft.id == draft_id).populate_existing().with_for_update().first()
+    if not draft:
+        raise HTTPException(status_code=404, detail="Action draft not found")
+    if draft.status == DISPATCHING_STATUS and not _claim_expired(draft):
+        raise HTTPException(status_code=409, detail="This draft is being sent right now. Refresh in a moment.")
+    return draft
+
+
+def _claim_expired(draft: ActionDraft) -> bool:
+    if draft.reviewed_at is None:
+        return True
+    return as_utc(draft.reviewed_at) < datetime.now(timezone.utc) - timedelta(minutes=DISPATCH_CLAIM_EXPIRY_MINUTES)
+
+
 def _booking_block_reason(db: Session, draft: ActionDraft) -> Optional[str]:
     """Why a letter about a booking must not go out any more: the booking is gone, cancelled, or has other dates."""
+    if draft.type in COMPANION_INVITE_TYPES:
+        if as_utc(draft.created_at) + timedelta(hours=settings.GUEST_PRIVATE_LINK_EXPIRE_HOURS) < datetime.now(timezone.utc):
+            return f"{draft.guest_name}'s private link in this invitation has expired. Create a new invitation"
     if draft.target_entity_type != "crm_trips" or not draft.target_entity_id:
         return None
+    if draft.type not in EMAIL_DRAFT_TYPES and draft.type != "whatsapp_reply":
+        return None  # a note for staff
     from backend.sidecar.services.crm_ledger import CANCELLED_STATUSES
     from backend.sidecar.services.milestone_scheduler import reminder_block_reason
 
     trip = db.query(CRMTrip).filter(or_(CRMTrip.id == draft.target_entity_id, CRMTrip.crm_trip_id == draft.target_entity_id)).first()
     if not trip:
         return f"{draft.guest_name}'s booking has been deleted"
-    if (trip.status or "").upper() in CANCELLED_STATUSES:
+    if (trip.status or "").upper() in CANCELLED_STATUSES and draft.type not in SENT_EVEN_IF_CANCELLED:
         return f"{trip.client_name}'s booking has been cancelled"
+    written_to, now_at = ((e or "").strip().lower() for e in (draft.recipient_email, trip.client_email))
+    same_guest = (draft.guest_name or "").strip().lower() == (trip.client_name or "").strip().lower()
+    if same_guest and draft.type != "whatsapp_reply" and written_to and now_at and written_to != now_at:
+        return f"{trip.client_name}'s email address has changed since this letter was written"
     if draft.type == "pre_departure_chaser":
         return reminder_block_reason(db, draft, trip)
     return None
+
+
+def _finish_sent(db: Session, draft: ActionDraft, operator: AdminPrincipal, note: str) -> Dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    draft.status, draft.dispatched_at, draft.reviewed_at = "approved", draft.dispatched_at or now, now
+    draft.dispatched_by, draft.reviewed_by_operator_id = operator.email, operator.id
+    record_audit(db, operator, "draft.approved", "action_draft", draft.id, {"type": draft.type, "note": note}, commit=False)
+    db.commit()
+    return {
+        "channel": "ALREADY_SENT", "action_taken": note, "status": draft.status, "draft_id": draft.id,
+        "dispatched_by": draft.dispatched_by, "dispatched_at": draft.dispatched_at.isoformat(),
+        "details": {"provider_message_id": draft.provider_message_id},
+    }
 
 
 def _approve_and_dispatch(db: Session, draft: ActionDraft, operator: AdminPrincipal, force_override: bool = False) -> Dict[str, Any]:
@@ -686,6 +772,10 @@ def _approve_and_dispatch(db: Session, draft: ActionDraft, operator: AdminPrinci
     stale_cutoff = datetime.now(timezone.utc) - timedelta(minutes=DISPATCH_CLAIM_EXPIRY_MINUTES)
     if draft.status not in APPROVABLE_STATUSES and draft.status != DISPATCHING_STATUS:
         raise HTTPException(status_code=409, detail=f"Action draft cannot be approved from status '{draft.status}'.")
+
+    # The message left, and the server stopped before saying so. Finish the paperwork; do not send it again.
+    if draft.provider_message_id and (draft.status == "dispatch_failed" or (draft.status == DISPATCHING_STATUS and _claim_expired(draft))):
+        return _finish_sent(db, draft, operator, "This message had already been sent, so it was not sent again")
 
     # A clinical hold blocks every CRM commit until a nurse clearance is recorded.
     if draft.type in CRM_COMMIT_DRAFT_TYPES:
@@ -707,31 +797,29 @@ def _approve_and_dispatch(db: Session, draft: ActionDraft, operator: AdminPrinci
         from backend.sidecar.services.clinical_governance_engine import (
             HITLDraftConcurrencyGuard,
             StateDriftConflict,
+            intake_snapshot,
         )
-        live_entity_data = None
         if draft.target_entity_type == "staging_intakes":
-            live_intake = db.query(StagingIntake).filter(StagingIntake.id == draft.target_entity_id).first()
-            if live_intake:
-                live_entity_data = {
-                    "id": str(live_intake.id),
-                    "client_name": live_intake.client_name,
-                    "email": live_intake.email,
-                    "phone": live_intake.phone,
-                    "sanctuary_slug": live_intake.sanctuary_slug,
-                    "room_tier": live_intake.room_tier,
-                    "status": live_intake.status,
-                }
-        if draft.target_entity_type == "staging_intakes" and not live_entity_data:
-            raise HTTPException(status_code=409, detail="The guest record this draft was prepared for no longer exists.")
-        if live_entity_data:
+            # Held until the claim below commits, so the record cannot change between this check and the claim.
+            live_intake = db.query(StagingIntake).filter(
+                StagingIntake.id == draft.target_entity_id
+            ).populate_existing().with_for_update().first()
+            if not live_intake:
+                raise HTTPException(status_code=409, detail="The guest record this draft was prepared for no longer exists.")
+            base = json.loads(draft.staged_patch_json).get("base") if draft.staged_patch_json else None
+            live_entity_data = intake_snapshot(live_intake)
+            if base:  # drafts written before a field was tracked are compared on the fields they have
+                live_entity_data = {k: v for k, v in live_entity_data.items() if k in base}
             try:
                 HITLDraftConcurrencyGuard.verify_and_detect_drift(
                     staged_hash=draft.target_entity_version_hash,
                     live_entity_data=live_entity_data,
-                    staged_base_data=(json.loads(draft.staged_patch_json).get("base") if draft.staged_patch_json else None),
-                    force_override=force_override,
+                    staged_base_data=base,
+                    # Already in the CRM: approving only closes this draft, so there is nothing to overwrite.
+                    force_override=force_override or bool(live_intake.crm_trip_id),
                 )
             except StateDriftConflict as e:
+                db.rollback()
                 raise HTTPException(status_code=409, detail=e.diff_payload)
 
     # Atomic claim: of any number of simultaneous approvals, one wins, so messages go out once.
@@ -740,7 +828,7 @@ def _approve_and_dispatch(db: Session, draft: ActionDraft, operator: AdminPrinci
         ActionDraft.id == draft.id,
         or_(
             ActionDraft.status.in_(APPROVABLE_STATUSES),
-            and_(ActionDraft.status == DISPATCHING_STATUS, ActionDraft.reviewed_at < stale_cutoff),
+            and_(ActionDraft.status == DISPATCHING_STATUS, or_(ActionDraft.reviewed_at.is_(None), ActionDraft.reviewed_at < stale_cutoff)),
         ),
     ).update({"status": DISPATCHING_STATUS, "reviewed_at": datetime.now(timezone.utc)}, synchronize_session=False)
     if not claimed:
@@ -758,12 +846,17 @@ def _approve_and_dispatch(db: Session, draft: ActionDraft, operator: AdminPrinci
         draft.reviewed_by_operator_id = operator.id
         draft.reviewed_at = now
         draft.dispatch_error = None
+        if draft.type == "clinical_document_review":
+            record_clinical_access(db, operator, draft.guest_name, "REVIEW_DOCUMENT", f"Draft {draft.id}")
         record_audit(db, operator, "draft.approved", "action_draft", draft.id, {"type": draft.type, "force_override": force_override}, commit=False)
         db.commit()
     except Exception as e:
         logger.error(f"Downstream dispatch failure for draft #{draft.id}: {e}", exc_info=True)
         edited_content = draft.content
         db.rollback()  # discard partial side effects from the failed dispatch
+        if draft.provider_message_id:
+            draft.dispatch_error = f"Sent, but the guest's record was not updated: {e}"[:1000]
+            return _finish_sent(db, draft, operator, "Sent, but it could not be added to the guest's activity log")
         draft.content = edited_content
         draft.status = "dispatch_failed"
         draft.dispatch_error = str(e)
@@ -785,12 +878,14 @@ def _approve_and_dispatch(db: Session, draft: ActionDraft, operator: AdminPrinci
 @router.get("", response_model=List[Dict[str, Any]])
 @router.get("/", response_model=List[Dict[str, Any]], include_in_schema=False)
 def get_action_drafts(
-    status: Optional[str] = Query(None, description="Filter by status: pending_review, approved, discarded, all"),
+    status: Optional[str] = Query(None, description="Filter by status: pending_review, open (waiting, sending or failed), approved, discarded, all"),
     category: Optional[str] = Query(None, description="Filter by category badge: travel, intake, email, sms, clinical, manifest, etc."),
     db: Session = Depends(get_db)
 ):
     query = db.query(ActionDraft)
-    if status and status != "all":
+    if status == "open":
+        query = query.filter(ActionDraft.status.in_(("pending_review", "dispatching", "dispatch_failed")))
+    elif status and status != "all":
         query = query.filter(ActionDraft.status == status)
     elif not status:
         query = query.filter(ActionDraft.status == "pending_review")
@@ -815,6 +910,7 @@ def get_action_drafts(
             "target_entity_type": d.target_entity_type,
             "target_entity_id": d.target_entity_id,
             "target_entity_version_hash": d.target_entity_version_hash,
+            "dispatch_error": d.dispatch_error,
         })
     return results
 
@@ -845,6 +941,7 @@ def get_draft_stats(db: Session = Depends(get_db)):
     return {
         "total_pending": count_for("pending_review"),
         "total_approved": count_for("approved"),
+        "total_failed": count_for("dispatch_failed"),
         "total_discarded": count_for("discarded"),
         "total_all": sum(count for _, _, count in rows),
         "by_category": categories
@@ -862,8 +959,7 @@ def batch_approve_drafts(
     Enforces Safety Invariants:
     - Routine batch approvals only process safe routine communications:
       (email_reply, priority_circle_welcome, guest_email_confirmation, outreach).
-    - Clinical contraindications and clinical document reviews NEVER blanket-approve;
-      they require explicit draft_ids selection or are bypassed with a safety notice.
+    - Everything else (clinical reviews, CRM commits, texts, staff notices) needs its draft_ids named.
     """
     operator_name = operator.full_name
     draft_ids = payload.draft_ids if payload and payload.draft_ids else []
@@ -874,18 +970,11 @@ def batch_approve_drafts(
     if draft_ids:
         query = query.filter(ActionDraft.id.in_(draft_ids))
     elif category == "routine":
-        query = query.filter(ActionDraft.type.in_([
-            "email_reply",
-            "priority_circle_welcome",
-            "guest_email_confirmation",
-            "outreach"
-        ]))
+        query = query.filter(ActionDraft.type.in_(ROUTINE_BATCH_TYPES))
+    else:
+        raise HTTPException(status_code=422, detail="Only 'routine' messages can be approved all at once. Select the other drafts one by one.")
 
-    target_drafts = query.all()
-
-    # Safety Guard: If user passed category == 'all' or no IDs, protect clinical documents
-    if not draft_ids:
-        target_drafts = [d for d in target_drafts if d.type != "clinical_document_review"]
+    target_drafts = query.order_by(ActionDraft.id).all()
 
     approved_results = []
     failed_results = []
@@ -893,7 +982,13 @@ def batch_approve_drafts(
         try:
             dispatch_res = _approve_and_dispatch(db, d, operator)
         except HTTPException as e:
+            db.rollback()
             failed_results.append({"draft_id": d.id, "type": d.type, "guest_name": d.guest_name, "error": e.detail})
+            continue
+        except Exception as e:  # one broken draft must not stop the ones after it
+            logger.error(f"Batch approval of draft failed: {e}", exc_info=True)
+            db.rollback()
+            failed_results.append({"draft_id": d.id, "type": d.type, "guest_name": d.guest_name, "error": "Unexpected error. Open this draft and approve it on its own."})
             continue
         approved_results.append({
             "draft_id": d.id,
@@ -982,10 +1077,8 @@ def discard_draft(
     db: Session = Depends(get_db),
     operator: AdminPrincipal = Depends(get_current_admin)
 ):
-    draft = db.query(ActionDraft).filter(ActionDraft.id == draft_id).first()
-    if not draft:
-        raise HTTPException(status_code=404, detail="Action draft not found")
-    if draft.status == "approved":
+    draft = _load_for_change(db, draft_id)
+    if draft.status in ("approved", "sent") or draft.provider_message_id:
         raise HTTPException(status_code=409, detail="Approved drafts have already been dispatched and cannot be discarded.")
 
     draft.status = "discarded"
@@ -1008,11 +1101,9 @@ def update_draft(
     db: Session = Depends(get_db),
     operator: AdminPrincipal = Depends(get_current_admin)
 ):
-    draft = db.query(ActionDraft).filter(ActionDraft.id == draft_id).first()
-    if not draft:
-        raise HTTPException(status_code=404, detail="Draft not found")
+    draft = _load_for_change(db, draft_id)
 
-    if draft.status == "approved":
+    if draft.status in ("approved", "sent") or draft.provider_message_id:
         raise HTTPException(status_code=409, detail="Approved drafts are already dispatched and cannot be edited.")
 
     allowed_patch_statuses = {"pending_review", "approved", "discarded", "SCHEDULED"}
@@ -1046,10 +1137,10 @@ def delete_draft(
     db: Session = Depends(get_db),
     operator: AdminPrincipal = Depends(get_current_admin)
 ):
-    draft = db.query(ActionDraft).filter(ActionDraft.id == draft_id).first()
-    if not draft:
-        raise HTTPException(status_code=404, detail="Draft not found")
+    draft = _load_for_change(db, draft_id)
 
+    if draft.status in ("approved", "sent") or draft.provider_message_id:
+        raise HTTPException(status_code=409, detail="This was already approved or sent, so its record is kept.")
     record_audit(db, operator, "draft.deleted", "action_draft", draft.id, {"type": draft.type, "guest": draft.guest_name}, commit=False)
     db.delete(draft)
     db.commit()

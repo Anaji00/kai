@@ -3,6 +3,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from datetime import datetime, timezone
+import json
 import re
 import secrets
 import logging
@@ -76,7 +77,11 @@ def process_booking_sidecar_background(
             "waiver_signed_at": waiver_signed_at,
         }
 
-        from backend.sidecar.services.clinical_governance_engine import attach_clinical_evaluation
+        from backend.sidecar.services.clinical_governance_engine import (
+            HITLDraftConcurrencyGuard,
+            attach_clinical_evaluation,
+            intake_snapshot,
+        )
         clinical_thesis, clinical_report = attach_clinical_evaluation(
             None, data_dict["fullName"], retreat_id, clinical_dict
         )
@@ -110,12 +115,15 @@ def process_booking_sidecar_background(
         )
 
         # Stage ActionDraft for Booking Hold & Sanctuary CRM commit authorization
+        snapshot = intake_snapshot(staging_rec)
         booking_hold_draft = ActionDraft(
             type="booking_hold",
             guest_name=data_dict["fullName"],
             recipient_email="kareena@grandtravelcruise.com, armaan@grandtravelcruise.com",
             target_entity_type="staging_intakes",
             target_entity_id=str(staging_rec.id),
+            target_entity_version_hash=HITLDraftConcurrencyGuard.compute_entity_hash(snapshot),
+            staged_patch_json=json.dumps({"base": snapshot}, default=str),
             content=(
                 f"{'[CLINICAL HOLD] ' if clinical_report.hard_hold else ''}Booking Hold Request: {data_dict['fullName']} [{ref_code}]\n"
                 f"Routed To: kareena@grandtravelcruise.com & armaan@grandtravelcruise.com\n"

@@ -1,10 +1,13 @@
 import os
 import re
 import zlib
-from typing import Any, Dict, Iterator
+from typing import Any, Dict, Iterator, List, Optional
 from sqlalchemy.orm import Session
 from backend.sidecar.models import UploadedDocumentRecord, generate_uuid_str
 from backend.models import ActionDraft
+from backend.services.auth_service import AdminPrincipal, record_audit, record_clinical_access
+from backend.sidecar.services.clinical_governance_engine import DeterministicClinicalEngine
+from backend.sidecar.services.guest_safety import allergy_level, triage_flags
 
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB limit
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".csv", ".json", ".png", ".jpg", ".jpeg"}
@@ -33,11 +36,50 @@ def _pdf_streams(raw_bytes: bytes) -> Iterator[bytes]:
 
 
 def sanitize_filename(filename: str) -> str:
-    """Sanitize filename to prevent directory traversal or malicious characters."""
-    base = os.path.basename(filename)
-    # Remove any characters not alphanumeric, dot, underscore, or hyphen
+    """A name that is safe to store and show. Folders are dropped and the extension survives shortening."""
+    base = re.split(r"[\\/]", filename or "")[-1]
     cleaned = re.sub(r"[^a-zA-Z0-9._-]", "_", base)
-    return cleaned[:120] if cleaned else "uploaded_document"
+    stem, ext = os.path.splitext(cleaned)
+    if not stem.strip("._-"):  # "", "." and ".." name no file
+        return "uploaded_document" + (ext if ext.lower() in ALLOWED_EXTENSIONS else "")
+    ext = ext[:12]
+    return stem[:120 - len(ext)] + ext
+
+
+def _contents_match(ext: str, raw_bytes: bytes) -> bool:
+    """Whether the bytes are what the extension says. A renamed program or archive is refused."""
+    if ext == ".pdf":
+        return b"%PDF-" in raw_bytes[:1024]
+    if ext == ".png":
+        return raw_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in (".jpg", ".jpeg"):
+        return raw_bytes.startswith(b"\xff\xd8\xff")
+    return raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" not in raw_bytes[:8192]
+
+
+# Airlines whose code is plainly an airline. Codes that are also words or vitamins need flight wording nearby.
+_AIRLINES = "AA|AC|AF|AV|BA|CM|DL|EK|EY|FI|HA|JL|KE|KL|LA|LH|LO|LX|MU|NH|NK|NZ|OS|QF|QR|SK|SQ|SY|TK|TP|UA|UX|VA|VB|VS|VY|WN|WS|XP"
+_AMBIGUOUS_AIRLINES = "AM|AS|AZ|B6|DM|F9|G4|IB|PD|SN|TS|Y4|4O"
+_FLIGHT = re.compile(rf"\b(?:{_AIRLINES}|{_AMBIGUOUS_AIRLINES})\s?\d{{2,4}}\b")
+_FLIGHT_CONTEXT = re.compile(r"\b(?:flights?|flt|airlines?|airport|arriv\w*|depart\w*|itinerary|boarding|terminal|vuelo)\b", re.IGNORECASE)
+
+# Words that make a file a medical one even when no listed condition was recognised in it.
+_MEDICAL_DOCUMENT = re.compile(
+    r"\b(?:medical|medications?|physician|doctor|dr|clinic\w*|hospital|diagnos\w*|prescri\w*|patient|treatment|clearance|"
+    r"symptoms?|allerg\w*|surgeon|health|nurse|dosage|mg)\b", re.IGNORECASE,
+)
+
+NEEDS_READING = "PENDING_RN_REVIEW"
+
+
+def _flight_numbers(text: str) -> List[str]:
+    found = []
+    for match in _FLIGHT.finditer(text):
+        number = match.group(0)
+        nearby = text[max(0, match.start() - 60):match.end() + 60]
+        if not re.match(_AMBIGUOUS_AIRLINES, number) or _FLIGHT_CONTEXT.search(nearby):
+            found.append(number)
+    return list(dict.fromkeys(found))[:3]
 
 
 def parse_document_content(
@@ -52,19 +94,22 @@ def parse_document_content(
     """
     ext = os.path.splitext(filename)[1].lower()
     file_size = len(raw_bytes)
+    unreadable = False
 
     if file_size == 0:
         raise ValueError("Uploaded file is empty (0 bytes).")
     if file_size > MAX_FILE_SIZE_BYTES:
         raise ValueError(f"File size exceeds 10MB limit ({round(file_size / (1024 * 1024), 2)} MB).")
+    if ext not in ALLOWED_EXTENSIONS:
+        raise ValueError("That file type is not supported. Use PDF, PNG, JPG, TXT, CSV or JSON.")
+    if not _contents_match(ext, raw_bytes):
+        raise ValueError(f"This file's contents are not a real {ext.lstrip('.').upper()} file. Nothing was saved.")
 
     # Decode text if text-based
     text_content = ""
     if ext in [".txt", ".csv", ".json"]:
-        try:
-            text_content = raw_bytes.decode("utf-8", errors="ignore")
-        except Exception:
-            text_content = ""
+        encoding = "utf-16" if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+        text_content = raw_bytes.decode(encoding, errors="ignore")
     elif ext == ".pdf":
         text_content = ""
         try:
@@ -85,6 +130,7 @@ def parse_document_content(
 
         # Fallback to zlib & ascii extraction if pypdf produced empty output
         if not text_content:
+            unreadable = True  # scraps of a damaged or scanned file: a warning in them counts, their silence does not
             extracted_chunks = []
             for stream_data in _pdf_streams(raw_bytes):
                 try:
@@ -99,7 +145,8 @@ def parse_document_content(
             extracted_chunks.extend([m.decode("latin1", errors="ignore") for m in ascii_matches[:500]])
             text_content = " ".join(extracted_chunks[:600])
     else:
-        text_content = f"Binary attachment received: {filename}"
+        text_content = ""
+        unreadable = True  # a photo or scan: nobody has read it yet
 
     # Clinical screening
     clinical_flags = []
@@ -129,29 +176,36 @@ def parse_document_content(
         if kw in lower_text:
             clinical_flags.append(note)
 
+    # The keyword list above words the notes; these are the checks used on every guest record.
+    if not clinical_flags:
+        report = DeterministicClinicalEngine.evaluate(guest_name or "", "", {"health_notes": text_content})
+        clinical_flags = [f.trigger for f in report.findings]
+    if not clinical_flags and (triage_flags(text_content) or allergy_level(None, text_content)):
+        clinical_flags = ["The text mentions a health condition or allergy. A nurse needs to read it."]
+
     # Travel detail extraction
     travel_details = []
-    flight_matches = re.findall(r"\b([A-Z]{2,3}\s?\d{2,4})\b", text_content)
+    flight_matches = _flight_numbers(text_content)
     if flight_matches:
-        travel_details.append(f"Detected flight itinerary: {', '.join(set(flight_matches[:3]))}")
+        travel_details.append(f"Detected flight itinerary: {', '.join(flight_matches)}")
 
     airport_matches = re.findall(r"\b(PVR|SJD|LIR|SJO|NAP|FCO|DPS|CUN|MBJ|PUJ)\b", text_content)
     if airport_matches:
         travel_details.append(f"Arrival airport detected: {', '.join(set(airport_matches))}")
 
-    # Safety status
-    if len(clinical_flags) > 0:
+    # Safety status. Only a readable file with nothing medical in it is cleared without a person reading it.
+    if clinical_flags:
         safety_status = "ATTENTION_NEEDED"
-        summary = (
-            f"Document reviewed with care. Extracted health considerations: {len(clinical_flags)} note(s) logged. "
-            f"Founder Kareena Islam, RN will review personalized retreat adaptations during your welcome orientation."
-        )
+        summary = f"{len(clinical_flags)} health note(s) found. A nurse needs to read this document."
+    elif unreadable or not text_content.strip():
+        safety_status = NEEDS_READING
+        summary = "The text in this file could not be read (a photo, scan or damaged file). A person needs to open it."
+    elif _MEDICAL_DOCUMENT.search(f"{filename} {text_content}".replace("_", " ")):
+        safety_status = NEEDS_READING
+        summary = "This looks like a medical document. No listed condition was recognised, so a nurse needs to read it."
     else:
         safety_status = "CLEARED"
-        summary = (
-            "Document safely processed and cleared. All details aligned with sanctuary wellness protocols. "
-            "Your personal preferences have been saved to your sanctuary care dossier."
-        )
+        summary = "No health information was found in this document."
 
     return {
         "filename": filename,
@@ -168,7 +222,8 @@ def store_uploaded_document(
     db: Session,
     parsed_info: Dict[str, Any],
     guest_name: str = None,
-    intake_id: str = None
+    intake_id: str = None,
+    admin: Optional[AdminPrincipal] = None,
 ) -> UploadedDocumentRecord:
     """
     Saves parsed document record in the database.
@@ -187,22 +242,27 @@ def store_uploaded_document(
     )
     db.add(record)
 
-    # Stage ActionDraft if clinical contraindications or notes are detected
-    if parsed_info.get("safety_clearance_status") == "ATTENTION_NEEDED" or parsed_info.get("clinical_notes_found"):
-        flag_summary = ", ".join(parsed_info.get("clinical_notes_found", [])) or "Clinical contraindications flagged"
-        draft = ActionDraft(
+    status = parsed_info["safety_clearance_status"]
+    if status != "CLEARED":
+        flag_summary = "; ".join(parsed_info.get("clinical_notes_found") or []) or "None recognised"
+        db.add(ActionDraft(
             type="clinical_document_review",
             guest_name=guest_name or "Guest Document",
             content=(
-                f"Clinical Document Review: {parsed_info['filename']}\n"
-                f"Guest: {guest_name or 'Associated Guest'} | Status: ATTENTION_NEEDED\n"
-                f"Flags Found: {flag_summary}\n"
+                f"Document to read: {parsed_info['filename']}\n"
+                f"Guest: {guest_name or 'not named'} | Status: {status}\n"
+                f"Health notes found: {flag_summary}\n"
                 f"Summary: {parsed_info['extracted_summary']}\n\n"
-                f"Approving this draft acknowledges clinical review, clears the document, and applies necessary retreat modality adaptations."
+                f"Approving this records that you have read this document. It does not change the guest's medical clearance."
             ),
-            status="pending_review"
-        )
-        db.add(draft)
+            status="pending_review",
+            target_entity_type="uploaded_document_records",
+            target_entity_id=record.id,
+        ))
+    if admin:
+        record_audit(db, admin, "document.uploaded", "uploaded_document_records", record.id, {"file": record.filename, "status": status}, commit=False)
+        if status != "CLEARED":
+            record_clinical_access(db, admin, guest_name, "UPLOAD_DOCUMENT", f"Document {record.id}", intake_id)
 
     db.commit()
     db.refresh(record)

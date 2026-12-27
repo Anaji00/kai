@@ -50,6 +50,30 @@ router = APIRouter(
 )
 
 
+def _log_conversation(
+    db: Session, admin: AdminPrincipal, req: CopilotChatRequest, response_text: str, latency_ms: int, res: Dict[str, Any]
+) -> None:
+    """Keeps what was asked and answered. A logging failure never costs the operator their answer."""
+    try:
+        db.add(AICopilotConversationLog(
+            session_id=admin.session_id or "portal_default_session",
+            operator_name=admin.full_name or admin.email,
+            mode=res.get("mode") or req.mode or "omniscient",
+            sanctuary_slug=res.get("sanctuary_slug") or req.sanctuary_slug,
+            user_message=req.message[:4000],
+            assistant_response=response_text[:8000],
+            safety_level=res.get("safety_level") or "CLEAR",
+            citations_json=res.get("citations", []),
+            tool_calls_json=res.get("tool_calls", []),
+            latency_ms=latency_ms,
+            model_used=res.get("model_used") or "KAI-Copilot",
+        ))
+        db.commit()
+    except Exception as log_err:
+        db.rollback()
+        logger.warning(f"Non-blocking copilot conversation log error: {log_err}")
+
+
 @router.post("/chat", response_model=CopilotChatResponse)
 def chat_with_copilot(
     req: CopilotChatRequest,
@@ -78,25 +102,7 @@ def chat_with_copilot(
             admin=admin,
         )
         elapsed_ms = int((time.time() - t0) * 1000)
-        try:
-            conv_log = AICopilotConversationLog(
-                session_id=admin.session_id or "portal_default_session",
-                operator_name=admin.full_name or "Kareena Islam, BSN, RN",
-                mode=res["mode"],
-                sanctuary_slug=res.get("sanctuary_slug") or req.sanctuary_slug,
-                user_message=req.message[:4000],
-                assistant_response=str(res["response_text"])[:8000],
-                safety_level=res.get("safety_level") or "CLEAR",
-                citations_json=res.get("citations", []),
-                tool_calls_json=res.get("tool_calls", []),
-                latency_ms=elapsed_ms,
-                model_used=res.get("model_used") or "KAI-Copilot",
-            )
-            db.add(conv_log)
-            db.commit()
-        except Exception as log_err:
-            db.rollback()
-            logger.warning(f"Non-blocking copilot conversation log error: {log_err}")
+        _log_conversation(db, admin, req, str(res["response_text"]), elapsed_ms, res)
 
         return CopilotChatResponse(
             response_text=res["response_text"],
@@ -120,25 +126,7 @@ def chat_with_copilot(
             "Commands such as “record payment” or “what is due today” still work without it."
         )
         fallback_model = "Deterministic-Hospitality-Synthesis-v1"
-        try:
-            conv_log = AICopilotConversationLog(
-                session_id=admin.session_id or "portal_default_session",
-                operator_name=admin.full_name or "Kareena Islam, BSN, RN",
-                mode=fallback_mode,
-                sanctuary_slug=req.sanctuary_slug,
-                user_message=req.message[:4000],
-                assistant_response=fallback_text[:8000],
-                safety_level="CLEAR",
-                citations_json=[],
-                tool_calls_json=[],
-                latency_ms=elapsed_ms,
-                model_used=fallback_model,
-            )
-            db.add(conv_log)
-            db.commit()
-        except Exception as log_err:
-            db.rollback()
-            logger.warning(f"Non-blocking copilot conversation log error: {log_err}")
+        _log_conversation(db, admin, req, fallback_text, elapsed_ms, {"mode": fallback_mode, "model_used": fallback_model})
 
         return CopilotChatResponse(
             response_text=fallback_text,
@@ -168,6 +156,9 @@ def chat_with_copilot_stream(
     emits a final [DONE] event with metadata (tool_calls, citations, etc.).
     """
     def event_generator():
+        started = time.time()
+        res: Dict[str, Any] = {}
+        said: List[str] = []
         try:
             # Run the full copilot pipeline to get context, RAG, tool calls, system prompt
             res = clinical_copilot.process_chat(
@@ -200,6 +191,7 @@ def chat_with_copilot_stream(
 
             # Stream the LLM response text (now a true generator)
             for chunk in res["response_text"]:
+                said.append(str(chunk))
                 yield f"data: {json.dumps({'type': 'token', 'content': chunk})}\n\n"
 
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
@@ -209,8 +201,11 @@ def chat_with_copilot_stream(
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
         except Exception as e:
             logger.error(f"SSE stream error: {str(e)}", exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Something went wrong while answering. Please try again.'})}\n\n"
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
+        finally:
+            # Also runs when the operator closes the page part way through an answer.
+            _log_conversation(db, admin, req, "".join(said) or "(no answer)", int((time.time() - started) * 1000), res)
 
     return StreamingResponse(
         event_generator(),
@@ -229,7 +224,8 @@ async def upload_document_to_copilot(
     file: UploadFile = File(...),
     guest_name: Optional[str] = Form(None),
     intake_id: Optional[str] = Form(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
 ):
     """
     Accepts guest health intake PDFs, medical notes, vouchers, or CSV manifests.
@@ -265,16 +261,17 @@ async def upload_document_to_copilot(
             db=db,
             parsed_info=parsed,
             guest_name=guest_name,
-            intake_id=intake_id
+            intake_id=intake_id,
+            admin=admin,
         )
         return record
     except HTTPException:
         raise
     except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
+        raise HTTPException(status_code=422, detail=str(ve))
     except Exception as e:
         logger.error(f"Failed to parse uploaded file: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"File parsing error: {str(e)}")
+        raise HTTPException(status_code=500, detail="This file could not be read. Nothing was saved.")
 
 
 @router.get("/tool-guide")
@@ -1199,10 +1196,16 @@ def execute_copilot_crm_action(
         }
         result = clinical_copilot.execute_crm_action(proposal_dict, db=db, admin=admin)
         return result
+    except HTTPException:  # a CRM rule refused it, with a reason written for the operator
+        db.rollback()
+        raise
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         db.rollback()
         logger.error(f"Failed to execute copilot CRM action: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"CRM action execution failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="That change failed, so nothing was saved. Please try again.")
 
 
 @router.get("/crm-snapshot")

@@ -37,6 +37,8 @@ from backend.sidecar.services.copilot_toolkit import (
     plan_universal_actions,
 )
 
+OPERATOR = AdminPrincipal(id="op-test", email="operator@example.com", full_name="Kareena Islam", role="ADMIN")
+
 
 @pytest.fixture
 def r18_env():
@@ -155,7 +157,7 @@ def test_copilot_instant_guest_balance_and_readiness_lookup(r18_env):
     _, db, _, _ = r18_env
 
     for prompt in ("How much does Elena Rostova owe?", "What is Elena Rostova's balance?"):
-        res = plan_universal_actions(prompt, db=db)
+        res = plan_universal_actions(prompt, db=db, admin=OPERATOR)
         assert res is not None and res["executed"] is True, f"Expected instant Tier A answer for {prompt!r}, got: {res}"
         txt = res["response_text"]
         assert "Elena Rostova" in txt
@@ -166,7 +168,7 @@ def test_copilot_instant_guest_balance_and_readiness_lookup(r18_env):
 def test_copilot_cohort_transfer_moves_guest_to_new_sanctuary(r18_env):
     """'Move Elena Rostova to Nosara' updates trip.sanctuary_slug to 'nosara'."""
     client, db, _, t_elena = r18_env
-    plan = plan_universal_actions("Move Elena Rostova to Nosara", db=db)
+    plan = plan_universal_actions("Move Elena Rostova to Nosara", db=db, admin=OPERATOR)
     assert plan is not None and plan["steps"][0]["tool_name"] == "update_trip"
     assert plan["steps"][0]["fields"].get("sanctuary_slug") == "nosara"
     _exec(client, plan)
@@ -179,7 +181,7 @@ def test_copilot_cohort_transfer_moves_guest_to_new_sanctuary(r18_env):
 def test_copilot_add_allergy_appends_without_overwriting_existing_dietary(r18_env):
     """'Add peanut allergy for Elena Rostova' preserves existing 'Gluten-Free' instead of wiping it."""
     client, db, elena, _ = r18_env
-    plan = plan_universal_actions("Add peanut allergy for Elena Rostova", db=db)
+    plan = plan_universal_actions("Add peanut allergy for Elena Rostova", db=db, admin=OPERATOR)
     assert plan is not None and plan["steps"][0]["tool_name"] == "upsert_client"
     _exec(client, plan)
 
@@ -197,7 +199,7 @@ def test_copilot_update_trip_rejects_invalid_status_and_recovers_corrupted_smart
     bad = execute_universal_action(
         "update_trip",
         {"client_id": elena.id, "trip_id": t_elena.id, "status": "BOGUS_HACKED"},
-        db=db,
+        db=db, admin=OPERATOR
     )
     assert bad["success"] is False
 
@@ -209,7 +211,7 @@ def test_copilot_update_trip_rejects_invalid_status_and_recovers_corrupted_smart
     ok = execute_universal_action(
         "update_trip",
         {"client_id": elena.id, "trip_id": t_elena.id, "flight_airline": "UA", "flight_number": "UA 1420"},
-        db=db,
+        db=db, admin=OPERATOR
     )
     assert ok["success"] is True
     db.expire_all()
@@ -221,7 +223,7 @@ def test_copilot_update_trip_rejects_invalid_status_and_recovers_corrupted_smart
 def test_copilot_log_call_strips_command_prefix_for_clean_crm_timeline(r18_env):
     """'Log a call with Elena Rostova: confirmed arrival at 3pm' stores clean summary without command prefix."""
     client, db, elena, _ = r18_env
-    plan = plan_universal_actions("Log a call with Elena Rostova: confirmed arrival at 3pm", db=db)
+    plan = plan_universal_actions("Log a call with Elena Rostova: confirmed arrival at 3pm", db=db, admin=OPERATOR)
     assert plan is not None and plan["steps"][0]["tool_name"] == "log_client_activity"
     _exec(client, plan)
 

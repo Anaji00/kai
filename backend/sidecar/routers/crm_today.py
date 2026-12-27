@@ -2,9 +2,10 @@
 The "Today" page of the CRM: everything that needs a person now, from every retreat, in one read-only call.
 """
 from datetime import date
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.database import get_db
@@ -22,7 +23,7 @@ from backend.sidecar.services.guest_profile import (
     parse_trip_window,
     passport_status,
 )
-from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
+from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES, NOT_YET_AGREED_STATUSES
 from backend.sidecar.services.task_templates import CHECKLIST_TITLES, final_payment_date
 
 router = APIRouter(prefix="/crm", tags=["KAI Sanctuary Travel CRM"])
@@ -33,7 +34,7 @@ ARRIVAL_NOTICE_DAYS = 30
 FLIGHT_NOTICE_DAYS = 60
 BIRTHDAY_NOTICE_DAYS = 14
 # Nobody owes money on a trip they have not agreed to yet.
-_NOT_YET_BILLED = frozenset({"INQUIRY", "PROPOSED_ITINERARY"})
+_NOT_YET_BILLED = NOT_YET_AGREED_STATUSES
 
 
 def _task_buckets(db: Session, today: date) -> Dict[str, List[Dict[str, Any]]]:
@@ -59,6 +60,12 @@ def _task_buckets(db: Session, today: date) -> Dict[str, List[Dict[str, Any]]]:
     return buckets
 
 
+def _window(trip: CRMTrip, cohort: Optional[SanctuaryCohort]) -> Tuple[Optional[date], Optional[date]]:
+    """The booking's own days, or the retreat's while the booking still says "Fall 2027"."""
+    window = parse_trip_window(trip.dates)
+    return window if window[0] or not cohort else parse_trip_window(cohort.dates)
+
+
 def _payment_due(trip: CRMTrip, cohort: Optional[SanctuaryCohort], today: date) -> Optional[Dict[str, Any]]:
     """The next amount this guest owes, when its deadline is close or past."""
     if (trip.status or "").upper() in _NOT_YET_BILLED:
@@ -69,8 +76,8 @@ def _payment_due(trip: CRMTrip, cohort: Optional[SanctuaryCohort], today: date) 
     if balance <= 0:
         return None
 
-    start, end = parse_trip_window(trip.dates)
-    final_due = final_payment_date(start if start and end >= today else None, cohort)
+    # Money still owed after the retreat is the money most easily forgotten, so it stays on the list.
+    final_due = final_payment_date(_window(trip, cohort)[0], cohort)
     deposit_due = parse_date(cohort.deposit_due_date) if cohort else None
     if deposit_left > 0 and deposit_due and not (final_due and final_due <= today):
         kind, amount, due = "Deposit", deposit_left, deposit_due
@@ -87,11 +94,12 @@ def get_crm_today(db: Session = Depends(get_db)) -> Dict[str, Any]:
     today = office_today()
     clients = {c.id: c for c in db.query(CRMClient)}
     cohorts = {(c.slug or "").strip().lower(): c for c in db.query(SanctuaryCohort)}
-    trips = [t for t in db.query(CRMTrip) if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES]
-    trips.sort(key=lambda t: parse_trip_window(t.dates)[0] or date.max)
-    trips_by_client: Dict[str, List[CRMTrip]] = {}
-    for trip in trips:
-        trips_by_client.setdefault(trip.client_id, []).append(trip)
+    # A completed booking is only here for what is still owed on it.
+    trips = db.query(CRMTrip).filter(
+        func.upper(func.coalesce(CRMTrip.status, "")).notin_(INACTIVE_TRIP_STATUSES - {"COMPLETED"})
+    ).all()
+    cohort_of = {t.id: cohorts.get((t.sanctuary_slug or "").strip().lower()) for t in trips}
+    trips.sort(key=lambda t: _window(t, cohort_of[t.id])[0] or date.max)
 
     payments: List[Dict[str, Any]] = []
     arrivals: List[Dict[str, Any]] = []
@@ -108,13 +116,13 @@ def get_crm_today(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "retreat": trip.title,
             "dates": trip.dates,
         }
-        payment = _payment_due(trip, cohorts.get((trip.sanctuary_slug or "").strip().lower()), today)
+        payment = _payment_due(trip, cohort_of[trip.id], today)
         if payment:
             payments.append({**who, **payment})
 
-        start, end = parse_trip_window(trip.dates)
+        start, end = _window(trip, cohort_of[trip.id])
         remaining = days_until(start, today)
-        if remaining is None or end < today or (trip.status or "").upper() in _NOT_YET_BILLED:
+        if remaining is None or end < today or (trip.status or "").upper() in _NOT_YET_BILLED | {"COMPLETED"}:
             continue
         readiness = compute_trip_readiness(trip, client)
         row = {
@@ -132,12 +140,15 @@ def get_crm_today(db: Session = Depends(get_db)) -> Dict[str, Any]:
         if 0 < remaining <= FLIGHT_NOTICE_DAYS and not readiness["gates"]["flight_confirmed"]:
             missing_flights.append(row)
 
-        passport = passport_status(client, trips_by_client[trip.client_id], today)
-        if passport != "VALID" and trip.client_id not in passports:
+        # Checked for each trip: a passport can cover the first and run out before the second.
+        passport = passport_status(client, [trip], today, start)
+        blocks = passport not in PASSPORT_OK_STATUSES
+        listed = passports.get(trip.client_id)
+        if passport != "VALID" and (listed is None or (blocks and not listed["blocks_travel"])):
             passports[trip.client_id] = {
                 **who,
                 "status": passport,
-                "blocks_travel": passport not in PASSPORT_OK_STATUSES,
+                "blocks_travel": blocks,
                 "passport_expiry": client.passport_expiry if client else None,
                 "days_until": remaining,
             }

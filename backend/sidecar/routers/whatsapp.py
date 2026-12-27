@@ -66,7 +66,7 @@ async def receive_whatsapp_event(request: Request, db: Session = Depends(get_db)
         raise HTTPException(status_code=400, detail="Webhook payload must be a JSON object.")
 
     try:
-        logger.info(f"Incoming WhatsApp webhook event: {body}")
+        logger.info("Incoming WhatsApp webhook event")
 
         # Resilient Meta Cloud API envelope parsing (handles empty/status/null callbacks cleanly)
         entries = body.get("entry")

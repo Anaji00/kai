@@ -110,4 +110,5 @@ def dispatch_staged_sms(
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to dispatch SMS: {str(e)}")
+        db.rollback()
+        raise HTTPException(status_code=502, detail=f"The text was not sent: {str(e)}")

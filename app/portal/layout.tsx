@@ -24,7 +24,7 @@ import NativeFormsModal from "@/components/portal/NativeFormsModal";
 import ClinicalCopilotDrawer from "@/components/portal/ClinicalCopilotDrawer";
 import VoiceConsultationModal from "@/components/portal/VoiceConsultationModal";
 import GlobalCommandPaletteModal from "@/components/portal/GlobalCommandPaletteModal";
-import VaxReservationImporterModal from "@/components/portal/crm/VaxReservationImporterModal";
+import PasteConfirmationModal, { type ConfirmationDetails } from "@/components/portal/crm/PasteConfirmationModal";
 
 interface OperatorIdentity {
   email: string;
@@ -114,7 +114,7 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
   const [copilotGuestContext, setCopilotGuestContext] = useState<Record<string, unknown> | undefined>(undefined);
   const [isVoiceOpen, setIsVoiceOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
-  const [isVaxModalOpen, setIsVaxModalOpen] = useState(false);
+  const [paste, setPaste] = useState<{ onUse?: (details: ConfirmationDetails) => void } | null>(null);
   const [pendingDraftsCount, setPendingDraftsCount] = useState<number>(0);
 
   const loadDraftsCount = async () => {
@@ -177,13 +177,7 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
     const handleOpenVoice = () => setIsVoiceOpen(true);
     window.addEventListener("kai:voice:open", handleOpenVoice);
 
-    const handleOpenVax = () => {
-      if (window.location.pathname === "/portal/crm") {
-        window.dispatchEvent(new CustomEvent("kai:crm:command", { detail: { open_modal: "vax" } }));
-      } else {
-        setIsVaxModalOpen(true);
-      }
-    };
+    const handleOpenVax = (e: Event) => setPaste({ onUse: (e as CustomEvent).detail?.onUse });
     window.addEventListener("kai:vax:open", handleOpenVax);
 
     // Global Shortcuts: Cmd/Ctrl+K (Command Palette) & Cmd/Ctrl+Shift+V (Push-to-Talk Copilot)
@@ -244,7 +238,7 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
       href: "/portal/staff",
       label: "Settings",
       icon: Settings,
-      matches: ["/portal/staff", "/portal/webhooks"],
+      matches: ["/portal/staff"],
     },
   ];
 
@@ -267,7 +261,7 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
           { href: "/portal/vendors", label: "Vendors & Suppliers", icon: Briefcase },
           { href: "/portal/leads", label: "Partner Studios", icon: Sparkles },
         ]
-      : pathname === "/portal/staff" || pathname === "/portal/webhooks"
+      : pathname === "/portal/staff"
       ? [
           { href: "/portal/staff", label: "Team & Staff", icon: Users },
           { label: "Public Booking Forms", icon: FileText, onClick: () => setIsFormsOpen(true) },
@@ -485,10 +479,7 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
       </footer>
 
       {/* Modals and Drawers */}
-      <VaxReservationImporterModal
-        isOpen={isVaxModalOpen}
-        onClose={() => setIsVaxModalOpen(false)}
-      />
+      <PasteConfirmationModal isOpen={paste !== null} onUse={paste?.onUse} onClose={() => setPaste(null)} />
       <GlobalCommandPaletteModal
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}

@@ -1,19 +1,14 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowRight, CheckCircle2, ClipboardPaste, Loader2, X } from "lucide-react";
 import {
-  CRMClientItem,
   CRMCohortItem,
-  createCrmClient,
   createCrmTrip,
-  fetchCrmClients,
   fetchCrmCohorts,
-  fetchCrmTrips,
-  parseSmartPasteText,
-  updateCrmClient,
 } from "@/lib/sidecar-api";
-import { DIET_UNKNOWN, sameSlug, usd } from "@/lib/crm-display";
+import { DIET_UNKNOWN, usd } from "@/lib/crm-display";
+import { ConfirmedBlock, ParsedConfirmation, itineraryFrom, readConfirmation } from "@/lib/confirmation-text";
 
 interface BookingDraft {
   guestName: string;
@@ -31,7 +26,9 @@ interface BookingDraft {
   flightNumber: string;
   originAirport: string;
   arrivalAirport: string;
+  arrivalTime: string;
   reservationNumber: string;
+  confirmationCode: string;
 }
 
 type DraftField = keyof BookingDraft;
@@ -46,75 +43,65 @@ const REQUIRED: Array<[DraftField, string]> = [
 
 const amountText = (value: number) => (value > 0 ? String(value) : "");
 
-/** The one retreat whose town the text names. Two matches are left for a person to settle. */
+/** The one retreat the text names by its town, resort or airport. Two matches are left for a person to settle. */
 function retreatNamedIn(text: string, cohorts: CRMCohortItem[]): CRMCohortItem | undefined {
   const lower = text.toLowerCase();
   const named = cohorts.filter((c) => {
-    const town = (c.destination || "").split(",")[0].trim().toLowerCase();
-    return town.length > 3 && lower.includes(town);
+    const names = [(c.destination || "").split(",")[0], c.resort_name || ""].map((n) => n.trim().toLowerCase());
+    const airport = (c.gateway_airport || "").trim().toUpperCase();
+    return names.some((n) => n.length > 3 && lower.includes(n)) || (airport.length === 3 && new RegExp(`\\b${airport}\\b`).test(text));
   });
   return named.length === 1 ? named[0] : undefined;
 }
 
-function draftFromText(text: string, cohorts: CRMCohortItem[]): BookingDraft {
-  const found = parseSmartPasteText(text);
-  const cohort = cohorts.find((c) => sameSlug(c.slug, found.sanctuary_slug)) || retreatNamedIn(text, cohorts);
+function draftFromText(found: ParsedConfirmation, text: string, cohorts: CRMCohortItem[]): BookingDraft {
+  const cohort = retreatNamedIn(text, cohorts);
+  const lower = text.toLowerCase();
+  const namedRooms = (cohort?.room_tiers || []).filter((tier) => lower.includes(tier.name.toLowerCase()));
   return {
-    guestName: found.guest_name,
+    guestName: found.guestName,
     email: found.email,
     phone: found.phone,
-    diet: found.dietary_requirements,
-    companionName: found.companion_name || "",
+    diet: found.diet,
+    companionName: found.companionName,
     companionEmail: "",
     retreatSlug: cohort?.slug || "",
     dates: found.dates || cohort?.dates || "",
-    roomTier: found.room_tier,
-    total: amountText(found.total_investment),
-    paid: amountText(found.deposit_paid),
+    roomTier: found.roomTier || (namedRooms.length === 1 ? namedRooms[0].name : ""),
+    total: amountText(found.total),
+    paid: amountText(found.paid),
     airline: found.airline,
-    flightNumber: found.flight_number,
-    originAirport: found.origin_airport,
-    arrivalAirport: found.arrival_airport,
-    reservationNumber: found.vax_reservation_number || "",
+    flightNumber: found.flightNumber,
+    originAirport: found.originAirport,
+    arrivalAirport: found.arrivalAirport,
+    arrivalTime: found.arrivalTime,
+    reservationNumber: found.reservationNumber,
+    confirmationCode: found.confirmationCode,
   };
 }
 
-/** Finds the guest by email and fills only what their profile is missing, or adds them. */
-async function saveTraveler(
-  directory: CRMClientItem[],
-  traveler: { name: string; email: string; phone?: string; diet?: string }
-): Promise<{ id: string; full_name: string }> {
-  const email = traveler.email.trim().toLowerCase();
-  const existing = directory.find((c) => (c.email || "").trim().toLowerCase() === email);
-  if (existing) {
-    const gaps: { phone?: string; dietary_requirements?: string } = {};
-    if (traveler.phone && !existing.phone) gaps.phone = traveler.phone;
-    if (traveler.diet && !existing.dietary_requirements) gaps.dietary_requirements = traveler.diet;
-    if (Object.keys(gaps).length > 0) await updateCrmClient(existing.id, gaps);
-    return { id: existing.id, full_name: existing.full_name };
-  }
-  const { client } = await createCrmClient({
-    full_name: traveler.name.trim(),
-    email,
-    phone: traveler.phone || undefined,
-    dietary_requirements: traveler.diet || undefined,
-    tags: ["KAI_GUEST", "VAX_PACKAGE"],
-    source: "VAX_VACATION_ACCESS",
-    create_only: true,
-  });
-  return { id: client.id, full_name: client.full_name };
+/** What the booking form takes over when this window is opened from it. */
+export interface ConfirmationDetails extends BookingDraft {
+  isLieFlat: boolean;
+  blocks: ConfirmedBlock[];
 }
 
-interface VaxReservationImporterModalProps {
+interface PasteConfirmationModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onImported?: (message: string) => void;
+  /** Given when the booking form opened this window: the details go into that form, and nothing is saved here. */
+  onUse?: (details: ConfirmationDetails) => void;
 }
 
-export default function VaxReservationImporterModal({ isOpen, onClose, onImported }: VaxReservationImporterModalProps) {
+/**
+ * The one place to paste a VAX page, supplier voucher, airline email or guest message. It is mounted once, in the
+ * portal layout, and opens on the "kai:vax:open" event.
+ */
+export default function PasteConfirmationModal({ isOpen, onClose, onUse }: PasteConfirmationModalProps) {
   const [cohorts, setCohorts] = useState<CRMCohortItem[]>([]);
   const [pastedText, setPastedText] = useState("");
   const [draft, setDraft] = useState<BookingDraft | null>(null);
+  const [found, setFound] = useState<ParsedConfirmation | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -143,14 +130,22 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
     onClose();
   };
 
+  const closeRef = useRef(handleClose);
+  useEffect(() => {
+    closeRef.current = handleClose;
+  });
+
   useEffect(() => {
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      // Before the window underneath sees it, so one press closes one window.
+      e.stopImmediatePropagation();
+      closeRef.current();
     };
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [isOpen, onClose]);
+    window.addEventListener("keydown", handleKey, true);
+    return () => window.removeEventListener("keydown", handleKey, true);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -164,7 +159,9 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
       return;
     }
     setError(null);
-    setDraft(draftFromText(text, cohorts));
+    const read = readConfirmation(text);
+    setFound(read);
+    setDraft(draftFromText(read, text, cohorts));
   };
 
   const handlePasteFromClipboard = async () => {
@@ -199,10 +196,30 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
     if (booking.companionName.trim() && !booking.companionEmail.trim()) {
       return `Add ${booking.companionName.trim()}'s email, or clear the name to save the main guest only.`;
     }
-    if (booking.companionEmail.trim().toLowerCase() === booking.email.trim().toLowerCase()) {
+    if (booking.companionName.trim() && booking.companionEmail.trim().toLowerCase() === booking.email.trim().toLowerCase()) {
       return "The two travelers need different email addresses.";
     }
     return null;
+  };
+
+  const blocks: ConfirmedBlock[] =
+    draft && found
+      ? itineraryFrom({
+          ...found,
+          airline: draft.airline.trim(),
+          flightNumber: draft.flightNumber.trim(),
+          originAirport: draft.originAirport.trim(),
+          arrivalAirport: draft.arrivalAirport.trim(),
+          arrivalTime: draft.arrivalTime.trim(),
+          roomTier: draft.roomTier.trim(),
+          confirmationCode: draft.confirmationCode.trim(),
+        })
+      : [];
+
+  const handleUse = () => {
+    if (!draft || !onUse) return;
+    onUse({ ...draft, isLieFlat: /lie-flat/i.test(found?.cabin || ""), blocks });
+    handleClose();
   };
 
   const handleSave = async () => {
@@ -215,44 +232,27 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
     setIsSaving(true);
     setError(null);
     try {
-      const [directory, trips] = await Promise.all([fetchCrmClients(), fetchCrmTrips()]);
       const reservationNumber = draft.reservationNumber.trim();
-      const alreadySaved =
-        reservationNumber &&
-        trips.find(
-          (t) =>
-            t.smart_flight?.vax_reservation_number === reservationNumber || t.title.includes(`VAX #${reservationNumber}`)
-        );
-      if (alreadySaved) {
-        throw new Error(`VAX #${reservationNumber} is already saved for ${alreadySaved.client_name}. Edit that booking instead.`);
-      }
-
-      const guest = await saveTraveler(directory, {
-        name: draft.guestName,
-        email: draft.email,
-        phone: draft.phone.trim(),
-        diet: draft.diet.trim(),
-      });
-      if (draft.companionName.trim()) {
-        const companion = await saveTraveler(directory, { name: draft.companionName, email: draft.companionEmail });
-        await updateCrmClient(guest.id, { companion_id: companion.id, companion_name: companion.full_name });
-        await updateCrmClient(companion.id, { companion_id: guest.id, companion_name: guest.full_name });
-      }
-
       const flight = Object.fromEntries(
         Object.entries({
           airline: draft.airline.trim(),
           flight_number: draft.flightNumber.trim(),
           departure_airport: draft.flightNumber.trim() ? draft.originAirport.trim() : "",
           arrival_airport: draft.flightNumber.trim() ? draft.arrivalAirport.trim() : "",
-          vax_reservation_number: reservationNumber,
+          arrival_time: draft.flightNumber.trim() ? draft.arrivalTime.trim() : "",
+          confirmation_code: draft.confirmationCode.trim(),
         }).filter(([, value]) => value)
       );
       const retreatTitle = cohort?.title || draft.retreatSlug;
-      await createCrmTrip({
-        client_id: guest.id,
-        client_name: guest.full_name,
+      // One request, so the guest, their companion and the booking are saved together or not at all.
+      const { trip } = await createCrmTrip({
+        client_name: draft.guestName.trim(),
         client_email: draft.email.trim().toLowerCase(),
+        client_phone: draft.phone.trim() || undefined,
+        client_diet: draft.diet.trim() || undefined,
+        companion_name: draft.companionName.trim() || undefined,
+        companion_email: draft.companionName.trim() ? draft.companionEmail.trim().toLowerCase() : undefined,
+        reservation_number: reservationNumber || undefined,
         sanctuary_slug: draft.retreatSlug,
         title: reservationNumber ? `${retreatTitle} (VAX #${reservationNumber})` : retreatTitle,
         dates: draft.dates.trim(),
@@ -263,16 +263,15 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
           : {}),
         currency: "USD",
         smart_flight: flight,
-        itinerary_blocks: [],
+        itinerary_blocks: blocks,
       });
 
-      const message = `Saved ${guest.full_name}'s booking for ${retreatTitle}: ${usd(total)} total, ${usd(paid)} paid.`;
+      const message = `Saved ${trip.client_name}'s booking for ${retreatTitle}: ${usd(total)} total, ${usd(paid)} paid.`;
       setSavedMessage(message);
       setDraft(null);
       setPastedText("");
       window.dispatchEvent(new Event("crm-updated"));
       window.dispatchEvent(new Event("intakes-updated"));
-      onImported?.(message);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The booking was not saved. Try again.");
     } finally {
@@ -321,16 +320,18 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
       onClick={(e) => {
         if (e.target === e.currentTarget) handleClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/55 backdrop-blur-xs animate-in fade-in"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/55 backdrop-blur-xs animate-in fade-in"
     >
       <div className="bg-[#FAF7F2] text-[#2D3E35] w-full max-w-3xl rounded-2xl border border-[#E5DDD0] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         <div className="px-5 py-4 bg-white border-b border-[#E5DDD0] flex items-start justify-between gap-3">
           <div>
             <h2 id="paste-booking-title" className="font-serif text-lg font-bold">
-              Paste a booking
+              Paste a confirmation
             </h2>
             <p className="text-xs text-[#5C6B5E]">
-              Paste a VAX confirmation, airline email or guest message. Check every field before saving.
+              {onUse
+                ? "Paste a voucher or airline email. What it says goes into the booking form; nothing is saved yet."
+                : "Paste a VAX page, supplier voucher, airline email or guest message. Check every field before saving."}
             </p>
           </div>
           <button
@@ -368,7 +369,7 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
                 disabled={!pastedText.trim()}
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 font-bold text-[#FAF7F2] bg-[#2D3E35] hover:bg-[#1F2C25] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
               >
-                {draft ? "Read again" : "Read booking"}
+                {draft ? "Read again" : "Read text"}
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -422,6 +423,7 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
                 {renderField("dates", "Dates")}
                 {renderField("roomTier", "Room", { list: "paste-booking-rooms" })}
                 {renderField("reservationNumber", "VAX reservation number")}
+                {renderField("confirmationCode", "Airline or hotel booking code")}
                 {renderField("total", "Package total (USD)", { type: "number" })}
                 {renderField("paid", "Already paid (USD)", { type: "number", placeholder: "0" })}
                 <datalist id="paste-booking-rooms">
@@ -429,7 +431,12 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
                     <option key={tier.name} value={tier.name} />
                   ))}
                 </datalist>
-                {paid > 0 && total >= paid && (
+                {onUse && paid > 0 && (
+                  <p className="sm:col-span-2 text-amber-900">
+                    The {usd(paid)} already paid is not carried into the form. Record it from Billing once the booking is saved.
+                  </p>
+                )}
+                {!onUse && paid > 0 && total >= paid && (
                   <p className="sm:col-span-2 text-[#5C6B5E]">
                     Saving records {usd(paid)} as a payment received. {usd(total - paid)} stays due.
                   </p>
@@ -442,7 +449,23 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
                 {renderField("flightNumber", "Flight number")}
                 {renderField("originAirport", "From")}
                 {renderField("arrivalAirport", "To")}
+                {renderField("arrivalTime", "Arrival time")}
               </fieldset>
+
+              {blocks.length > 0 && (
+                <div className="bg-white p-4 rounded-xl border border-[#E5DDD0] space-y-1.5">
+                  <p className="font-bold">Goes into the itinerary</p>
+                  {blocks.map((block) => (
+                    <p key={block.title}>
+                      <span className="font-semibold">
+                        Day {block.day}
+                        {block.time ? `, ${block.time}` : ""}: {block.title}.
+                      </span>{" "}
+                      <span className="text-[#5C6B5E]">{block.description}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -458,12 +481,12 @@ export default function VaxReservationImporterModal({ isOpen, onClose, onImporte
           </button>
           <button
             type="button"
-            onClick={handleSave}
+            onClick={onUse ? handleUse : handleSave}
             disabled={isSaving || !draft}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#2D3E35] hover:bg-[#1F2C25] disabled:opacity-50 text-[#FAF7F2] text-xs font-bold transition-colors cursor-pointer"
           >
             {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
-            {isSaving ? "Saving..." : "Save booking"}
+            {onUse ? "Use in this booking" : isSaving ? "Saving..." : "Save booking"}
           </button>
         </div>
       </div>

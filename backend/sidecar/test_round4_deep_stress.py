@@ -86,7 +86,7 @@ def test_guest_self_service_checkin_passport_waiver_and_readiness_sync(r4_env):
     guest = CRMClient(
         id=str(uuid.uuid4()),
         full_name="Aria Morales",
-        email="aria.morales@example.com",
+        email="aria.morales@guest-inbox.com",
         waiver_status="PENDING",
         medical_clearance_status="CLEARED",
         passport_valid_6mo=True,
@@ -212,7 +212,7 @@ def test_dynamic_cohort_crud_duplicate_slug_and_capacity_shrink(r4_env):
 
     # 3. Add 5 active trips, then shrink capacity_limit to 3 -> spots_remaining clamps to 0 (NEVER negative!)
     for i in range(5):
-        cl = CRMClient(id=str(uuid.uuid4()), full_name=f"Bali Guest {i}", email=f"bali{i}@example.com")
+        cl = CRMClient(id=str(uuid.uuid4()), full_name=f"Bali Guest {i}", email=f"bali{i}@guest-inbox.com")
         tr = CRMTrip(
             id=str(uuid.uuid4()),
             client_id=cl.id,
@@ -256,10 +256,10 @@ def test_fifo_waitlist_roommate_split_and_commission_lifecycle(r4_env):
 
     # 1 confirmed guest + 1 cancelled guest (freeing 1 spot) + 2 waitlisted guests in FIFO order
     specs = [
-        ("Active One", "active1@example.com", "CONFIRMED", 6000.0),
-        ("Cancelled Two", "cancel2@example.com", "CANCELLED", 6000.0),
-        ("Waitlist First", "wl1@example.com", "WAITLIST", 4000.0),
-        ("Waitlist Second", "wl2@example.com", "WAITLIST", 4000.0),
+        ("Active One", "active1@guest-inbox.com", "CONFIRMED", 6000.0),
+        ("Cancelled Two", "cancel2@guest-inbox.com", "CANCELLED", 6000.0),
+        ("Waitlist First", "wl1@guest-inbox.com", "WAITLIST", 4000.0),
+        ("Waitlist Second", "wl2@guest-inbox.com", "WAITLIST", 4000.0),
     ]
     trips_by_name = {}
     for name, em, st, inv in specs:
@@ -351,21 +351,21 @@ def test_batch_approve_protects_clinical_reviews_and_handles_partial_smtp_failur
     d_ok = ActionDraft(
         type="email_reply",
         guest_name="Good Guest",
-        recipient_email="good@example.com",
+        recipient_email="good@guest-inbox.com",
         content="Welcome to KAI!",
         status="pending_review",
     )
     d_fail = ActionDraft(
         type="outreach",
         guest_name="Fail Guest",
-        recipient_email="fail@example.com",
+        recipient_email="fail@guest-inbox.com",
         content="Outreach note",
         status="pending_review",
     )
     d_clinical = ActionDraft(
         type="clinical_document_review",
         guest_name="Clinical Guest",
-        recipient_email="clinical@example.com",
+        recipient_email="clinical@guest-inbox.com",
         content="Elevated SVT contraindication review — MUST NOT blanket-approve!",
         status="pending_review",
     )
@@ -373,7 +373,7 @@ def test_batch_approve_protects_clinical_reviews_and_handles_partial_smtp_failur
     db.commit()
 
     def _selective_sendmail(frm, to, msg):
-        if "fail@example.com" in to:
+        if "fail@guest-inbox.com" in to:
             raise smtplib.SMTPException("Recipient mailbox full")
 
     mock_smtp_server = MagicMock()
@@ -425,13 +425,13 @@ def test_booking_confirmation_xss_escaping_and_guest_otp_smtp_fallback(monkeypat
             {
                 "reference_code": "KAI-XSS01",
                 "full_name": "<img src=x onerror=alert(1)> Guest",
-                "email": "xssguest@example.com",
+                "email": "xssguest@guest-inbox.com",
                 "health_notes": "<script>steal()</script> asthma",
                 "intentions": "Rest",
             },
             {"title": "Puerto Vallarta Sanctuary", "dates": "Jan 28–31, 2027"},
         )
-        ok_otp = send_guest_otp_email("otpguest@example.com", "482910")
+        ok_otp = send_guest_otp_email("otpguest@guest-inbox.com", "482910")
 
     assert ok_booking is True
     assert ok_otp is True

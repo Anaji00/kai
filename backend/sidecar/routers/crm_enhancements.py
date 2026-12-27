@@ -13,11 +13,10 @@ Covers:
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from itertools import combinations
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import json
 import logging
 import re
-import secrets
 import urllib.request
 import uuid
 
@@ -30,8 +29,8 @@ import hmac
 from backend.config import settings
 from backend.database import get_db
 from backend.dependencies.auth import get_current_admin, get_optional_admin
-from backend.models import ActionDraft, AuditEvent, SanctuaryCohort
-from backend.services.auth_service import AdminPrincipal, record_audit
+from backend.models import ActionDraft, AuditEvent, Booking, FlightConciergeRequest, SanctuaryCohort
+from backend.services.auth_service import AdminPrincipal, record_audit, record_clinical_access
 from backend.sidecar.services.cohort_capacity import (
     WAITLIST_STATUSES,
     close_waitlist_entry,
@@ -42,6 +41,8 @@ from backend.sidecar.services.cohort_capacity import (
     refresh_spots,
     require_place,
 )
+from backend.sidecar.services.clinical_governance_engine import HITLDraftConcurrencyGuard
+from backend.sidecar.services.companions import unlink_companion
 from backend.sidecar.services.crm_ledger import (
     ADVISOR_SPLIT_PCT,
     CANCELLED_STATUSES,
@@ -55,8 +56,8 @@ from backend.sidecar.services.crm_ledger import (
     set_trip_total,
     slug_equals,
 )
-from backend.sidecar.services.guest_links import guest_portal_link
-from backend.sidecar.services.guest_safety import CLINICAL_HOLD_STATUSES
+from backend.sidecar.services.guest_links import guest_portal_link, is_placeholder_email
+from backend.sidecar.services.guest_safety import CLINICAL_HOLD_STATUSES, allergy_level, discloses_nothing
 from backend.sidecar.services.guest_profile import (
     PASSPORT_OK_STATUSES,
     office_today,
@@ -64,13 +65,21 @@ from backend.sidecar.services.guest_profile import (
     refresh_passport_validity,
     trim_activity_log,
 )
-from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES, letter_dates, reminder_is_for
+from backend.sidecar.services.milestone_scheduler import (
+    INACTIVE_TRIP_STATUSES,
+    REMINDER_LOCK,
+    existing_reminder,
+    letter_dates,
+    takes_reminders,
+)
 from backend.sidecar.services import task_templates
 from backend.sidecar.models import (
     CRMAdvisorTask,
     CRMClient,
     CRMCommissionEntry,
     CRMTrip,
+    GuestPortalSession,
+    StagingIntake,
 )
 
 logger = logging.getLogger("kai_crm_enhancements")
@@ -383,11 +392,17 @@ def update_crm_cohort(
             raise HTTPException(status_code=404, detail=f"Cohort '{slug}' not found.")
 
         old_capacity = cohort.capacity_limit
+        trips = _cohort_trips(db, cohort.slug)
+        old_anchors = {t.id: task_templates.anchors(t.dates, cohort) for t in trips}
         changes: Dict[str, Any] = {}
         for field, value in payload.model_dump(exclude_unset=True).items():
             if value is not None:
                 setattr(cohort, field, value)
                 changes[field] = value
+
+        if "final_payment_due_date" in changes:
+            for t in trips:
+                task_templates.move_open_tasks(db, t, old_anchors[t.id], task_templates.anchors(t.dates, cohort))
 
         left = refresh_spots(db, cohort.slug)
         # Filling the last place marks a retreat WAITLIST; more room opens it again.
@@ -459,88 +474,78 @@ def stage_cohort_chaser_batch(
     Stages individualized pre-departure reminder ActionDrafts ONLY for guests who have missing items.
     Strictly routes through ActionDraft human review queue (zero autonomous sends).
     """
-    milestone = payload.milestone.strip().upper()
-    target_trips = [
-        t for t in _cohort_trips(db, sanctuary_slug)
-        if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES
-    ]
-    if payload.trip_ids:
-        wanted = set(payload.trip_ids)
-        target_trips = [t for t in target_trips if t.id in wanted or t.crm_trip_id in wanted]
+    with serialized(db, REMINDER_LOCK):
+        milestone = payload.milestone.strip().upper()
+        target_trips = [t for t in _cohort_trips(db, sanctuary_slug) if takes_reminders(t)]
+        if payload.trip_ids:
+            wanted = set(payload.trip_ids)
+            target_trips = [t for t in target_trips if t.id in wanted or t.crm_trip_id in wanted]
 
-    # A second click must not put a second copy of the same reminder in the review queue.
-    dates_by_trip = {t.id: t.dates for t in target_trips}
-    awaiting_review = {
-        row.target_entity_id
-        for row in db.query(ActionDraft).filter(
-            ActionDraft.type == "pre_departure_chaser",
-            ActionDraft.status == "pending_review",
-            ActionDraft.content.contains(f"[{milestone}", autoescape=True),
+        # Neither a second click nor the daily sweep may add another copy of a reminder that is waiting or was sent.
+        cohort = find_cohort(db, sanctuary_slug)
+        earlier = db.query(ActionDraft).filter(ActionDraft.type == "pre_departure_chaser").all()
+
+        clients_by_id = _clients_by_id(db, target_trips)
+        filter_kws = [k.strip().lower() for k in (payload.filter_missing or []) if k.strip()]
+
+        staged_drafts: List[Dict[str, Any]] = []
+        skipped_ready: List[str] = []
+        skipped_pending: List[str] = []
+
+        for trip in target_trips:
+            client = clients_by_id.get(trip.client_id)
+            readiness = compute_trip_readiness(trip, client)
+            missing = readiness["missing_items"]
+            if filter_kws:
+                missing = [m for m in missing if any(kw in m.lower() for kw in filter_kws)]
+            if not missing:
+                skipped_ready.append(trip.client_name)
+                continue
+            if existing_reminder(earlier, trip, milestone, cohort.dates if cohort else None):
+                skipped_pending.append(trip.client_name)
+                continue
+
+            bullets = "\n".join(f"  • {item}" for item in missing)
+            extra = f"\n\nAdvisor Note: {payload.custom_note.strip()}" if payload.custom_note else ""
+            portal_link = guest_portal_link(trip)
+            content = (
+                f"[{milestone} PRE-DEPARTURE CHECKLIST — {trip.title}]\n"
+                f"Hi {_safe_first_name(trip.client_name)},\n\n"
+                f"We are getting close to welcoming you to {trip.title} ({trip.dates})! "
+                f"Your pre-departure readiness is currently at {readiness['readiness_score']}%. "
+                f"To make your arrival seamless, we just need the following item(s):\n"
+                f"{bullets}\n\n"
+                f"You can submit your flight details, passport expiry, dietary notes, and e-sign your waiver "
+                f"directly in your KAI Guest Companion: {portal_link}{extra}\n\n"
+                f"Warmly,\nKareena & Armaan Islam • KAI Wellness Retreats & Grand Travel & Cruise"
+            )
+
+            draft = ActionDraft(
+                type="pre_departure_chaser",
+                staged_patch_json=letter_dates(trip.dates, "booking", milestone),
+                guest_name=trip.client_name,
+                recipient_email=trip.client_email,
+                recipient_phone=client.phone if client else None,
+                content=content,
+                status="pending_review",
+                target_entity_type="crm_trips",
+                target_entity_id=trip.id,
+            )
+            db.add(draft)
+            db.flush()
+            staged_drafts.append({
+                "draft_id": draft.id,
+                "trip_id": trip.id,
+                "guest_name": trip.client_name,
+                "readiness_score": readiness["readiness_score"],
+                "missing_items": missing,
+            })
+
+        _safe_audit(
+            db, admin, "STAGE_CHASER_BATCH", "sanctuary_cohorts", sanctuary_slug,
+            {"milestone": payload.milestone, "staged_count": len(staged_drafts), "skipped_ready": len(skipped_ready)},
         )
-        if reminder_is_for(row, dates_by_trip.get(row.target_entity_id))
-    }
-
-    clients_by_id = _clients_by_id(db, target_trips)
-    filter_kws = [k.strip().lower() for k in (payload.filter_missing or []) if k.strip()]
-
-    staged_drafts: List[Dict[str, Any]] = []
-    skipped_ready: List[str] = []
-    skipped_pending: List[str] = []
-
-    for trip in target_trips:
-        client = clients_by_id.get(trip.client_id)
-        readiness = compute_trip_readiness(trip, client)
-        missing = readiness["missing_items"]
-        if filter_kws:
-            missing = [m for m in missing if any(kw in m.lower() for kw in filter_kws)]
-        if not missing:
-            skipped_ready.append(trip.client_name)
-            continue
-        if trip.id in awaiting_review:
-            skipped_pending.append(trip.client_name)
-            continue
-
-        bullets = "\n".join(f"  • {item}" for item in missing)
-        extra = f"\n\nAdvisor Note: {payload.custom_note.strip()}" if payload.custom_note else ""
-        portal_link = guest_portal_link(trip)
-        content = (
-            f"[{milestone} PRE-DEPARTURE CHECKLIST — {trip.title}]\n"
-            f"Hi {_safe_first_name(trip.client_name)},\n\n"
-            f"We are getting close to welcoming you to {trip.title} ({trip.dates})! "
-            f"Your pre-departure readiness is currently at {readiness['readiness_score']}%. "
-            f"To make your arrival seamless, we just need the following item(s):\n"
-            f"{bullets}\n\n"
-            f"You can submit your flight details, passport expiry, dietary notes, and e-sign your waiver "
-            f"directly in your KAI Guest Companion: {portal_link}{extra}\n\n"
-            f"Warmly,\nKareena & Armaan Islam • KAI Wellness Retreats & Grand Travel & Cruise"
-        )
-
-        draft = ActionDraft(
-            type="pre_departure_chaser",
-            staged_patch_json=letter_dates(trip.dates, "booking"),
-            guest_name=trip.client_name,
-            recipient_email=trip.client_email,
-            recipient_phone=client.phone if client else None,
-            content=content,
-            status="pending_review",
-            target_entity_type="crm_trips",
-            target_entity_id=trip.id,
-        )
-        db.add(draft)
-        db.flush()
-        staged_drafts.append({
-            "draft_id": draft.id,
-            "trip_id": trip.id,
-            "guest_name": trip.client_name,
-            "readiness_score": readiness["readiness_score"],
-            "missing_items": missing,
-        })
-
-    _safe_audit(
-        db, admin, "STAGE_CHASER_BATCH", "sanctuary_cohorts", sanctuary_slug,
-        {"milestone": payload.milestone, "staged_count": len(staged_drafts), "skipped_ready": len(skipped_ready)},
-    )
-    db.commit()
+        db.commit()
 
     return {
         "success": True,
@@ -847,17 +852,17 @@ def promote_waitlist_guest(
 @router.get("/cohorts/{sanctuary_slug}/roommate-matches")
 def get_cohort_roommate_matches(sanctuary_slug: str, db: Session = Depends(get_db)):
     """Lists unpaired solo guests in a cohort, prioritizing those who flagged seeking_roommate."""
-    trips = [
-        t for t in _cohort_trips(db, sanctuary_slug)
-        if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES
-        and not getattr(t, "companion_trip_id", None)
-    ]
+    booked = [t for t in _cohort_trips(db, sanctuary_slug) if (t.status or "").upper() not in INACTIVE_TRIP_STATUSES]
+    booked_refs = {ref for t in booked for ref in (t.id, t.crm_trip_id)}
+    booked_guests = {t.client_id for t in booked}
+    # A roommate who cancelled, or is on another retreat, does not share a room on this one.
+    trips = [t for t in booked if t.companion_trip_id not in booked_refs]
     clients_by_id = _clients_by_id(db, trips)
 
     solo_pool = []
     for t in trips:
         c = clients_by_id.get(t.client_id)
-        if c and getattr(c, "companion_id", None):
+        if c and c.companion_id in booked_guests:
             continue
         seeking = bool(getattr(c, "seeking_roommate", False)) if c else False
         prefs = getattr(c, "roommate_preferences", None) if c else None
@@ -898,106 +903,99 @@ def pair_cohort_roommates(
     admin: AdminPrincipal = Depends(get_current_admin),
 ):
     """Links two solo guests as shared-suite roommates and optionally splits the suite folio 50/50."""
-    if payload.primary_trip_id == payload.secondary_trip_id:
-        raise HTTPException(status_code=422, detail="Cannot pair a guest with themselves.")
+    with serialized(db, "crm-ledger"):
+        # Always locked in the same order, so two people pairing the same guests cannot wait on each other.
+        found = {ref: load_trip_for_update(db, ref) for ref in sorted({payload.primary_trip_id, payload.secondary_trip_id})}
+        t1, t2 = found[payload.primary_trip_id], found[payload.secondary_trip_id]
+        if not t1 or not t2:
+            raise HTTPException(status_code=404, detail="One or both trip records were not found.")
+        # One booking can be named by either of its two references, so this is checked on what was loaded.
+        if t1.id == t2.id or t1.client_id == t2.client_id:
+            raise HTTPException(status_code=422, detail="Cannot pair a guest with themselves.")
+        if not _slug_matches(t1.sanctuary_slug, sanctuary_slug) or not _slug_matches(t2.sanctuary_slug, sanctuary_slug):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Both guests must belong to cohort '{sanctuary_slug}' to be paired as roommates.",
+            )
+        if any((t.status or "").upper() in INACTIVE_TRIP_STATUSES for t in (t1, t2)):
+            raise HTTPException(status_code=422, detail="Cannot pair cancelled, completed, postponed, waitlisted, or medical-hold reservations.")
 
-    t1 = db.query(CRMTrip).filter(or_(CRMTrip.id == payload.primary_trip_id, CRMTrip.crm_trip_id == payload.primary_trip_id)).first()
-    t2 = db.query(CRMTrip).filter(or_(CRMTrip.id == payload.secondary_trip_id, CRMTrip.crm_trip_id == payload.secondary_trip_id)).first()
-    if not t1 or not t2:
-        raise HTTPException(status_code=404, detail="One or both trip records were not found.")
-    if not _slug_matches(t1.sanctuary_slug, sanctuary_slug) or not _slug_matches(t2.sanctuary_slug, sanctuary_slug):
-        raise HTTPException(
-            status_code=422,
-            detail=f"Both guests must belong to cohort '{sanctuary_slug}' to be paired as roommates.",
+        combined = float(t1.total_investment or 0.0) + float(t2.total_investment or 0.0)
+        half = round(combined / 2.0, 2)
+        if payload.split_folio_evenly:
+            for t in (t1, t2):
+                if _compute_trip_paid(t) > half + 0.005:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"{t.client_name} has already paid more than a half share of ${half:,.2f}. Pair them without splitting, or refund the difference first.",
+                    )
+
+        # Either guest's earlier roommate is released first, so nobody is left linked to a third person.
+        unlink_companion(db, t1, keep_trip_id=t2.id)
+        unlink_companion(db, t2, keep_trip_id=t1.id)
+
+        c1 = db.query(CRMClient).filter(CRMClient.id == t1.client_id).first()
+        c2 = db.query(CRMClient).filter(CRMClient.id == t2.client_id).first()
+
+        t1.companion_trip_id = t2.id
+        t2.companion_trip_id = t1.id
+        if payload.shared_room_tier:
+            t1.room_tier = payload.shared_room_tier
+            t2.room_tier = payload.shared_room_tier
+
+        if payload.split_folio_evenly:
+            set_trip_total(t1, half)
+            set_trip_total(t2, round(combined - half, 2))
+
+        if c1 and c2:
+            c1.companion_id = c2.id
+            c1.companion_name = c2.full_name
+            c1.seeking_roommate = False
+            c2.companion_id = c1.id
+            c2.companion_name = c1.full_name
+            c2.seeking_roommate = False
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for t, partner in ((t1, t2.client_name), (t2, t1.client_name)):
+            tl = list(t.activity_timeline) if isinstance(t.activity_timeline, list) else []
+            tl.append({
+                "event": "ROOMMATE_PAIRED",
+                "title": f"Paired as Shared Suite Roommate with {partner}",
+                "timestamp": now_iso,
+                "operator": admin.full_name,
+                "notes": f"Room tier: {t.room_tier}. Split folio: {payload.split_folio_evenly}.",
+            })
+            t.activity_timeline = tl
+
+        # One letter each: a single letter to both would show each guest the other's email address.
+        drafts = [
+            ActionDraft(
+                type="roommate_pair_confirmation",
+                guest_name=t.client_name,
+                recipient_email=t.client_email,
+                content=(
+                    f"[SHARED SUITE ROOMMATE MATCH CONFIRMED]\n"
+                    f"Hi {_safe_first_name(t.client_name)},\n\n"
+                    f"We're thrilled to share that {_safe_first_name(partner.client_name)} will be your suite roommate for {t.title} ({t.dates})!\n"
+                    f"Suite Category: {t.room_tier}\n"
+                    f"Your Share: ${t.total_investment:,.2f}\n\n"
+                    f"Reply if you would like us to put you both in touch before we gather.\n"
+                    f"Warmly,\nKareena & Armaan Islam • KAI Wellness Retreats"
+                ),
+                status="pending_review",
+                target_entity_type="crm_trips",
+                target_entity_id=t.id,
+            )
+            for t, partner in ((t1, t2), (t2, t1))
+        ]
+        db.add_all(drafts)
+        db.flush()
+
+        _safe_audit(
+            db, admin, "PAIR_ROOMMATES", "sanctuary_cohorts", sanctuary_slug,
+            {"guest_a": t1.client_name, "guest_b": t2.client_name, "split_folio": payload.split_folio_evenly},
         )
-    not_pairable = CANCELLED_STATUSES | {"MEDICAL_FREEZE", "WAITLIST", "WAITLIST_PRIORITY"}
-    if any((t.status or "").upper() in not_pairable for t in (t1, t2)):
-        raise HTTPException(status_code=422, detail="Cannot pair cancelled, waitlisted, or medical-hold reservations.")
-
-    combined = float(t1.total_investment or 0.0) + float(t2.total_investment or 0.0)
-    half = round(combined / 2.0, 2)
-    if payload.split_folio_evenly:
-        for t in (t1, t2):
-            if _compute_trip_paid(t) > half + 0.005:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"{t.client_name} has already paid more than a half share of ${half:,.2f}. Pair them without splitting, or refund the difference first.",
-                )
-
-    # Clear any stale previous roommate links to prevent 3-way phantom roommate corruption
-    for current_t, new_partner_id in ((t1, t2.id), (t2, t1.id)):
-        old_partner_trip_id = getattr(current_t, "companion_trip_id", None)
-        if old_partner_trip_id and old_partner_trip_id != new_partner_id:
-            old_t = db.query(CRMTrip).filter(CRMTrip.id == old_partner_trip_id).first()
-            if old_t and old_t.companion_trip_id == current_t.id:
-                old_t.companion_trip_id = None
-                old_c = db.query(CRMClient).filter(CRMClient.id == old_t.client_id).first()
-                if old_c and old_c.companion_id == current_t.client_id:
-                    old_c.companion_id = None
-                    old_c.companion_name = None
-
-    c1 = db.query(CRMClient).filter(CRMClient.id == t1.client_id).first()
-    c2 = db.query(CRMClient).filter(CRMClient.id == t2.client_id).first()
-
-    t1.companion_trip_id = t2.id
-    t2.companion_trip_id = t1.id
-    if payload.shared_room_tier:
-        t1.room_tier = payload.shared_room_tier
-        t2.room_tier = payload.shared_room_tier
-
-    if payload.split_folio_evenly:
-        set_trip_total(t1, half)
-        set_trip_total(t2, round(combined - half, 2))
-
-    if c1 and c2:
-        c1.companion_id = c2.id
-        c1.companion_name = c2.full_name
-        c1.seeking_roommate = False
-        c2.companion_id = c1.id
-        c2.companion_name = c1.full_name
-        c2.seeking_roommate = False
-
-    now_iso = datetime.now(timezone.utc).isoformat()
-    for t, partner in ((t1, t2.client_name), (t2, t1.client_name)):
-        tl = list(t.activity_timeline) if isinstance(t.activity_timeline, list) else []
-        tl.append({
-            "event": "ROOMMATE_PAIRED",
-            "title": f"Paired as Shared Suite Roommate with {partner}",
-            "timestamp": now_iso,
-            "operator": admin.full_name,
-            "notes": f"Room tier: {t.room_tier}. Split folio: {payload.split_folio_evenly}.",
-        })
-        t.activity_timeline = tl
-
-    # One letter each: a single letter to both would show each guest the other's email address.
-    drafts = [
-        ActionDraft(
-            type="roommate_pair_confirmation",
-            guest_name=t.client_name,
-            recipient_email=t.client_email,
-            content=(
-                f"[SHARED SUITE ROOMMATE MATCH CONFIRMED]\n"
-                f"Hi {_safe_first_name(t.client_name)},\n\n"
-                f"We're thrilled to share that {_safe_first_name(partner.client_name)} will be your suite roommate for {t.title} ({t.dates})!\n"
-                f"Suite Category: {t.room_tier}\n"
-                f"Your Share: ${t.total_investment:,.2f}\n\n"
-                f"Reply if you would like us to put you both in touch before we gather.\n"
-                f"Warmly,\nKareena & Armaan Islam • KAI Wellness Retreats"
-            ),
-            status="pending_review",
-            target_entity_type="crm_trips",
-            target_entity_id=t.id,
-        )
-        for t, partner in ((t1, t2), (t2, t1))
-    ]
-    db.add_all(drafts)
-    db.flush()
-
-    _safe_audit(
-        db, admin, "PAIR_ROOMMATES", "sanctuary_cohorts", sanctuary_slug,
-        {"guest_a": t1.client_name, "guest_b": t2.client_name, "split_folio": payload.split_folio_evenly},
-    )
-    db.commit()
+        db.commit()
 
     return {
         "success": True,
@@ -1104,11 +1102,16 @@ def create_crm_task(
         if c:
             client_name = c.full_name
 
+    # A booking has two references. Tasks keep the internal one, which every lookup uses.
+    trip = db.query(CRMTrip).filter(
+        or_(CRMTrip.id == payload.trip_id, CRMTrip.crm_trip_id == payload.trip_id)
+    ).first() if payload.trip_id else None
+
     task = CRMAdvisorTask(
         id=str(uuid.uuid4()),
         client_id=payload.client_id,
         client_name=client_name,
-        trip_id=payload.trip_id,
+        trip_id=trip.id if trip else payload.trip_id,
         title=payload.title.strip(),
         notes=(payload.notes or "").strip() or None,
         due_date=payload.due_date or office_today().isoformat(),
@@ -1204,7 +1207,7 @@ def update_crm_task(
 
 class BulkTripActionRequest(BaseModel):
     trip_ids: List[str] = Field(..., min_length=1)
-    action: str = Field(..., description="assign_host, update_status, or stage_broadcast")
+    action: str = Field(..., description="assign_host, update_status, sign_waivers, or stage_broadcast")
     value: Optional[str] = None
     message: Optional[str] = None
 
@@ -1292,6 +1295,19 @@ def execute_bulk_trip_action(
             for slug in {t.sanctuary_slug for t in affected_trips}:
                 refresh_spots(db, slug)
             trips = affected_trips
+        elif action == "sign_waivers":
+            unsigned = [
+                c for c in db.query(CRMClient).filter(CRMClient.id.in_({t.client_id for t in trips})).with_for_update()
+                if (c.waiver_status or "").upper() not in ("SIGNED", "EXEMPT")
+            ]
+            for c in unsigned:
+                c.waiver_status, c.waiver_signed_at = "SIGNED", datetime.now(timezone.utc)
+            signed_ids = {c.id for c in unsigned}
+            skipped = [
+                {"trip_id": t.id, "client_name": t.client_name, "reason": "Already has a waiver on record"}
+                for t in trips if t.client_id not in signed_ids
+            ]
+            trips = [t for t in trips if t.client_id in signed_ids]
         elif action == "stage_broadcast":
             raw_body = (payload.message or payload.value or "").strip()
             clean_body = re.sub(r"<script[^>]*>.*?</script>", "", raw_body, flags=re.IGNORECASE | re.DOTALL)
@@ -1319,7 +1335,7 @@ def execute_bulk_trip_action(
                 staged_draft_ids.append(draft.id)
             trips = active_broadcast_trips
         else:
-            raise HTTPException(status_code=422, detail="action must be assign_host, update_status, or stage_broadcast")
+            raise HTTPException(status_code=422, detail="action must be assign_host, update_status, sign_waivers, or stage_broadcast")
 
         _safe_audit(
             db, admin, f"BULK_{action.upper()}", "crm_trips", f"{len(trips)}_trips",
@@ -1334,6 +1350,101 @@ def execute_bulk_trip_action(
             "skipped": skipped,
             "staged_draft_ids": staged_draft_ids,
         }
+
+
+# ──── One booking: correct what was paid, split it, delete it ────
+
+def _booking_for_change(db: Session, trip_id: str) -> Tuple[CRMTrip, CRMClient]:
+    trip = load_trip_for_update(db, trip_id)
+    client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).with_for_update().first() if trip else None
+    if not trip or not client:
+        raise HTTPException(status_code=404, detail="Booking not found. It may have been deleted. Refresh the page.")
+    return trip, client
+
+
+class PaidTotalRequest(BaseModel):
+    amount_paid: float = Field(..., ge=0.0, le=1_000_000.0, allow_inf_nan=False)
+    expected_paid: float = Field(..., allow_inf_nan=False, description="The total the operator saw when they typed the new one")
+
+
+@router.post("/trips/{trip_id}/paid-total")
+def correct_trip_paid_total(
+    trip_id: str,
+    payload: PaidTotalRequest,
+    db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
+):
+    """Corrects the total paid with one adjustment line on the ledger."""
+    from backend.sidecar.services.copilot_records import correct_paid_total
+
+    with serialized(db, "crm-ledger"):
+        trip, client = _booking_for_change(db, trip_id)
+        recorded = compute_trip_paid(trip)
+        if abs(recorded - payload.expected_paid) > 0.005:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{trip.client_name}'s total paid is now ${recorded:,.2f}. Someone changed it since you opened this page. Refresh and check.",
+            )
+        result = correct_paid_total(trip, client, payload.amount_paid, db, admin)
+        if not result.get("success"):
+            raise HTTPException(status_code=422, detail=result["summary"])
+        _safe_audit(db, admin, "CORRECT_PAID_TOTAL", "crm_trips", trip.id, {"from": recorded, "to": payload.amount_paid})
+        db.commit()
+        return {"success": True, "amount_paid": compute_trip_paid(trip), "final_balance": trip.final_balance, "status": trip.status}
+
+
+class SplitBookingRequest(BaseModel):
+    companion_name: str = Field(..., min_length=1, max_length=128)
+    companion_email: str = Field(..., max_length=128)
+    expected_total: float = Field(..., allow_inf_nan=False, description="The price the operator saw when they confirmed the split")
+
+
+@router.post("/trips/{trip_id}/split")
+def split_trip_booking(
+    trip_id: str,
+    payload: SplitBookingRequest,
+    db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
+):
+    """Divides a shared room into two bookings, each with its own balance."""
+    from backend.sidecar.services.copilot_records import split_booking
+
+    if "@" not in payload.companion_email:
+        raise HTTPException(status_code=422, detail="Enter the roommate's email address.")
+    with serialized(db, "crm-ledger"):
+        trip, _ = _booking_for_change(db, trip_id)
+        price = round(float(trip.total_investment or 0.0), 2)
+        if abs(price - payload.expected_total) > 0.005:
+            raise HTTPException(status_code=409, detail=f"The price of this booking is now ${price:,.2f}. Refresh and check before splitting it.")
+        result = split_booking(
+            {"target_id": trip.id, "companion_name": payload.companion_name, "companion_email": payload.companion_email}, db, admin
+        )
+        if not result.get("success"):
+            db.rollback()
+            raise HTTPException(status_code=422, detail=result["summary"])
+        return {"success": True, "summary": result["summary"]}
+
+
+@router.delete("/trips/{trip_id}")
+def delete_trip_booking(
+    trip_id: str,
+    db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
+):
+    """Deletes a booking that never had money on it. The guest's profile stays, even without another booking."""
+    from backend.sidecar.services.copilot_records import booking_delete_block, remove_booking
+
+    with serialized(db, "crm-ledger"):
+        trip, client = _booking_for_change(db, trip_id)
+        lock_cohort(db, trip.sanctuary_slug)
+        blocked = booking_delete_block(trip)
+        if blocked:
+            raise HTTPException(status_code=409, detail=blocked[1])
+        details = {"client_name": trip.client_name, "crm_trip_id": trip.crm_trip_id, "sanctuary_slug": trip.sanctuary_slug}
+        remove_booking(db, trip, client)
+        _safe_audit(db, admin, "DELETE_TRIP", "crm_trips", trip_id, details)
+        db.commit()
+    return {"success": True}
 
 
 # ──── 6. Duplicate Guest Detection & 1-Click Merge ────
@@ -1430,6 +1541,37 @@ def detect_duplicate_clients(db: Session = Depends(get_db)):
     return {"count": len(duplicates), "pairs": duplicates}
 
 
+def _repoint_guest_records(db: Session, old_emails: set, primary: CRMClient, duplicate_id: str) -> None:
+    """Moves everything filed under either profile's address: sign-ins, intakes, website bookings, flights and waiting letters."""
+    emails = {(e or "").strip().lower() for e in old_emails} - {""}
+
+    def filed_under(column):
+        return func.lower(func.trim(column)).in_(emails)
+
+    for row in db.query(GuestPortalSession).filter(filed_under(GuestPortalSession.email)):
+        row.email, row.client_name = primary.email, primary.full_name
+    for model in (Booking, FlightConciergeRequest):
+        db.query(model).filter(filed_under(model.email)).update({"email": primary.email}, synchronize_session=False)
+    moved_intakes = set()
+    for intake in db.query(StagingIntake).filter(filed_under(StagingIntake.email)):
+        intake.email = primary.email
+        moved_intakes.add(str(intake.id))
+
+    waiting = db.query(ActionDraft).filter(ActionDraft.status.in_(("pending_review", "dispatch_failed")))
+    for draft in waiting:
+        if (draft.recipient_email or "").strip().lower() in emails:
+            draft.recipient_email = primary.email
+        if draft.target_entity_type == "crm_clients" and draft.target_entity_id == duplicate_id:
+            draft.target_entity_id = primary.id
+        if draft.target_entity_type == "staging_intakes" and draft.target_entity_id in moved_intakes and draft.staged_patch_json:
+            # The new address is this merge's doing, not a change the reviewer has to look at.
+            staged = json.loads(draft.staged_patch_json)
+            if isinstance(staged, dict) and isinstance(staged.get("base"), dict) and "email" in staged["base"]:
+                staged["base"]["email"] = primary.email
+                draft.staged_patch_json = json.dumps(staged, default=str)
+                draft.target_entity_version_hash = HITLDraftConcurrencyGuard.compute_entity_hash(staged["base"])
+
+
 class MergeClientsRequest(BaseModel):
     primary_client_id: str
     duplicate_client_id: str
@@ -1445,123 +1587,148 @@ def merge_duplicate_clients(
     if payload.primary_client_id == payload.duplicate_client_id:
         raise HTTPException(status_code=422, detail="Primary and duplicate client IDs must be different.")
 
-    primary = db.query(CRMClient).filter(CRMClient.id == payload.primary_client_id).first()
-    dup = db.query(CRMClient).filter(CRMClient.id == payload.duplicate_client_id).first()
-    if not primary or not dup:
-        raise HTTPException(status_code=404, detail="Primary or duplicate client not found.")
+    with serialized(db, "crm-ledger"):
+        # Locked in id order, so two merges of the same pair the other way round cannot wait on each other.
+        found = {
+            client_id: db.query(CRMClient).filter(CRMClient.id == client_id).populate_existing().with_for_update().first()
+            for client_id in sorted({payload.primary_client_id, payload.duplicate_client_id})
+        }
+        primary, dup = found[payload.primary_client_id], found[payload.duplicate_client_id]
+        if not primary or not dup:
+            raise HTTPException(status_code=404, detail="Primary or duplicate client not found.")
 
-    # Re-point trips & advisor tasks
-    moved_trips = db.query(CRMTrip).filter(CRMTrip.client_id == dup.id).all()
-    for t in moved_trips:
-        t.client_id = primary.id
-        t.client_name = primary.full_name
-        t.client_email = primary.email
+        old_email, dup_email = primary.email, dup.email
+        if is_placeholder_email(old_email) and not is_placeholder_email(dup_email):
+            dup.email = f"merged-{dup.id}@kai-guest.com"  # addresses are unique, so it is freed before it is taken over
+            db.flush()
+            primary.email = dup_email
 
-    moved_tasks = db.query(CRMAdvisorTask).filter(CRMAdvisorTask.client_id == dup.id).all()
-    for task in moved_tasks:
-        task.client_id = primary.id
-        task.client_name = primary.full_name
+        # Re-point trips & advisor tasks
+        moved_trips = db.query(CRMTrip).filter(CRMTrip.client_id == dup.id).all()
+        for t in moved_trips:
+            t.client_id = primary.id
+            t.client_name = primary.full_name
+            t.client_email = primary.email
+        db.flush()
+        # Two bookings of one person are not roommates.
+        own_trips = db.query(CRMTrip).filter(CRMTrip.client_id == primary.id).all()
+        own_refs = {ref for t in own_trips for ref in (t.id, t.crm_trip_id)}
+        for t in own_trips:
+            t.client_email = primary.email
+            if t.companion_trip_id in own_refs:
+                t.companion_trip_id = None
+        _repoint_guest_records(db, {old_email, dup_email}, primary, dup.id)
 
-    # Merge profile fields safely
-    if not primary.phone and dup.phone:
-        primary.phone = dup.phone
-    # One passport is one record: number, country and expiry are taken together or not at all.
-    if not primary.passport_number and not primary.passport_expiry:
-        primary.passport_number = dup.passport_number
-        primary.passport_expiry = dup.passport_expiry
-        primary.passport_valid_6mo = dup.passport_valid_6mo
-        primary.passport_issuing_country = dup.passport_issuing_country or primary.passport_issuing_country
-    if not primary.date_of_birth and dup.date_of_birth:
-        primary.date_of_birth = dup.date_of_birth
-    if not primary.address and dup.address:
-        primary.address = dup.address
-    if not primary.roommate_preferences and dup.roommate_preferences:
-        primary.roommate_preferences = dup.roommate_preferences
-    primary.loyalty_programs = {**(dup.loyalty_programs or {}), **(primary.loyalty_programs or {})}
-    if not primary.emergency_contact and dup.emergency_contact:
-        primary.emergency_contact = dup.emergency_contact
-    if not primary.referred_by and getattr(dup, "referred_by", None):
-        primary.referred_by = dup.referred_by
-    if primary.companion_id == dup.id:
-        primary.companion_id = None
-        primary.companion_name = None
-    if not primary.companion_id and dup.companion_id and dup.companion_id != primary.id:
-        primary.companion_id = dup.companion_id
-        primary.companion_name = dup.companion_name
+        moved_tasks = db.query(CRMAdvisorTask).filter(CRMAdvisorTask.client_id == dup.id).all()
+        for task in moved_tasks:
+            task.client_id = primary.id
+            task.client_name = primary.full_name
 
-    # Merge text notes
-    for text_field in ("dietary_requirements", "health_notes", "notes"):
-        p_val = (getattr(primary, text_field) or "").strip()
-        d_val = (getattr(dup, text_field) or "").strip()
-        if d_val and d_val not in p_val:
-            setattr(primary, text_field, f"{p_val}\n[Merged from {dup.email}]: {d_val}".strip() if p_val else d_val)
+        # Merge profile fields safely
+        if not primary.phone and dup.phone:
+            primary.phone = dup.phone
+        # One passport is one record: number, country and expiry are taken together or not at all.
+        if not primary.passport_number and not primary.passport_expiry:
+            primary.passport_number = dup.passport_number
+            primary.passport_expiry = dup.passport_expiry
+            primary.passport_valid_6mo = dup.passport_valid_6mo
+            primary.passport_issuing_country = dup.passport_issuing_country or primary.passport_issuing_country
+        if not primary.date_of_birth and dup.date_of_birth:
+            primary.date_of_birth = dup.date_of_birth
+        if not primary.address and dup.address:
+            primary.address = dup.address
+        if not primary.roommate_preferences and dup.roommate_preferences:
+            primary.roommate_preferences = dup.roommate_preferences
+        primary.loyalty_programs = {**(dup.loyalty_programs or {}), **(primary.loyalty_programs or {})}
+        if not primary.emergency_contact and dup.emergency_contact:
+            primary.emergency_contact = dup.emergency_contact
+        if not primary.referred_by and getattr(dup, "referred_by", None):
+            primary.referred_by = dup.referred_by
+        if primary.companion_id == dup.id:
+            primary.companion_id = None
+            primary.companion_name = None
+        if not primary.companion_id and dup.companion_id and dup.companion_id != primary.id:
+            primary.companion_id = dup.companion_id
+            primary.companion_name = dup.companion_name
 
-    # Merge tags, alumni, uploaded documents, activities
-    primary.tags = sorted(list(set((primary.tags or []) + (dup.tags or []))))
-    primary.alumni_cohorts = sorted(list(set((getattr(primary, "alumni_cohorts", None) or []) + (getattr(dup, "alumni_cohorts", None) or []))))
-    seen_doc_ids = set()
-    merged_docs = []
-    for doc in list(getattr(primary, "uploaded_documents", None) or []) + list(getattr(dup, "uploaded_documents", None) or []):
-        doc_key = doc.get("id") or doc.get("stored_filename")
-        if doc_key and doc_key in seen_doc_ids:
-            continue
-        if doc_key:
-            seen_doc_ids.add(doc_key)
-        merged_docs.append(doc)
-    primary.uploaded_documents = merged_docs
-    # Re-point durable uploaded document blobs to primary client
-    from backend.sidecar.models import GuestDocumentBlob
-    db.query(GuestDocumentBlob).filter(GuestDocumentBlob.client_id == dup.id).update(
-        {"client_id": primary.id}, synchronize_session=False
-    )
-    combined_log = list(primary.activity_log or []) + list(dup.activity_log or [])
-    combined_log.sort(key=lambda ev: str(ev.get("timestamp") or "") if isinstance(ev, dict) else "", reverse=True)
-    combined_log.insert(0, {
-        "id": f"act_{uuid.uuid4().hex[:8]}",
-        "category": "MERGE",
-        "summary": f"Merged duplicate profile ({dup.full_name} · {dup.email})",
-        "details": (
-            f"Re-linked {len(moved_trips)} trip(s) and {len(moved_tasks)} task(s). "
-            f"Merged profile's phone: {dup.phone or 'none'}."
-        ),
-        "operator_name": admin.full_name,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    })
-    primary.activity_log = combined_log
+        # Merge text notes
+        for text_field in ("dietary_requirements", "health_notes", "intentions", "notes"):
+            p_val = (getattr(primary, text_field) or "").strip()
+            d_val = (getattr(dup, text_field) or "").strip()
+            if d_val and d_val not in p_val:
+                setattr(primary, text_field, f"{p_val}\n[Merged from {dup_email}]: {d_val}".strip() if p_val else d_val)
 
-    # Preserve signed waiver & enforce conservative clinical dominance (holds ALWAYS win over CLEARED)
-    if (dup.waiver_status or "").upper() == "SIGNED" and (primary.waiver_status or "").upper() != "SIGNED":
-        primary.waiver_status = "SIGNED"
-        primary.waiver_signed_at = dup.waiver_signed_at or datetime.now(timezone.utc)
+        # Merge tags, alumni, uploaded documents, activities
+        primary.tags = sorted(list(set((primary.tags or []) + (dup.tags or []))))
+        primary.alumni_cohorts = sorted(list(set((getattr(primary, "alumni_cohorts", None) or []) + (getattr(dup, "alumni_cohorts", None) or []))))
+        seen_doc_ids = set()
+        merged_docs = []
+        for doc in list(getattr(primary, "uploaded_documents", None) or []) + list(getattr(dup, "uploaded_documents", None) or []):
+            doc_key = doc.get("id") or doc.get("stored_filename")
+            if doc_key and doc_key in seen_doc_ids:
+                continue
+            if doc_key:
+                seen_doc_ids.add(doc_key)
+            merged_docs.append(doc)
+        primary.uploaded_documents = merged_docs
+        # Re-point durable uploaded document blobs to primary client
+        from backend.sidecar.models import GuestDocumentBlob
+        db.query(GuestDocumentBlob).filter(GuestDocumentBlob.client_id == dup.id).update(
+            {"client_id": primary.id}, synchronize_session=False
+        )
+        combined_log = list(primary.activity_log or []) + list(dup.activity_log or [])
+        combined_log.sort(key=lambda ev: str(ev.get("timestamp") or "") if isinstance(ev, dict) else "", reverse=True)
+        combined_log.insert(0, {
+            "id": f"act_{uuid.uuid4().hex[:8]}",
+            "category": "MERGE",
+            "summary": f"Merged duplicate profile ({dup.full_name} · {dup_email})",
+            "details": (
+                f"Re-linked {len(moved_trips)} trip(s) and {len(moved_tasks)} task(s). "
+                f"Merged profile's phone: {dup.phone or 'none'}."
+            ),
+            "operator_name": admin.full_name,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        })
+        primary.activity_log = combined_log
 
-    pri_med = (primary.medical_clearance_status or "").upper()
-    dup_med = (dup.medical_clearance_status or "").upper()
-    if dup_med in CLINICAL_HOLD_STATUSES and pri_med not in CLINICAL_HOLD_STATUSES:
-        primary.medical_clearance_status = dup.medical_clearance_status
-    elif dup_med == "CLEARED" and pri_med not in CLINICAL_HOLD_STATUSES and pri_med != "CLEARED":
-        primary.medical_clearance_status = "CLEARED"
+        # Preserve signed waiver & enforce conservative clinical dominance (holds ALWAYS win over CLEARED)
+        if (dup.waiver_status or "").upper() == "SIGNED" and (primary.waiver_status or "").upper() != "SIGNED":
+            primary.waiver_status = "SIGNED"
+            primary.waiver_signed_at = dup.waiver_signed_at or datetime.now(timezone.utc)
 
-    # Re-point any third-party companion_id references pointing to the deleted duplicate
-    db.flush()
-    db.query(CRMClient).filter(CRMClient.companion_id == dup.id, CRMClient.id != primary.id).update(
-        {"companion_id": primary.id, "companion_name": primary.full_name},
-        synchronize_session=False,
-    )
+        clearance_covers_all = discloses_nothing(primary.health_notes or "") and not allergy_level(primary.dietary_requirements)
+        pri_med = (primary.medical_clearance_status or "").upper()
+        dup_med = (dup.medical_clearance_status or "").upper()
+        if dup_med in CLINICAL_HOLD_STATUSES and pri_med not in CLINICAL_HOLD_STATUSES:
+            primary.medical_clearance_status = dup.medical_clearance_status
+        elif pri_med not in CLINICAL_HOLD_STATUSES and pri_med != dup_med:
+            # One was cleared and the other was not. The nurse cleared one set of notes, not both.
+            primary.medical_clearance_status = "CLEARED" if clearance_covers_all and "CLEARED" in (pri_med, dup_med) else "PENDING_REVIEW"
 
-    # Imported spend on a profile without trips has no ledger behind it, so it is added rather than recomputed.
-    db.flush()
-    remaining_trips = db.query(CRMTrip).filter(CRMTrip.client_id == primary.id).count()
-    if remaining_trips:
-        refresh_client_totals(db, primary)
-    else:
-        primary.total_lifetime_spend = round(float(primary.total_lifetime_spend or 0.0) + float(dup.total_lifetime_spend or 0.0), 2)
-        primary.total_trips_count = (primary.total_trips_count or 0) + (dup.total_trips_count or 0)
+        # Re-point any third-party companion_id references pointing to the deleted duplicate
+        db.flush()
+        for other in db.query(CRMClient).filter(CRMClient.companion_id.in_([dup.id, primary.id]), CRMClient.id.notin_([dup.id, primary.id])):
+            # The merged guest has one companion. Anyone else who pointed at either profile is no longer linked.
+            linked = primary.companion_id in (None, other.id)
+            other.companion_id = primary.id if linked else None
+            other.companion_name = primary.full_name if linked else None
+            if linked:
+                primary.companion_id, primary.companion_name = other.id, other.full_name
 
-    dup_snapshot = {"duplicate_id": dup.id, "duplicate_email": dup.email, "duplicate_name": dup.full_name, "moved_trips": len(moved_trips)}
-    db.delete(dup)
-    _safe_audit(db, admin, "MERGE_CLIENTS", "crm_clients", primary.id, dup_snapshot)
-    db.commit()
-    db.refresh(primary)
+        # Imported spend on a profile without trips has no ledger behind it, so it is added rather than recomputed.
+        db.flush()
+        remaining_trips = db.query(CRMTrip).filter(CRMTrip.client_id == primary.id).count()
+        if remaining_trips:
+            refresh_client_totals(db, primary)
+        else:
+            primary.total_lifetime_spend = round(float(primary.total_lifetime_spend or 0.0) + float(dup.total_lifetime_spend or 0.0), 2)
+            primary.total_trips_count = (primary.total_trips_count or 0) + (dup.total_trips_count or 0)
+
+        dup_snapshot = {"duplicate_id": dup.id, "duplicate_email": dup_email, "duplicate_name": dup.full_name, "moved_trips": len(moved_trips)}
+        db.delete(dup)
+        _safe_audit(db, admin, "MERGE_CLIENTS", "crm_clients", primary.id, dup_snapshot)
+        db.commit()
+        db.refresh(primary)
 
     return {
         "success": True,
@@ -1756,6 +1923,15 @@ def download_guest_uploaded_document(
         "Cache-Control": "private, no-store",
     }
 
+    # A PDF can carry scripts and links written by whoever made it, so it is saved to disk, never opened inside the portal.
+    def _disposition(filename: Optional[str]) -> str:
+        return "inline" if _safe_media_type(filename).startswith("image/") else "attachment"
+
+    def _record_download() -> None:
+        record_audit(db, admin, "document.downloaded", "crm_clients", client.id, {"doc_id": doc_id, "doc_type": doc.get("doc_type")}, commit=False)
+        record_clinical_access(db, admin, client.full_name, "DOWNLOAD_DOCUMENT", f"{doc.get('doc_type') or 'document'} {doc_id}")
+        db.commit()
+
     # 1. Serve from durable DB blob storage first (serverless-safe across cold starts)
     blob = db.query(GuestDocumentBlob).filter(
         GuestDocumentBlob.doc_id == doc_id,
@@ -1763,12 +1939,16 @@ def download_guest_uploaded_document(
     ).first()
     if blob and blob.file_bytes:
         safe_dl_name = re.sub(r"[^a-zA-Z0-9._-]+", "_", blob.original_filename or f"{doc_id}.bin")
+        content = blob.file_bytes
+        media_type = _safe_media_type(blob.original_filename)
+        disposition = _disposition(blob.original_filename)
+        _record_download()
         return Response(
-            content=blob.file_bytes,
-            media_type=_safe_media_type(blob.original_filename),
+            content=content,
+            media_type=media_type,
             headers={
                 **sec_headers,
-                "Content-Disposition": f'inline; filename="{safe_dl_name}"',
+                "Content-Disposition": f'{disposition}; filename="{safe_dl_name}"',
             },
         )
 
@@ -1781,11 +1961,12 @@ def download_guest_uploaded_document(
     if candidate.parent != base_dir or not candidate.is_file():
         raise HTTPException(status_code=404, detail="Document file is no longer available on disk.")
 
+    _record_download()
     return FileResponse(
         path=str(candidate),
         media_type=_safe_media_type(doc.get("original_filename") or candidate.name),
         filename=doc.get("original_filename") or candidate.name,
-        content_disposition_type="inline",
+        content_disposition_type=_disposition(doc.get("original_filename") or candidate.name),
         headers=sec_headers,
     )
 
@@ -1806,9 +1987,10 @@ def verify_guest_uploaded_document(
     if status_norm not in ("VERIFIED", "ACTION_REQUIRED", "PENDING_REVIEW"):
         raise HTTPException(status_code=422, detail="verification_status must be VERIFIED, ACTION_REQUIRED, or PENDING_REVIEW.")
 
+    # Locked, so a file the guest uploads at the same moment is not written over.
     client = db.query(CRMClient).filter(
         or_(CRMClient.id == client_id, CRMClient.crm_contact_id == client_id)
-    ).first()
+    ).populate_existing().with_for_update().first()
     if not client:
         raise HTTPException(status_code=404, detail="Client not found.")
 
@@ -1858,6 +2040,7 @@ def verify_guest_uploaded_document(
         client.id,
         {"doc_id": doc_id, "doc_type": target.get("doc_type"), "status": status_norm},
     )
+    record_clinical_access(db, admin, client.full_name, "VERIFY_DOCUMENT", f"{target.get('doc_type') or 'document'} {doc_id}: {status_norm}")
     db.commit()
     db.refresh(client)
     return {"success": True, "document": target, "uploaded_documents": client.uploaded_documents}

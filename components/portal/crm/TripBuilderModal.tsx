@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Compass, Copy, ExternalLink, FileText, Plane, Plus, Sparkles, Trash2, X } from "lucide-react";
 import SomaticActivityBlockLibrary, { CuratedActivityBlock } from "./SomaticActivityBlockLibrary";
-import SupplierConfirmationParserModal, { ParsedSupplierData } from "./SupplierConfirmationParserModal";
+import type { ConfirmationDetails } from "./PasteConfirmationModal";
 import {
   CRMClientItem,
   CRMCohortItem,
@@ -127,7 +127,6 @@ function TripForm({ onClose, onSuccess, clients, cohorts, tripToEdit, preselecte
   const [blocks, setBlocks] = useState<ItineraryBlockItem[]>(savedBlocks);
   const [showItinerary, setShowItinerary] = useState(false);
   const [isLibraryOpen, setIsLibraryOpen] = useState(false);
-  const [isParserOpen, setIsParserOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -136,12 +135,11 @@ function TripForm({ onClose, onSuccess, clients, cohorts, tripToEdit, preselecte
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (isLibraryOpen) setIsLibraryOpen(false);
-      else if (isParserOpen) setIsParserOpen(false);
       else onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isLibraryOpen, isParserOpen, onClose]);
+  }, [isLibraryOpen, onClose]);
 
   const cohort = cohorts.find((c) => sameSlug(c.slug, retreatSlug));
   const roomTiers = cohort?.room_tiers || [];
@@ -169,32 +167,34 @@ function TripForm({ onClose, onSuccess, clients, cohorts, tripToEdit, preselecte
     addBlock({ title, time, description, activity_type });
   };
 
-  const applySupplierData = (data: ParsedSupplierData) => {
-    if (!tripToEdit && data.passenger_name) {
-      const name = data.passenger_name.trim().toLowerCase();
-      const matches = clients.filter((c) => c.full_name.trim().toLowerCase() === name);
+  /** On a saved booking a voucher only fills what is empty: its price may be for the flight or the room alone. */
+  const applyConfirmation = (found: ConfirmationDetails) => {
+    if (!tripToEdit && (found.guestName || found.email)) {
+      const name = found.guestName.trim().toLowerCase();
+      const email = found.email.trim().toLowerCase();
+      const byEmail = clients.filter((c) => email && (c.email || "").toLowerCase() === email);
+      const matches = byEmail.length > 0 ? byEmail : clients.filter((c) => !email && c.full_name.trim().toLowerCase() === name);
       if (matches.length === 1) {
         setSelectedClientId(matches[0].id);
       } else {
         setSelectedClientId("NEW");
-        setNewGuestName(data.passenger_name.trim());
+        setNewGuestName(found.guestName.trim());
+        setNewGuestEmail(email);
       }
     }
-    if (!tripToEdit && data.sanctuary_slug && cohorts.some((c) => c.slug === data.sanctuary_slug)) {
-      chooseRetreat(data.sanctuary_slug);
-    }
-    if (data.dates_summary) setDates(data.dates_summary);
-    if (data.room_tier) setRoomTier(data.room_tier);
-    if (data.total_price) setTotalText(String(data.total_price));
-    if (data.flight_number || data.airline) {
+    if (!tripToEdit && found.retreatSlug) chooseRetreat(found.retreatSlug);
+    if (found.dates && (!tripToEdit || !dates.trim())) setDates(found.dates);
+    if (found.roomTier && (!tripToEdit || !roomTier.trim())) setRoomTier(found.roomTier);
+    if (found.total && (!tripToEdit || !(total > 0))) setTotalText(found.total);
+    if (found.flightNumber || found.airline) {
       setHasFlight(true);
-      if (data.airline) setAirline(data.airline);
-      if (data.flight_number) setFlightNumber(data.flight_number);
-      if (data.arrival_airport) setArrivalAirport(data.arrival_airport);
-      if (data.arrival_time) setArrivalTime(data.arrival_time);
-      if (data.cabin_class) setIsLieFlat(/lie-flat/i.test(data.cabin_class));
+      if (found.airline) setAirline(found.airline);
+      if (found.flightNumber) setFlightNumber(found.flightNumber);
+      if (found.arrivalAirport) setArrivalAirport(found.arrivalAirport);
+      if (found.arrivalTime) setArrivalTime(found.arrivalTime);
+      setIsLieFlat(found.isLieFlat);
     }
-    setBlocks((prev) => [...prev, ...data.generated_blocks]);
+    setBlocks((prev) => [...prev, ...found.blocks]);
   };
 
   /** The saved flight with this form's fields on top, so a confirmation code entered elsewhere survives. */
@@ -322,7 +322,7 @@ function TripForm({ onClose, onSuccess, clients, cohorts, tripToEdit, preselecte
                 className="px-3 py-1.5 rounded-lg bg-[#2D3E35] text-[#FAF7F2] hover:bg-[#1E2B24] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Plane className="w-3.5 h-3.5 text-[#C07D63]" />
-                <span>Paste from VAX</span>
+                <span>Paste confirmation</span>
               </button>
             )}
             <button
@@ -524,10 +524,10 @@ function TripForm({ onClose, onSuccess, clients, cohorts, tripToEdit, preselecte
                     </button>
                     <button
                       type="button"
-                      onClick={() => setIsParserOpen(true)}
+                      onClick={() => window.dispatchEvent(new CustomEvent("kai:vax:open", { detail: { onUse: applyConfirmation } }))}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-[#FAF7F2] border border-[#E5DDD0] hover:bg-[#F2ECE4] cursor-pointer"
                     >
-                      <FileText className="w-3 h-3 text-[#C07D63]" /> Paste voucher
+                      <FileText className="w-3 h-3 text-[#C07D63]" /> Paste confirmation
                     </button>
                   </div>
 
@@ -657,7 +657,6 @@ function TripForm({ onClose, onSuccess, clients, cohorts, tripToEdit, preselecte
       </div>
 
       <SomaticActivityBlockLibrary isOpen={isLibraryOpen} onClose={() => setIsLibraryOpen(false)} onSelectBlock={insertCuratedBlock} />
-      <SupplierConfirmationParserModal isOpen={isParserOpen} onClose={() => setIsParserOpen(false)} onApplyParsedData={applySupplierData} />
     </div>
   );
 }

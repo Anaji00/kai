@@ -28,7 +28,7 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from backend.services.auth_service import AdminPrincipal, record_audit
+from backend.services.auth_service import AdminPrincipal, record_audit, record_clinical_access
 from backend.sidecar.services.cohort_capacity import close_waitlist_entry, holds_place, lock_cohort, refresh_spots
 from backend.sidecar.services.crm_ledger import (
     slug_equals,
@@ -99,15 +99,10 @@ class ToolDefinition:
 
 
 def _ensure_admin(admin: Optional[Any]) -> AdminPrincipal:
+    """The signed-in operator. Without one nothing is changed, so every change has a real name against it."""
     if isinstance(admin, AdminPrincipal):
         return admin
-    return AdminPrincipal(
-        id=str(getattr(admin, "id", None) or "op_copilot"),
-        email=str(getattr(admin, "email", None) or "assistant@kaiwellnessretreats.com"),
-        full_name=str(getattr(admin, "full_name", None) or "KAI Assistant"),
-        role=str(getattr(admin, "role", None) or "ADMIN"),
-        session_id=str(getattr(admin, "session_id", None) or "copilot_session"),
-    )
+    raise HTTPException(status_code=401, detail="Sign in again. The assistant only makes changes for a signed-in operator. Nothing was changed.")
 
 
 def _audit_copilot(
@@ -118,18 +113,28 @@ def _audit_copilot(
     entity_id: Any,
     details: Optional[Dict[str, Any]] = None,
 ) -> None:
-    try:
-        record_audit(
-            db,
-            admin,
-            action=action,
-            entity_type=entity_type,
-            entity_id=str(entity_id),
-            details=details or {},
-            commit=False,
-        )
-    except Exception as exc:
-        logger.warning(f"Copilot audit skipped ({action}): {exc}")
+    """Joins the change's own transaction. If it cannot be recorded, the change is not saved either."""
+    record_audit(
+        db,
+        admin,
+        action=action,
+        entity_type=entity_type,
+        entity_id=str(entity_id),
+        details=details or {},
+        commit=False,
+    )
+
+
+def _parse_bool(value: Any, label: str) -> bool:
+    """Reads a yes or no. bool("false") is True, so text is matched word by word and anything unclear is refused."""
+    if isinstance(value, bool):
+        return value
+    word = str(value).strip().lower()
+    if word in ("true", "yes", "y", "1", "on"):
+        return True
+    if word in ("false", "no", "n", "0", "off"):
+        return False
+    raise ValueError(f"I could not read {label}: '{value}'. Say yes or no. Nothing was changed.")
 
 
 # =============================================================================
@@ -903,7 +908,7 @@ def _handle_upsert_client(fields: Dict[str, Any], db: Session, admin: AdminPrinc
             tags=_as_list(fields.get("tags")) or ["KAI_GUEST"],
             dietary_requirements=_strip_html(fields.get("dietary_requirements")) or None,
             health_notes=_strip_html(fields.get("health_notes")) or None,
-            seeking_roommate=bool(fields.get("seeking_roommate", False)),
+            seeking_roommate=_parse_bool(fields.get("seeking_roommate") or False, "whether they want a roommate"),
             roommate_preferences=_strip_html(fields.get("roommate_preferences")) or None,
             referred_by=_strip_html(fields.get("referred_by")) or None,
             alumni_cohorts=_as_list(fields.get("alumni_cohorts")),
@@ -938,10 +943,17 @@ def _handle_upsert_client(fields: Dict[str, Any], db: Session, admin: AdminPrinc
             client.dietary_requirements = _append_note(previous, diet) if keep else diet
             if keep and previous and not fields.get("append_dietary"):
                 notes.append("Their earlier allergy note was kept.")
+            if (
+                (client.medical_clearance_status or "").upper() == "CLEARED"
+                and allergy_level(diet)
+                and allergy_level(client.dietary_requirements) != allergy_level(previous)
+            ):
+                client.medical_clearance_status = "PENDING_REVIEW"
+                notes.append("The new allergy sends them back to nurse review.")
         if fields.get("seeking_roommate") is not None:
-            client.seeking_roommate = bool(fields["seeking_roommate"])
+            client.seeking_roommate = _parse_bool(fields["seeking_roommate"], "whether they want a roommate")
         if fields.get("passport_valid_6mo") is not None:
-            client.passport_valid_6mo = bool(fields["passport_valid_6mo"])
+            client.passport_valid_6mo = _parse_bool(fields["passport_valid_6mo"], "whether the passport is valid")
             trips = db.query(CRMTrip).filter(CRMTrip.client_id == client.id).all()
             if client.passport_valid_6mo and passport_status(client, trips) not in PASSPORT_OK_STATUSES:
                 notes.append("Their passport still counts as unconfirmed until a valid expiry date is on file.")
@@ -958,6 +970,8 @@ def _handle_upsert_client(fields: Dict[str, Any], db: Session, admin: AdminPrinc
         entity_id=client.id,
         details={"full_name": client.full_name, "fields": sorted(k for k, v in fields.items() if v not in (None, ""))},
     )
+    if fields.get("health_notes") or fields.get("dietary_requirements"):
+        record_clinical_access(db, admin, client.full_name, "EDIT_CLINICAL_FIELDS", "health or diet notes, by assistant")
     db.commit()
     verb = "Created" if created else "Updated"
     reach = "no email on file" if is_placeholder_email(client.email) else client.email
@@ -979,16 +993,31 @@ def _handle_upsert_client(fields: Dict[str, Any], db: Session, admin: AdminPrinc
 
 
 def _handle_toggle_compliance(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
+    from backend.sidecar.models import CRMTrip
+    from backend.sidecar.services.clinical_governance_engine import DeterministicClinicalEngine
+
     client, trip = _find_client_and_trip(fields, db)
     if not client:
         return _failure("Could not locate guest for compliance update.")
+    if fields.get("medical_cleared") is not None:
+        fields["medical_cleared"] = _parse_bool(fields["medical_cleared"], "whether they are medically cleared")
     if fields.get("medical_cleared"):
         # Lifting a hold is a nurse's decision, made with the notes in view.
         status = (client.medical_clearance_status or "").upper()
+        frozen = db.query(CRMTrip.id).filter(CRMTrip.client_id == client.id, func.upper(CRMTrip.status) == "MEDICAL_FREEZE").first()
+        report = DeterministicClinicalEngine.evaluate(
+            client_name=client.full_name or "",
+            sanctuary_slug=(trip.sanctuary_slug if trip else "") or "",
+            clinical_profile={
+                "health_notes": client.health_notes,
+                "dietary_requirements": client.dietary_requirements,
+                "intentions": client.intentions,
+            },
+        )
         reason = None
-        if status not in ("", "PENDING", "PENDING_REVIEW", "CLEARED") or (trip and (trip.status or "").upper() == "MEDICAL_FREEZE"):
+        if status not in ("", "PENDING", "PENDING_REVIEW", "CLEARED") or frozen:
             reason = "is on a medical hold"
-        elif status != "CLEARED" and (triage_flags(client.health_notes or "") or allergy_level(client.dietary_requirements, client.health_notes)):
+        elif status != "CLEARED" and (report.findings or triage_flags(client.health_notes or "") or allergy_level(client.dietary_requirements, client.health_notes)):
             reason = "has health notes that need a nurse to read them"
         if reason:
             return _failure(f"{client.full_name} {reason}, so the assistant cannot clear them. Open their profile and set the medical status there.")
@@ -998,12 +1027,12 @@ def _handle_toggle_compliance(fields: Dict[str, Any], db: Session, admin: AdminP
 
     changes: Dict[str, Any] = {"client_name": client.full_name}
     if fields.get("waiver_signed") is not None:
-        signed = bool(fields["waiver_signed"])
+        signed = _parse_bool(fields["waiver_signed"], "whether the waiver is signed")
         client.waiver_status = "SIGNED" if signed else "PENDING"
         client.waiver_signed_at = datetime.now(timezone.utc) if signed else None
         changes["waiver_status"] = client.waiver_status
     if fields.get("medical_cleared") is not None:
-        cleared = bool(fields["medical_cleared"])
+        cleared = fields["medical_cleared"]
         client.medical_clearance_status = "CLEARED" if cleared else "PENDING_REVIEW"
         changes["medical_clearance_status"] = client.medical_clearance_status
 
@@ -1020,6 +1049,8 @@ def _handle_toggle_compliance(fields: Dict[str, Any], db: Session, admin: AdminP
 
     db.flush()
     _audit_copilot(db, admin, "COPILOT_UPDATE_COMPLIANCE", "crm_clients", client.id, changes)
+    if "medical_clearance_status" in changes:
+        record_clinical_access(db, admin, client.full_name, "EDIT_CLINICAL_FIELDS", "medical_clearance_status, by assistant")
     db.commit()
     parts = []
     if "waiver_status" in changes:
@@ -1712,7 +1743,7 @@ def _handle_pair_roommates(fields: Dict[str, Any], db: Session, admin: AdminPrin
     # The pair decides the retreat: they must be on the same one.
     first = db.query(CRMTrip).filter((CRMTrip.id == str(trip_a)) | (CRMTrip.crm_trip_id == str(trip_a))).first()
     slug = first.sanctuary_slug if first else str(fields.get("sanctuary_slug") or "")
-    split = bool(fields.get("split_folio_evenly", fields.get("split_folio_50_50", False)))
+    split = _parse_bool(fields.get("split_folio_evenly", fields.get("split_folio_50_50")) or False, "whether to split the bill")
     res = pair_cohort_roommates(
         slug,
         PairRoommatesRequest(
@@ -2063,7 +2094,7 @@ def _handle_query_tasks(fields: Dict[str, Any], db: Session, admin: AdminPrincip
     from backend.sidecar.routers.crm_enhancements import list_crm_tasks
 
     status_filter = str(fields.get("status") or "OPEN").upper()
-    overdue_only = bool(fields.get("overdue_only", False))
+    overdue_only = _parse_bool(fields.get("overdue_only") or False, "whether to list overdue tasks only")
     tasks = list_crm_tasks(status=status_filter, assigned_to=fields.get("assigned_to"), db=db)
     if overdue_only:
         tasks = [t for t in tasks if t.get("is_overdue")]
@@ -2115,7 +2146,7 @@ def _handle_inspect_audit_log(fields: Dict[str, Any], db: Session, admin: AdminP
 def _handle_stage_communication(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
     from backend.models import ActionDraft
 
-    client, _ = _find_client_and_trip(fields, db)
+    client, trip = _find_client_and_trip(fields, db)
     if not client:
         asked = fields.get("client_name") or fields.get("guest_name")
         return _failure(f"No guest matches '{asked}', so no draft was written." if asked else "Which guest is this message for?")
@@ -2152,6 +2183,8 @@ def _handle_stage_communication(fields: Dict[str, Any], db: Session, admin: Admi
         recipient_phone=client.phone,
         content=content,
         status="pending_review",
+        target_entity_type="crm_trips" if trip else "crm_clients",
+        target_entity_id=trip.id if trip else client.id,
     )
     db.add(draft)
     db.flush()
@@ -2183,7 +2216,7 @@ def _handle_run_milestone_sweep(fields: Dict[str, Any], db: Session, admin: Admi
         db=db,
         operator=admin,
         today=ref_date,
-        dry_run=bool(fields.get("dry_run", False)),
+        dry_run=_parse_bool(fields.get("dry_run") or False, "whether this is a trial run"),
         target_slug=fields.get("sanctuary_slug") or None,
     )
     staged = res.get("staged_count", 0)
@@ -3358,7 +3391,8 @@ def execute_universal_action(
     if not tool or not tool.handler:
         return {"success": False, "error": f"Unknown universal tool: {tool_name}"}
 
-    principal = _ensure_admin(admin)
+    # Looking something up needs no name against it; a change does.
+    principal = admin if tool.tier == ToolTier.TIER_A_READ_NAV and admin is None else _ensure_admin(admin)
     if tool.tier == ToolTier.TIER_C_EXTERNAL_DRAFT:
         fields = dict(fields)
         fields["send_immediately"] = False
@@ -3384,7 +3418,6 @@ def execute_action_chain(
     db: Session,
     admin: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    principal = _ensure_admin(admin)
     results: List[Dict[str, Any]] = []
     all_ok = True
     summaries: List[str] = []
@@ -3394,12 +3427,17 @@ def execute_action_chain(
     for idx, step in enumerate(steps):
         t_name = str(step.get("tool_name") or step.get("action_type") or "")
         s_fields = dict(step.get("fields") or step.get("payload") or {})
-        res = execute_universal_action(t_name, s_fields, db=db, admin=principal)
+        res = execute_universal_action(t_name, s_fields, db=db, admin=admin)
         results.append(res)
-        if not res.get("success"):
-            all_ok = False
         if res.get("summary"):
             summaries.append(f"{idx + 1}. {res['summary']}" if len(steps) > 1 else res["summary"])
+        if not res.get("success"):
+            # Later steps were approved on the understanding that this one worked.
+            all_ok = False
+            waiting = len(steps) - idx - 1
+            if waiting:
+                summaries.append(f"Stopped there. {waiting} later step{'s were' if waiting > 1 else ' was'} not run.")
+            break
         if res.get("changes") and isinstance(res["changes"], dict):
             combined_changes[f"step_{idx + 1}_{t_name}"] = res["changes"]
         if res.get("target_url"):

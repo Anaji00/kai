@@ -59,19 +59,17 @@ def parse_trip_window(dates_text: Optional[str]) -> Tuple[Optional[date], Option
     text = str(dates_text)
 
     iso_days = [d for d in map(parse_date, re.findall(r"\d{4}-\d{1,2}-\d{1,2}", text)) if d]
-    if len(iso_days) >= 2:
-        return start, max(start, iso_days[1])
+    if iso_days:
+        return start, max(start, iso_days[1]) if len(iso_days) >= 2 else start
 
-    # "Jan 28–31, 2027" or "May 28 – Jun 2, 2027"
-    span = re.search(r"\d{1,2}(?:st|nd|rd|th)?\s*(?:–|—|-|to)\s*(?:([A-Za-z]{3,9})\.?\s+)?(\d{1,2})(?!\d)", text)
+    # "Jan 28–31, 2027", "May 28 – Jun 2, 2027" or "Dec 28 – Jan 2, 2027"
+    span = re.search(r"\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?\s*(?:–|—|-|to)\s*(?:([A-Za-z]{3,9})\.?\s+)?(\d{1,2})(?!\d)", text)
     if span:
         month = MONTH_MAP.get((span[1] or "").lower(), start.month)
         try:
-            end = date(start.year, month, int(span[2]))
+            end = date(start.year + (month < start.month), month, int(span[2]))
         except ValueError:
             return start, start
-        if end < start and span[1]:
-            end = end.replace(year=end.year + 1)
         return start, max(start, end)
     return start, start
 
@@ -100,12 +98,15 @@ def upcoming_trip_start(trips: Iterable[CRMTrip], today: date) -> Optional[date]
     return min((s for s in starts if s and s >= today), default=None)
 
 
-def passport_status(client: Optional[CRMClient], trips: Iterable[CRMTrip], today: Optional[date] = None) -> str:
+def passport_status(
+    client: Optional[CRMClient], trips: Iterable[CRMTrip], today: Optional[date] = None, starts_on: Optional[date] = None
+) -> str:
     """
     MISSING, REJECTED, EXPIRED, TOO_SHORT, EXPIRING or VALID.
 
     Worked out from the expiry date and the next trip. `passport_valid_6mo` alone cannot say "valid": it is true
     by default for guests who never gave a passport. It can say "no", when staff turned a document down.
+    `starts_on` is the retreat's own first day, for a booking whose dates are not set yet.
     """
     if client is None:
         return "MISSING"
@@ -115,7 +116,7 @@ def passport_status(client: Optional[CRMClient], trips: Iterable[CRMTrip], today
         return "MISSING" if client.passport_valid_6mo else "REJECTED"
     if expiry < today:
         return "EXPIRED"
-    needed_from = upcoming_trip_start(trips, today) or today
+    needed_from = upcoming_trip_start(trips, today) or max(starts_on or today, today)
     if (expiry - needed_from).days < PASSPORT_MIN_VALIDITY_DAYS:
         return "TOO_SHORT"
     if not client.passport_valid_6mo:

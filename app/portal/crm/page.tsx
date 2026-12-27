@@ -57,7 +57,6 @@ import { CRM_COMMAND_EVENT, onFormFill, takePendingCrmCommand } from "@/lib/port
 
 const ClientFormModal = dynamic(() => import("@/components/portal/crm/ClientFormModal"), { ssr: false });
 const TripBuilderModal = dynamic(() => import("@/components/portal/crm/TripBuilderModal"), { ssr: false });
-const VaxReservationImporterModal = dynamic(() => import("@/components/portal/crm/VaxReservationImporterModal"), { ssr: false });
 
 type CrmTab = "today" | "attendees" | "cohorts" | "billing";
 type RosterLens = "ALL" | "ALERTS" | "BALANCE_DUE" | "MISSING_FLIGHT" | "PENDING_CLEARANCE";
@@ -66,6 +65,8 @@ const CRM_TABS: readonly string[] = ["today", "attendees", "cohorts", "billing"]
 const ROSTER_LENSES: readonly string[] = ["ALL", "ALERTS", "BALANCE_DUE", "MISSING_FLIGHT", "PENDING_CLEARANCE"];
 
 const failureText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
+
+const openPasteConfirmation = () => window.dispatchEvent(new CustomEvent("kai:vax:open"));
 
 export default function NativeTravelCRMPage() {
   const [activeTab, setActiveTab] = useState<CrmTab>("today");
@@ -115,7 +116,6 @@ export default function NativeTravelCRMPage() {
   const [tripModalOpen, setTripModalOpen] = useState(false);
   const [tripToEdit, setTripToEdit] = useState<EditableTrip | null>(null);
   const [preselectedClientId, setPreselectedClientId] = useState<string | undefined>(undefined);
-  const [vaxModalOpen, setVaxModalOpen] = useState(false);
 
   // Selected detail drawer
   const [selectedClientDetail, setSelectedClientDetail] = useState<CRMClientDetailResponse | null>(null);
@@ -223,7 +223,7 @@ export default function NativeTravelCRMPage() {
         setSpreadsheetLens(cmd.lens as RosterLens);
       }
       if (cmd.open_modal === "vax") {
-        setVaxModalOpen(true);
+        openPasteConfirmation();
       } else if (cmd.open_modal === "new_guest") {
         setClientToEdit(null);
         setClientModalOpen(true);
@@ -270,11 +270,11 @@ export default function NativeTravelCRMPage() {
   // Each modal closes itself on Escape. The guest drawer closes only when nothing is open on top of it.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !vaxModalOpen && !clientModalOpen && !tripModalOpen) setSelectedClientDetail(null);
+      if (e.key === "Escape" && !clientModalOpen && !tripModalOpen) setSelectedClientDetail(null);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [vaxModalOpen, clientModalOpen, tripModalOpen]);
+  }, [clientModalOpen, tripModalOpen]);
 
   const handleOpenClientDetail = async (clientId: string) => {
     setLoadingClientDetail(true);
@@ -412,12 +412,12 @@ export default function NativeTravelCRMPage() {
 
           <button
             type="button"
-            onClick={() => setVaxModalOpen(true)}
+            onClick={openPasteConfirmation}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-800 text-white hover:bg-emerald-900 rounded-lg transition-colors cursor-pointer"
             title="Paste a VAX or supplier confirmation"
           >
             <Compass className="w-3.5 h-3.5 text-emerald-300" />
-            <span>Paste VAX</span>
+            <span>Paste confirmation</span>
           </button>
 
           <button
@@ -901,16 +901,6 @@ export default function NativeTravelCRMPage() {
         cohorts={cohorts}
         tripToEdit={tripToEdit}
         preselectedClientId={preselectedClientId}
-      />
-
-      {/* VAX VacationAccess 1-Click Package Importer */}
-      <VaxReservationImporterModal
-        isOpen={vaxModalOpen}
-        onClose={() => setVaxModalOpen(false)}
-        onImported={(msg) => {
-          setAutomationFeedback(msg);
-          loadData(true);
-        }}
       />
 
       {/* Floating Auto-Dismissing Toast Notification */}

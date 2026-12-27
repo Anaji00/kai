@@ -43,6 +43,8 @@ from backend.sidecar.services.copilot_toolkit import (
     plan_universal_actions,
 )
 
+OPERATOR = AdminPrincipal(id="op-test", email="operator@example.com", full_name="Kareena Islam", role="ADMIN")
+
 
 @pytest.fixture
 def r16_env():
@@ -95,7 +97,7 @@ def r16_env():
             id="cli-elena-r16",
             crm_contact_id="CRM-ELENA-R16",
             full_name="Elena Rostova",
-            email="elena.rostova@example.com",
+            email="elena.rostova@guest-inbox.com",
             phone="+1 312-555-8821",
             waiver_status="PENDING",
             medical_clearance_status="PENDING_REVIEW",
@@ -150,7 +152,7 @@ def test_copilot_natural_payment_phrasing_extracts_method_and_handles_formatted_
     client, db, elena, t_elena = r16_env
 
     # 1. "Received $1,250 via Zelle from Elena Rostova"
-    p1 = plan_universal_actions("Received $1,250 via Zelle from Elena Rostova", db=db)
+    p1 = plan_universal_actions("Received $1,250 via Zelle from Elena Rostova", db=db, admin=OPERATOR)
     assert p1 is not None and p1["steps"][0]["tool_name"] == "record_payment"
     assert p1["steps"][0]["fields"]["amount"] == 1250.0
     assert p1["steps"][0]["fields"].get("payment_method") == "Zelle"
@@ -162,7 +164,7 @@ def test_copilot_natural_payment_phrasing_extracts_method_and_handles_formatted_
     assert trip.payment_history[-1]["amount"] == 1250.0
 
     # 2. "Log a deposit of $735 for Elena Rostova by wire"
-    p2 = plan_universal_actions("Log a deposit of $735 for Elena Rostova by wire", db=db)
+    p2 = plan_universal_actions("Log a deposit of $735 for Elena Rostova by wire", db=db, admin=OPERATOR)
     assert p2 is not None and p2["steps"][0]["tool_name"] == "record_payment"
     assert p2["steps"][0]["fields"].get("payment_method") == "Wire"
 
@@ -170,7 +172,7 @@ def test_copilot_natural_payment_phrasing_extracts_method_and_handles_formatted_
     res_fmt = execute_universal_action(
         "record_payment",
         {"client_id": elena.id, "trip_id": t_elena.id, "amount": "$465", "payment_method": "Stripe"},
-        db=db,
+        db=db, admin=OPERATOR
     )
     assert res_fmt["success"] is True, res_fmt
 
@@ -183,7 +185,7 @@ def test_copilot_guest_comms_preserves_advisor_message_in_staged_draft(r16_env):
     """WhatsApp and Email prompts include the advisor's actual message/topic inside the staged ActionDraft."""
     _, db, _, _ = r16_env
 
-    wa = plan_universal_actions("WhatsApp Elena Rostova that her driver Carlos is waiting at Gate 4", db=db)
+    wa = plan_universal_actions("WhatsApp Elena Rostova that her driver Carlos is waiting at Gate 4", db=db, admin=OPERATOR)
     assert wa is not None and wa["safety_tier"] == "tier_c"
     wa_draft = db.query(ActionDraft).filter(ActionDraft.type == "whatsapp_reply").order_by(ActionDraft.id.desc()).first()
     assert wa_draft is not None and wa_draft.status == "pending_review"
@@ -191,7 +193,7 @@ def test_copilot_guest_comms_preserves_advisor_message_in_staged_draft(r16_env):
         f"Advisor message dropped from WhatsApp draft! Got:\n{wa_draft.content}"
     )
 
-    em = plan_universal_actions("Email Elena Rostova about her passport renewal deadline", db=db)
+    em = plan_universal_actions("Email Elena Rostova about her passport renewal deadline", db=db, admin=OPERATOR)
     assert em is not None and em["safety_tier"] == "tier_c"
     em_draft = db.query(ActionDraft).filter(ActionDraft.type == "email_reply").order_by(ActionDraft.id.desc()).first()
     assert em_draft is not None and em_draft.status == "pending_review"
@@ -208,15 +210,15 @@ def test_copilot_dietary_passport_and_medical_freeze_actions(r16_env):
     """Advisor can update dietary, mark passport valid, and put a guest on medical freeze in 1 sentence each."""
     client, db, elena, t_elena = r16_env
 
-    p_diet = plan_universal_actions("Update Elena Rostova's dietary to Gluten-Free and Dairy-Free", db=db)
+    p_diet = plan_universal_actions("Update Elena Rostova's dietary to Gluten-Free and Dairy-Free", db=db, admin=OPERATOR)
     assert p_diet is not None and p_diet["steps"][0]["tool_name"] == "upsert_client"
     _exec_plan(client, p_diet)
 
-    p_pass = plan_universal_actions("Mark Elena Rostova's passport valid", db=db)
+    p_pass = plan_universal_actions("Mark Elena Rostova's passport valid", db=db, admin=OPERATOR)
     assert p_pass is not None and p_pass["steps"][0]["tool_name"] == "upsert_client"
     _exec_plan(client, p_pass)
 
-    p_freeze = plan_universal_actions("Put Elena Rostova on medical freeze", db=db)
+    p_freeze = plan_universal_actions("Put Elena Rostova on medical freeze", db=db, admin=OPERATOR)
     assert p_freeze is not None and p_freeze["steps"][0]["tool_name"] == "update_trip"
     _exec_plan(client, p_freeze)
 
@@ -239,7 +241,7 @@ def test_copilot_3step_compound_command_with_pronoun_carryover(r16_env):
     plan = plan_universal_actions(
         "Mark Elena Rostova's waiver signed, put her on United 1420, and remind me to call her tomorrow",
         db=db,
-        today=date(2027, 1, 10),
+        today=date(2027, 1, 10), admin=OPERATOR
     )
     assert plan is not None
     tools = [s["tool_name"] for s in plan["steps"]]
@@ -268,12 +270,12 @@ def test_copilot_disambiguation_flow_for_shared_first_name(r16_env):
         id="cli-elena2-r16",
         crm_contact_id="CRM-ELENA2-R16",
         full_name="Elena Vasquez",
-        email="elena.vasquez@example.com",
+        email="elena.vasquez@guest-inbox.com",
     )
     db.add(elena2)
     db.commit()
 
-    amb = plan_universal_actions("Record payment of $500 for Elena", db=db)
+    amb = plan_universal_actions("Record payment of $500 for Elena", db=db, admin=OPERATOR)
     assert amb is not None and amb.get("disambiguation") is not None
     opts = amb["disambiguation"]["options"]
     assert len(opts) == 2

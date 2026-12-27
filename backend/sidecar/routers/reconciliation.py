@@ -3,6 +3,8 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 
 from backend.database import get_db
+from backend.dependencies.auth import get_current_admin
+from backend.services.auth_service import AdminPrincipal, record_audit
 from backend.sidecar.models import StagedVoucherDiff
 from backend.sidecar.schemas import (
     VoucherParseRequest,
@@ -41,8 +43,7 @@ def run_manifest_diff(
 ):
     """
     Audits external ground operator manifests against confirmed guest reservations.
-    Uses RapidFuzz similarity matching & Polars validation.
-    Strictly flags capacity violations beyond 12–14 guest limits and transfer mismatches.
+    Matches each listed name to one booking, and flags missing guests, room differences and too many guests for the retreat.
     """
     diff_record = audit_manifest_diff(
         db=db,
@@ -72,16 +73,18 @@ def list_manifest_diffs(
 @router.post("/diffs/{diff_id}/resolve")
 def resolve_manifest_diff(
     diff_id: str,
-    operator_name: str = "Kareena Islam",
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
 ):
-    """1-Click Operator resolution of an audited manifest diff."""
+    """1-Click Operator resolution of an audited manifest diff, recorded against the signed-in operator."""
+    operator_name = admin.full_name
     diff = db.query(StagedVoucherDiff).filter(StagedVoucherDiff.id == diff_id).first()
     if not diff:
         raise HTTPException(status_code=404, detail="Manifest diff not found")
 
     diff.status = "RESOLVED"
     diff.reviewed_by = operator_name
+    record_audit(db, admin, "manifest_diff.resolved", "staged_voucher_diffs", diff.id, {"sanctuary": diff.sanctuary_slug}, commit=False)
     db.commit()
     db.refresh(diff)
 

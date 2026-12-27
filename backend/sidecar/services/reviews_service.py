@@ -112,7 +112,9 @@ def process_inbound_review_webhook(
             f"Reflection: \"{comment}\"\n\n"
             f"Approving this draft authorizes publishing this reflection to the public website."
         ),
-        status="pending_review"
+        status="pending_review",
+        target_entity_type="destination_reviews",
+        target_entity_id=review.id,
     )
     db.add(draft)
 

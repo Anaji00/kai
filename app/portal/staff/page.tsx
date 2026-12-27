@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Loader2, UserPlus } from "lucide-react";
+import ServiceConnections from "@/components/portal/ServiceConnections";
 import { authFetch } from "@/lib/auth-fetch";
 
 interface StaffMember {
@@ -186,6 +187,8 @@ export default function StaffPage() {
           </li>
         ))}
       </ul>
+
+      <ServiceConnections />
     </div>
   );
 }

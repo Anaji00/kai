@@ -12,7 +12,7 @@ CRM = "/api/v1/sidecar/crm"
 
 
 def make_trip(client, email=None, total=5000, slug=None, **extra):
-    email = email or f"guest-{uuid.uuid4().hex[:8]}@example.com"
+    email = email or f"guest-{uuid.uuid4().hex[:8]}@guest-inbox.com"
     slug = slug or f"cohort-{uuid.uuid4().hex[:8]}"
     res = client.post(f"{CRM}/trips", json={
         "client_name": extra.pop("name", email.split("@")[0]), "client_email": email,
@@ -173,7 +173,7 @@ def test_splitting_a_suite_is_not_a_payment(admin_client):
 
 def test_split_records_a_received_share_once(admin_client):
     slug = f"split-{uuid.uuid4().hex[:6]}"
-    guests = [f"{uuid.uuid4().hex[:8]}@example.com" for _ in range(2)]
+    guests = [f"{uuid.uuid4().hex[:8]}@guest-inbox.com" for _ in range(2)]
     first = split(admin_client, slug, guests, 9000, payment_received=True)
     assert [s["balance_due_usd"] for s in first.json()["splits"]] == [0, 0]
     assert split(admin_client, slug, guests, 9000, payment_received=True).status_code == 409
@@ -182,7 +182,7 @@ def test_split_records_a_received_share_once(admin_client):
 def test_split_refuses_cancelled_trips_and_overpaid_shares(admin_client):
     cancelled = make_trip(admin_client)
     cancel(admin_client, cancelled)
-    other = f"{uuid.uuid4().hex[:8]}@example.com"
+    other = f"{uuid.uuid4().hex[:8]}@guest-inbox.com"
     assert split(admin_client, cancelled["sanctuary_slug"], [other, cancelled["client_email"]], 9000).status_code == 409
     assert trip_row(admin_client, cancelled)["status"] == "CANCELLED"
     assert admin_client.get(f"{CRM}/clients", params={"q": other}).json() == [], "a refused split must save nothing"
@@ -192,7 +192,7 @@ def test_split_refuses_cancelled_trips_and_overpaid_shares(admin_client):
 
 
 def test_reserving_a_place_records_no_money(admin_client):
-    slug, email = f"reserve-{uuid.uuid4().hex[:6]}", f"{uuid.uuid4().hex[:8]}@example.com"
+    slug, email = f"reserve-{uuid.uuid4().hex[:6]}", f"{uuid.uuid4().hex[:8]}@guest-inbox.com"
     res = admin_client.post(f"{CRM}/cohorts/{slug}/atomic-reserve", params={"full_name": "Eve", "email": email, "phone": "+15550100"})
     assert res.json()["allocated"] is True
     trip = admin_client.get(f"{CRM}/trips", params={"sanctuary": slug}).json()[0]
@@ -205,7 +205,7 @@ def test_reserving_a_place_records_no_money(admin_client):
 def test_cancelling_refunds_once_and_frees_the_place(admin_client):
     from backend.database import SessionLocal
     from backend.models import Booking, SanctuaryCohort
-    slug, email = f"cancel-{uuid.uuid4().hex[:6]}", f"{uuid.uuid4().hex[:8]}@example.com"
+    slug, email = f"cancel-{uuid.uuid4().hex[:6]}", f"{uuid.uuid4().hex[:8]}@guest-inbox.com"
     admin_client.post(f"{CRM}/cohorts", json={"slug": slug, "title": "Test", "destination": "Test", "dates": "Jan 2027", "capacity_limit": 1})
     reserve = {"email": email, "full_name": "Eve", "phone": "+15550100"}
     admin_client.post(f"{CRM}/cohorts/{slug}/atomic-reserve", params=reserve)
@@ -226,7 +226,7 @@ def test_cancelling_refunds_once_and_frees_the_place(admin_client):
 
 
 def test_lifetime_spend_adds_up_across_trips(admin_client):
-    email = f"{uuid.uuid4().hex[:8]}@example.com"
+    email = f"{uuid.uuid4().hex[:8]}@guest-inbox.com"
     first = make_trip(admin_client, email, total=5000, deposit_amount=5000, deposit_paid=True)
     second = make_trip(admin_client, email, total=4000)
     pay(admin_client, second["id"], 4000, "WIRE-2")
@@ -307,6 +307,7 @@ def test_guest_letter_without_an_address_fails_loudly(admin_client, outbox):
 def test_links_in_emails_are_absolute(admin_client):
     from backend.config import settings
     trip = make_trip(admin_client)
+    admin_client.patch(f"{CRM}/trips/{trip['id']}/itinerary", json={"status": "CONFIRMED"})
     admin_client.post(f"{CRM}/cohorts/{trip['sanctuary_slug']}/chaser-batch", json={})
     admin_client.patch(f"{CRM}/trips/{trip['id']}/itinerary", json={"status": "WAITLIST"})
     admin_client.post(f"{CRM}/cohorts/{trip['sanctuary_slug']}/promote-waitlist", json={})

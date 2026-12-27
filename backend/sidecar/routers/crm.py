@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from typing import List, Dict, Any, Optional
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import logging
 import secrets
 import uuid
@@ -15,7 +15,7 @@ from backend.database import get_db
 from backend.dependencies.auth import get_current_admin
 from backend.sidecar.models import CRMClient, CRMTrip, StagingIntake, GuestSomaticPulse, DestinationReview
 from backend.models import Booking, FlightConciergeRequest, ActionDraft, SanctuaryCohort
-from backend.services.auth_service import AdminPrincipal, record_audit
+from backend.services.auth_service import AdminPrincipal, as_utc, record_audit, record_clinical_access
 from backend.sidecar.services.cohort_capacity import (
     CLOSED_COHORT_STATUSES,
     DEFAULT_CAPACITY,
@@ -29,6 +29,7 @@ from backend.sidecar.services.cohort_capacity import (
     refresh_spots,
     require_place,
 )
+from backend.sidecar.services.companions import unlink_companion
 from backend.sidecar.services.crm_ledger import (
     CANCELLED_STATUSES,
     FROZEN_TRIP_STATUSES,
@@ -51,6 +52,8 @@ from backend.sidecar.services.crm_ledger import (
     sum_payment_history,
 )
 from backend.sidecar.services.guest_profile import (
+    office_today,
+    parse_date,
     parse_trip_window,
     guest_history,
     merge_activity,
@@ -66,6 +69,7 @@ from backend.sidecar.services.guest_safety import (
     allergy_level,
     allergy_words,
     discloses_nothing,
+    is_denied,
     names_a_medical_condition,
     triage_flags,
 )
@@ -102,6 +106,12 @@ def _audit(db: Session, admin: Any, action: str, entity_type: str, entity_id: An
     """Adds an audit event to the current transaction, so a change and its record are saved together."""
     if isinstance(admin, AdminPrincipal):
         record_audit(db, admin, action, entity_type, entity_id, details, commit=False)
+
+
+def _clinical_access(db: Session, admin: Any, guest_name: Optional[str], action_type: str, details: Optional[str] = None) -> None:
+    """Notes in the clinical log who read or changed a guest's health record, in the current transaction."""
+    if isinstance(admin, AdminPrincipal):
+        record_clinical_access(db, admin, guest_name, action_type, details)
 
 
 router = APIRouter(prefix="/crm", tags=["KAI Sanctuary Travel CRM"])
@@ -609,6 +619,9 @@ def update_crm_client_profile(
     elif changes.get("waiver_status") == "PENDING":
         client.waiver_signed_at = None
 
+    clinical = sorted({"health_notes", "medical_clearance_status", "dietary_requirements"} & set(changes))
+    if clinical:
+        _clinical_access(db, admin, client.full_name, "EDIT_CLINICAL_FIELDS", ", ".join(clinical))
     _audit(db, admin, "UPDATE_CLIENT", "crm_clients", client.id, {"fields": sorted(changes), **{k: changes[k] for k in ("waiver_status", "medical_clearance_status") if k in changes}})
     db.commit()
     db.refresh(client)
@@ -644,11 +657,22 @@ class CRMTripCreateRequest(BaseModel):
     # Money already received, when it is not exactly the deposit. The deposit stays what the contract says.
     initial_amount_paid: Optional[float] = Field(None, ge=0.0, le=MAX_AMOUNT, allow_inf_nan=False)
     transaction_reference: Optional[str] = Field(None, max_length=128)
+    # From a pasted confirmation. They fill gaps in the guest's profile and never replace what is on file.
+    client_phone: Optional[str] = Field(None, max_length=32)
+    client_diet: Optional[str] = Field(None, max_length=1000)
+    companion_name: Optional[str] = Field(None, max_length=128)
+    companion_email: Optional[str] = Field(None, max_length=128)
+    reservation_number: Optional[str] = Field(None, max_length=32)
     waitlist: bool = False
     smart_flight: Optional[Dict[str, Any]] = None
     ground_transfer: Optional[Dict[str, Any]] = None
     itinerary_blocks: Optional[List[Dict[str, Any]]] = None
     operator_name: str = "Kareena Islam, BSN, RN"
+
+    @field_validator("client_phone", "client_diet", "companion_name", "reservation_number")
+    @classmethod
+    def blank_is_missing(cls, v: Optional[str]) -> Optional[str]:
+        return (v or "").strip() or None
 
     @field_validator("client_name")
     @classmethod
@@ -657,10 +681,10 @@ class CRMTripCreateRequest(BaseModel):
             raise ValueError("Client name cannot be blank")
         return v.strip() if v else None
 
-    @field_validator("client_email")
+    @field_validator("client_email", "companion_email")
     @classmethod
     def validate_trip_email(cls, v: Optional[str]) -> Optional[str]:
-        if v is not None:
+        if v is not None and v.strip():
             clean = v.strip().lower()
             if "@" not in clean or "." not in clean.split("@")[-1]:
                 raise ValueError("Invalid email format")
@@ -684,6 +708,43 @@ class CRMTripCreateRequest(BaseModel):
         return v
 
 
+def _fill_profile_gaps(client: CRMClient, phone: Optional[str], diet: Optional[str]) -> bool:
+    """Adds what a pasted confirmation says and the profile lacks. Nothing on file is replaced. True when the diet was added."""
+    if phone and not client.phone:
+        client.phone = phone
+    if not diet or client.dietary_requirements:
+        return False
+    client.dietary_requirements = diet
+    if (client.medical_clearance_status or "").upper() == "CLEARED" and allergy_level(diet):
+        client.medical_clearance_status = "PENDING_REVIEW"
+    return True
+
+
+def _link_travelers(db: Session, client: CRMClient, name: str, email: str) -> None:
+    """Links two guests who travel together, adding the second one when they are new."""
+    if email == client.email:
+        raise HTTPException(status_code=422, detail="The two travelers need different email addresses.")
+    companion = db.query(CRMClient).filter(CRMClient.email == email).first()
+    if not companion:
+        companion = CRMClient(
+            id=str(uuid.uuid4()),
+            crm_contact_id=f"kai_cnt_{secrets.token_hex(6)}",
+            full_name=name,
+            email=email,
+            tags=["KAI_GUEST"],
+            source="ADVISOR_TRIP_BUILDER",
+        )
+        db.add(companion)
+        db.flush()
+    for one, other in ((client, companion), (companion, client)):
+        if one.companion_id and one.companion_id != other.id:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{one.full_name} is already linked to {one.companion_name or 'another guest'}. Clear the companion here, or change it on their profile first.",
+            )
+        one.companion_id, one.companion_name = other.id, other.full_name
+
+
 @router.post("/trips")
 def create_crm_trip_record(
     payload: CRMTripCreateRequest,
@@ -691,11 +752,21 @@ def create_crm_trip_record(
     admin: AdminPrincipal = Depends(get_current_admin),
 ):
     """
-    General-purpose KAI Sanctuary CRM Trip & Proposal builder.
-    Creates a bespoke traveler sub-trip linked to a CRMClient, computes the 30% deposit
-    and 70% balance schedule, seeds default circadian/somatic itinerary blocks if omitted,
-    and updates the client's trip count and pipeline spend.
+    Creates a booking, with its guest and travel companion when they are new. Everything is saved together or not at all.
+    The deposit is 30% unless given; money already received becomes the first ledger entry.
     """
+    if payload.companion_name and not payload.companion_email:
+        raise HTTPException(status_code=422, detail=f"Add {payload.companion_name}'s email, or leave the companion out.")
+    with serialized(db, "crm-ledger"):
+        if payload.reservation_number:
+            for saved_for, title, flight in db.query(CRMTrip.client_name, CRMTrip.title, CRMTrip.smart_flight):
+                on_file = str(flight.get("vax_reservation_number") or "") if isinstance(flight, dict) else ""
+                if payload.reservation_number == on_file or f"(VAX #{payload.reservation_number})" in (title or ""):
+                    raise HTTPException(status_code=409, detail=f"VAX #{payload.reservation_number} is already saved for {saved_for}. Edit that booking instead.")
+        return _create_trip(payload, db, admin)
+
+
+def _create_trip(payload: CRMTripCreateRequest, db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
     payload.operator_name = _operator(admin, payload.operator_name)
     client = None
     if payload.client_id:
@@ -720,6 +791,10 @@ def create_crm_trip_record(
         )
         db.add(client)
         db.flush()
+    if _fill_profile_gaps(client, payload.client_phone, payload.client_diet):
+        _clinical_access(db, admin, client.full_name, "EDIT_CLINICAL_FIELDS", "dietary_requirements")
+    if payload.companion_name:
+        _link_travelers(db, client, payload.companion_name, payload.companion_email)
 
     if payload.deposit_amount is not None and payload.deposit_amount > payload.total_investment + 0.005:
         raise HTTPException(
@@ -788,7 +863,7 @@ def create_crm_trip_record(
         final_balance_status="SCHEDULED",
         currency=payload.currency,
         payment_history=initial_payment_history,
-        smart_flight=payload.smart_flight or {},
+        smart_flight={**(payload.smart_flight or {}), **({"vax_reservation_number": payload.reservation_number} if payload.reservation_number else {})},
         ground_transfer=payload.ground_transfer or {},
         itinerary_blocks=default_blocks,
         activity_timeline=initial_timeline,
@@ -1170,13 +1245,15 @@ def automate_trip_outreach(
         recipient_email=recipient_email,
         content=content,
         status="pending_review",
+        target_entity_type="crm_trips",
+        target_entity_id=trip.id,
     )
     db.add(new_draft)
     _audit(db, admin, "STAGE_TRIP_OUTREACH", "crm_trips", trip.id, {"action_type": action_type})
     db.commit()
     db.refresh(new_draft)
 
-    logger.info(f"Staged native CRM automated outreach action '{action_type}' for {guest_name} [Draft #{new_draft.id}]")
+    logger.info(f"Staged native CRM automated outreach action '{action_type}' [Draft #{new_draft.id}]")
 
     return {
         "success": True,
@@ -1277,13 +1354,15 @@ def update_trip_flight_delay(
         recipient_email=trip.client_email,
         content=content,
         status="pending_review",
+        target_entity_type="crm_trips",
+        target_entity_id=trip.id,
     )
     db.add(draft)
     _audit(db, admin, "RECORD_FLIGHT_DELAY", "crm_trips", trip.id, {"delay_minutes": delay_minutes, "new_eta": new_eta})
     db.commit()
     db.refresh(draft)
 
-    logger.info(f"Recorded flight delay of {delay_minutes}m for {guest_name} [Draft #{draft.id}]")
+    logger.info(f"Recorded flight delay of {delay_minutes}m [Draft #{draft.id}]")
 
     return {
         "success": True,
@@ -1380,6 +1459,8 @@ def upgrade_trip_suite_tier(
             recipient_email=trip.client_email,
             content=content,
             status="pending_review",
+            target_entity_type="crm_trips",
+            target_entity_id=trip.id,
         )
         db.add(draft)
         _audit(db, admin, "UPGRADE_SUITE", "crm_trips", trip.id, {"from": old_tier, "to": clean_tier, "old_total": old_investment, "new_total": rounded_new_total})
@@ -1521,6 +1602,7 @@ def triage_client_clinical_profile(
         status="pending_review",
     )
     db.add(draft)
+    _clinical_access(db, admin, client.full_name, "CLINICAL_TRIAGE", safety_status)
     _audit(db, admin, "CLINICAL_TRIAGE", "crm_clients", client.id, {"safety_status": safety_status, "flags": flagged})
     db.commit()
     db.refresh(draft)
@@ -1556,6 +1638,7 @@ def freeze_trip_medical_emergency(
     - Assembles immediate clinical handover dossier with nearest hospital pre-clearance
     - Stages urgent emergency_medical_liaison ActionDraft for next-of-kin and ER physicians
     """
+    attending_clinician = _operator(admin, attending_clinician)
     with serialized(db, "crm-ledger"):
         trip = load_trip_for_update(db, trip_id)
         if not trip:
@@ -1633,8 +1716,11 @@ def freeze_trip_medical_emergency(
             recipient_email=trip.client_email,
             content=content,
             status="pending_review",
+            target_entity_type="crm_trips",
+            target_entity_id=trip.id,
         )
         db.add(draft)
+        _clinical_access(db, admin, trip.client_name, "MEDICAL_FREEZE", f"Trip {trip.id}")
         _audit(db, admin, "MEDICAL_FREEZE", "crm_trips", trip.id, {"voucher_code": voucher_code, "local_facility": local_facility})
         db.commit()
         db.refresh(draft)
@@ -1670,6 +1756,7 @@ def _release_cohort_place(db: Session, trip: CRMTrip) -> List[str]:
     """
     email = (trip.client_email or "").strip().lower()
     lock_cohort(db, trip.sanctuary_slug)
+    unlink_companion(db, trip)  # whoever shared the room is free to be matched again
     db.flush()
     still_booked = db.query(CRMTrip.id).filter(
         CRMTrip.id != trip.id,
@@ -1788,6 +1875,8 @@ def cancel_trip_with_refund_policy(
             recipient_email=trip.client_email,
             content=content,
             status="pending_review",
+            target_entity_type="crm_trips",
+            target_entity_id=trip.id,
         )
         db.add(draft)
         _audit(db, admin, "CANCEL_TRIP", "crm_trips", trip.id, {"policy_tier": tier_label, "cash_refund": cash_refund, "concierge_credit": credit_amount, "forfeiture": forfeiture, "released_bookings": released_bookings})
@@ -1999,6 +2088,8 @@ def record_trip_split_payment(
             recipient_email=trip.client_email,
             content=content,
             status="pending_review",
+            target_entity_type="crm_trips",
+            target_entity_id=trip.id,
         )
         db.add(draft)
         _audit(db, admin, "RECORD_PAYMENT", "crm_trips", trip.id, {"amount_usd": usd_amount, "currency": norm_currency, "reference": clean_ref, "remaining_balance": remaining_balance})
@@ -2180,6 +2271,8 @@ def handle_aviation_divert(
         recipient_email=trip.client_email,
         content=content,
         status="pending_review",
+        target_entity_type="crm_trips",
+        target_entity_id=trip.id,
     )
     db.add(draft)
     _audit(db, admin, "RECORD_FLIGHT_DIVERSION", "crm_trips", trip.id, {"from": scheduled_airport.upper(), "to": diverted_airport.upper()})
@@ -2430,6 +2523,8 @@ def atomic_reserve_cohort(
             recipient_email=clean_email,
             content=content,
             status="pending_review",
+            target_entity_type="crm_trips",
+            target_entity_id=trip.id,
         )
         db.add(draft)
 
@@ -2549,6 +2644,8 @@ def postpone_cohort_force_majeure(
                 recipient_email=trip.client_email,
                 content=content,
                 status="pending_review",
+                target_entity_type="crm_trips",
+                target_entity_id=trip.id,
             )
             db.add(draft)
             db.flush()
@@ -2633,7 +2730,9 @@ def triage_somatic_pulse_telemetry(
         "dysautonomia", "faint", "syncope", "severe crash", "tachycardia", "nausea"
     ]
     symptom_text = f"{payload.reported_symptoms or ''} {payload.vagal_tone_descriptor or ''} {payload.private_reflection_notes or ''}".lower()
-    has_critical_keyword = any(k in symptom_text for k in critical_keywords)
+    has_critical_keyword = any(
+        not is_denied(symptom_text, m.start(), m.end()) for k in critical_keywords for m in re.finditer(re.escape(k), symptom_text)
+    )
 
     is_acute_dysautonomia = (
         (payload.restorative_sleep_score <= 3 and payload.nervous_system_ease <= 3)
@@ -2771,10 +2870,10 @@ def resequence_cohort_flight_disruptions(
     for item in payload.disruptions:
         clean_email = item.client_email.strip().lower()
         trip = db.query(CRMTrip).filter(
-            CRMTrip.client_email == clean_email,
-            CRMTrip.sanctuary_slug.ilike(f"%{norm_slug}%"),
-            CRMTrip.status.notin_(["CANCELLED", "MEDICAL_FREEZE"]),
-        ).first()
+            func.lower(CRMTrip.client_email) == clean_email,
+            slug_equals(CRMTrip.sanctuary_slug, norm_slug),
+            CRMTrip.status.notin_(INACTIVE_TRIP_STATUSES),
+        ).populate_existing().with_for_update().first()
 
         flight_data = {
             "flight_number": item.flight_number,
@@ -2788,7 +2887,7 @@ def resequence_cohort_flight_disruptions(
         }
 
         if trip:
-            merged_flight = dict(trip.smart_flight or {})
+            merged_flight = dict(trip.smart_flight) if isinstance(trip.smart_flight, dict) else {}
             merged_flight.update(flight_data)
             trip.smart_flight = merged_flight
             updated_trips.append(trip.id)
@@ -2811,7 +2910,14 @@ def resequence_cohort_flight_disruptions(
             })
 
     # Sort active passengers by arrival time
-    active_passengers.sort(key=lambda x: x["arrival_time"])
+    def landing(passenger: Dict[str, Any]) -> Optional[datetime]:
+        """In UTC, so arrivals given in different time zones are put in the order they really land."""
+        try:
+            return as_utc(datetime.fromisoformat(str(passenger["arrival_time"]).replace("Z", "+00:00"))).astimezone(timezone.utc)
+        except ValueError:
+            return None
+
+    active_passengers.sort(key=lambda p: landing(p) or datetime.max.replace(tzinfo=timezone.utc))
 
     # Cluster passengers into vehicles: max window 35 minutes, max 3 per SUV or 6 per Sprinter
     vehicle_clusters = []
@@ -2821,21 +2927,18 @@ def resequence_cohort_flight_disruptions(
     for p in active_passengers:
         if not current_cluster:
             current_cluster.append(p)
-            cluster_ref_time = p["arrival_time"]
+            cluster_ref_time = landing(p)
         else:
-            try:
-                t1 = datetime.fromisoformat(cluster_ref_time.replace("Z", "+00:00"))
-                t2 = datetime.fromisoformat(p["arrival_time"].replace("Z", "+00:00"))
-                diff_mins = abs((t2 - t1).total_seconds()) / 60.0
-            except Exception:
-                diff_mins = 20.0
+            lands = landing(p)
+            # Without a readable time nobody can say the guest lands with the others, so they get their own car.
+            diff_mins = (lands - cluster_ref_time).total_seconds() / 60.0 if lands and cluster_ref_time else None
 
-            if diff_mins <= 35 and len(current_cluster) < 4:
+            if diff_mins is not None and diff_mins <= 35 and len(current_cluster) < 4:
                 current_cluster.append(p)
             else:
                 vehicle_clusters.append(current_cluster)
                 current_cluster = [p]
-                cluster_ref_time = p["arrival_time"]
+                cluster_ref_time = lands
 
     if current_cluster:
         vehicle_clusters.append(current_cluster)
@@ -2943,8 +3046,8 @@ def trigger_allergen_quarantine_protocol(
     payload.operator_name = _operator(admin, payload.operator_name)
     norm_slug = sanctuary_slug.strip().lower()
     trips = db.query(CRMTrip).filter(
-        CRMTrip.sanctuary_slug.ilike(f"%{norm_slug}%"),
-        CRMTrip.status.notin_([*CANCELLED_STATUSES, "MEDICAL_FREEZE", "FORCE_MAJEURE_POSTPONED", "COMPLETED"]),
+        slug_equals(CRMTrip.sanctuary_slug, norm_slug),
+        CRMTrip.status.notin_(INACTIVE_TRIP_STATUSES),
     ).all()
     clients_by_id = _clients_for(db, trips)
 
@@ -3049,9 +3152,7 @@ def process_private_charter_manifest(
     under FAA Part 135 regulations (14h duty cap), registers tarmac FBO frequencies,
     and auto-stages private airfield liaison briefings.
     """
-    trip = db.query(CRMTrip).filter(
-        or_(CRMTrip.id == trip_id, CRMTrip.crm_trip_id == trip_id)
-    ).first()
+    trip = load_trip_for_update(db, trip_id)
     if not trip:
         raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
 
@@ -3079,7 +3180,7 @@ def process_private_charter_manifest(
         "dispatch_approved": weight_balance_cleared and crew_duty_cleared,
         "last_updated": datetime.now(timezone.utc).isoformat(),
     }
-    trip.smart_flight = flight_info
+    trip.smart_flight = {**(trip.smart_flight if isinstance(trip.smart_flight, dict) else {}), **flight_info}
 
     content = (
         f"PRIVATE AVIATION CHARTER BRIEFING & FBO TARMAC MANIFEST\n"
@@ -3101,6 +3202,8 @@ def process_private_charter_manifest(
         recipient_email=trip.client_email,
         content=content,
         status="pending_review",
+        target_entity_type="crm_trips",
+        target_entity_id=trip.id,
     )
     db.add(draft)
     _audit(db, admin, "UPDATE_CHARTER_MANIFEST", "crm_trips", trip.id, {"tail_number": payload.tail_number})
@@ -3147,9 +3250,9 @@ def resolve_room_allocation_conflict(
     payload.operator_name = _operator(admin, payload.operator_name)
     norm_slug = sanctuary_slug.strip().lower()
     trips = db.query(CRMTrip).filter(
-        CRMTrip.sanctuary_slug.ilike(f"%{norm_slug}%"),
+        slug_equals(CRMTrip.sanctuary_slug, norm_slug),
         CRMTrip.room_tier == payload.conflicted_room_tier,
-        CRMTrip.status.notin_(["CANCELLED", "MEDICAL_FREEZE", "CANCELLED_WITH_REFUND", "CANCELLED_FORFEITED"])
+        CRMTrip.status.notin_(INACTIVE_TRIP_STATUSES),
     ).all()
 
     if len(trips) <= 1:
@@ -3197,6 +3300,8 @@ def resolve_room_allocation_conflict(
         recipient_email=secondary_trip.client_email,
         content=content,
         status="pending_review",
+        target_entity_type="crm_trips",
+        target_entity_id=secondary_trip.id,
     )
     db.add(draft)
     _audit(db, admin, "RESOLVE_ROOM_CONFLICT", "crm_trips", secondary_trip.id, {"new_room": payload.upgrade_room_tier, "spa_credit": payload.complimentary_spa_credit})
@@ -3224,6 +3329,31 @@ def resolve_room_allocation_conflict(
 
 # ──── Scenario 28: Microclimate Weather Itinerary Rescheduling Pivot ────
 
+def _moved_indoors(block: Any, indoor_versions: Dict[str, str], first_day: Optional[date], affected_day: Optional[date], event: str) -> Any:
+    """
+    One itinerary entry after a weather change. Only the affected day moves; what the guest was promised (title,
+    description, time) stays readable. When the day cannot be worked out, only known outdoor activities move.
+    """
+    if isinstance(block, str):
+        return indoor_versions.get(block, block)
+    if not isinstance(block, dict):
+        return block
+    activity = block.get("activity") or ""
+    outdoor = activity in indoor_versions or block.get("title") in indoor_versions
+    held_on = parse_date(block.get("date"))
+    if not held_on and first_day and str(block.get("day") or "").isdigit():
+        held_on = first_day + timedelta(days=int(block["day"]) - 1)
+    if held_on and affected_day:
+        if held_on != affected_day:
+            return block
+    elif not outdoor:
+        return block
+    moved = {**block, "location": "Indoor Geodesic Sanctuary Dome", "weather_note": f"Moved indoors: {event}"}
+    if activity:
+        moved["activity"] = indoor_versions.get(activity, activity)
+    return moved
+
+
 class WeatherItineraryPivotRequest(BaseModel):
     weather_event: str = "Tropical Rain Squall & 40kt Coastal Wind Shift"
     precipitation_probability: float = 95.0
@@ -3249,9 +3379,10 @@ def pivot_cohort_weather_itinerary(
     payload.operator_name = _operator(admin, payload.operator_name)
     norm_slug = sanctuary_slug.strip().lower()
     trips = db.query(CRMTrip).filter(
-        CRMTrip.sanctuary_slug.ilike(f"%{norm_slug}%"),
-        CRMTrip.status.in_(["CONFIRMED", "IN_STAY", "DEPOSIT_PAID"])
-    ).all()
+        slug_equals(CRMTrip.sanctuary_slug, norm_slug),
+        CRMTrip.status.notin_([*INACTIVE_TRIP_STATUSES, "INQUIRY", "PROPOSED_ITINERARY"]),
+    ).populate_existing().with_for_update().all()
+    affected_day = parse_date(payload.affected_date)
 
     itinerary_pivot_map = {
         "Sunrise Banderas Bay Beach Pranayama": "Geodesic Sanctuary Dome Breathwork & 432Hz Sound Immersion",
@@ -3262,27 +3393,11 @@ def pivot_cohort_weather_itinerary(
 
     updated_trips_count = 0
     for trip in trips:
-        blocks = list(trip.itinerary_blocks or [])
-        pivoted_blocks = []
-        for b in blocks:
-            activity = b if isinstance(b, str) else b.get("activity", "")
-            pivoted_act = itinerary_pivot_map.get(activity, activity)
-            if isinstance(b, str):
-                pivoted_blocks.append(pivoted_act)
-            else:
-                nb = dict(b)
-                nb["activity"] = pivoted_act
-                nb["location"] = "Indoor Geodesic Sanctuary Dome"
-                pivoted_blocks.append(nb)
-
-        if not pivoted_blocks:
-            pivoted_blocks = [
-                "07:30 AM - Geodesic Sanctuary Dome Breathwork & 432Hz Sound Immersion",
-                "10:30 AM - Indoor Thermal Magnesium Flotation & Infrared Vitality Circuit",
-                "02:00 PM - Pavilion Somatic Psoas Release & Guided Restorative Nidra",
-                "07:00 PM - Candlelit Hacienda Glass Conservatory Dining & Herbal Elixirs",
-            ]
-
+        blocks = trip.itinerary_blocks if isinstance(trip.itinerary_blocks, list) else []
+        first_day = parse_trip_window(trip.dates)[0]
+        pivoted_blocks = [_moved_indoors(b, itinerary_pivot_map, first_day, affected_day, payload.weather_event) for b in blocks]
+        if pivoted_blocks == blocks:
+            continue
         trip.itinerary_blocks = pivoted_blocks
         updated_trips_count += 1
 
@@ -3542,6 +3657,8 @@ def handle_lost_luggage_emergency(
         recipient_email=trip.client_email,
         content=content,
         status="pending_review",
+        target_entity_type="crm_trips",
+        target_entity_id=trip.id,
     )
     db.add(draft)
     _audit(db, admin, "LOST_LUGGAGE", "crm_trips", trip.id, {"flight_number": payload.flight_number})
@@ -3849,6 +3966,8 @@ def settle_multi_guest_split_folio(
                 recipient_email=clean_email,
                 content=content,
                 status="pending_review",
+                target_entity_type="crm_trips",
+                target_entity_id=trip.id,
             )
             db.add(draft)
             db.flush()
@@ -3918,16 +4037,9 @@ def verify_passport_immigration_validity(
         cleaned = (raw_date or "").strip()
         if not cleaned:
             raise HTTPException(status_code=422, detail=f"{label} date is required (YYYY-MM-DD).")
-        try:
-            iso_norm = cleaned.replace("Z", "+00:00")
-            return datetime.fromisoformat(iso_norm).date()
-        except ValueError:
-            pass
-        for fmt in ("%m/%d/%Y", "%Y/%m/%d", "%d-%m-%Y"):
-            try:
-                return datetime.strptime(cleaned, fmt).date()
-            except ValueError:
-                continue
+        parsed = parse_date(cleaned)
+        if parsed:
+            return parsed
         raise HTTPException(
             status_code=422,
             detail=f"Invalid {label} date format '{cleaned}'. Expected YYYY-MM-DD (e.g. 2027-08-15).",
@@ -3939,10 +4051,11 @@ def verify_passport_immigration_validity(
     days_remaining = (expiry_dt - arrival_dt).days
     mandated_threshold_days = 180
 
-    immigration_cleared = days_remaining >= mandated_threshold_days
+    already_expired = expiry_dt < office_today()
+    immigration_cleared = days_remaining >= mandated_threshold_days and not already_expired
 
     if not immigration_cleared:
-        is_expired = days_remaining < 0
+        is_expired = days_remaining < 0 or already_expired
         alert_status = "PASSPORT_EXPIRED" if is_expired else "CRITICAL_IMMIGRATION_EXPIRATION_RISK"
         action_required = "EXPEDITED_PASSPORT_RENEWAL_MANDATED"
 
@@ -3955,7 +4068,7 @@ def verify_passport_immigration_validity(
             client.tags = tags
 
         validity_summary = (
-            f"EXPIRED ({abs(days_remaining)} days before arrival)"
+            f"EXPIRED ({expiry_dt.isoformat()})"
             if is_expired
             else f"{days_remaining} Days — Minimum Required: 180 Days"
         )
@@ -3979,6 +4092,8 @@ def verify_passport_immigration_validity(
             recipient_email=trip.client_email,
             content=content,
             status="pending_review",
+            target_entity_type="crm_trips",
+            target_entity_id=trip.id,
         )
     else:
         alert_status = "PASSPORT_VALIDITY_CLEARED"
@@ -4002,6 +4117,8 @@ def verify_passport_immigration_validity(
             recipient_email=trip.client_email,
             content=content,
             status="pending_review",
+            target_entity_type="crm_trips",
+            target_entity_id=trip.id,
         )
 
     db.add(draft)
@@ -4063,31 +4180,31 @@ def schedule_bodywork_session(
         return hh * 60 + mm
 
     def _format_hhmm(total_mins: int) -> str:
-        clamped = total_mins % (24 * 60)
-        return f"{clamped // 60:02d}:{clamped % 60:02d}"
+        return f"{total_mins // 60:02d}:{total_mins % 60:02d}"
 
     req_start = _parse_hhmm(payload.requested_time_slot)
     req_end = req_start + payload.duration_minutes
+    if req_end > 24 * 60:
+        raise HTTPException(status_code=422, detail="That session would run past midnight. Choose an earlier time.")
 
     with serialized(db, f"bodywork:{payload.practitioner_name.strip().lower()}"):
-        trip = db.query(CRMTrip).filter(
-            CRMTrip.client_email == clean_email,
-            CRMTrip.sanctuary_slug.ilike(f"%{norm_slug}%"),
-            CRMTrip.status.notin_(["CANCELLED", "MEDICAL_FREEZE"]),
-        ).first()
-
         existing_trips = db.query(CRMTrip).filter(
-            CRMTrip.sanctuary_slug.ilike(f"%{norm_slug}%"),
-            CRMTrip.status.notin_(["CANCELLED", "MEDICAL_FREEZE"]),
-        ).all()
+            slug_equals(CRMTrip.sanctuary_slug, norm_slug),
+            CRMTrip.status.notin_(INACTIVE_TRIP_STATUSES),
+        ).order_by(CRMTrip.id).populate_existing().with_for_update().all()
+        trip = next((t for t in existing_trips if (t.client_email or "").strip().lower() == clean_email), None)
+        if not trip:
+            # The session is kept on the guest's booking. Without one it would be confirmed and then forgotten.
+            db.rollback()
+            raise HTTPException(status_code=404, detail=f"{payload.client_name} has no active booking on this retreat, so the session was not booked.")
 
         occupied_intervals = []
         slot_occupied_by = None
         for t in existing_trips:
-            plan = t.suggested_plan or {}
-            sessions = plan.get("scheduled_bodywork", [])
+            plan = t.suggested_plan if isinstance(t.suggested_plan, dict) else {}
+            sessions = plan.get("scheduled_bodywork") or []
             for s in sessions:
-                if (
+                if isinstance(s, dict) and (
                     (s.get("practitioner") or "").strip().lower() == payload.practitioner_name.strip().lower()
                     and s.get("date") == payload.session_date
                 ):
@@ -4115,14 +4232,18 @@ def schedule_bodywork_session(
                 if not blocking:
                     break
                 candidate_start = blocking[1] + 15
-            adjacent_slot = _format_hhmm(candidate_start)
+            adjacent_slot = _format_hhmm(candidate_start) if candidate_start + payload.duration_minutes <= 24 * 60 else None
+            offer = (
+                f"NEXT FREE TIME THAT DAY: {adjacent_slot} on {payload.session_date}\n"
+                f"Please confirm if {adjacent_slot} aligns with your afternoon rhythm."
+                if adjacent_slot else f"There is no other time left on {payload.session_date}. Would another day suit you?"
+            )
             content = (
                 f"KAI SANCTUARY - BODYWORK SCHEDULE ADJUSTMENT & ADJACENT AVAILABILITY\n"
                 f"Guest: {payload.client_name} | Practitioner: {payload.practitioner_name}\n"
                 f"Service: {payload.practitioner_service}\n"
                 f"Requested Slot: {payload.requested_time_slot} on {payload.session_date} (Currently Reserved)\n\n"
-                f"ADJACENT PRIORITY SLOT RESERVED FOR YOU: {adjacent_slot} on {payload.session_date}\n"
-                f"Please confirm if {adjacent_slot} aligns with your afternoon rhythm."
+                f"{offer}"
             )
 
             draft = ActionDraft(
@@ -4131,6 +4252,8 @@ def schedule_bodywork_session(
                 recipient_email=clean_email,
                 content=content,
                 status="pending_review",
+                target_entity_type="crm_trips",
+                target_entity_id=trip.id,
             )
             db.add(draft)
             _audit(db, admin, "BODYWORK_SLOT_TAKEN", "sanctuary_cohorts", norm_slug, {"client_name": payload.client_name, "offered": adjacent_slot})
@@ -4161,12 +4284,9 @@ def schedule_bodywork_session(
             "booked_at": datetime.now(timezone.utc).isoformat(),
         }
 
-        if trip:
-            plan = dict(trip.suggested_plan or {})
-            existing = list(plan.get("scheduled_bodywork", []))
-            existing.append(session_record)
-            plan["scheduled_bodywork"] = existing
-            trip.suggested_plan = plan
+        plan = dict(trip.suggested_plan) if isinstance(trip.suggested_plan, dict) else {}
+        plan["scheduled_bodywork"] = [*(plan.get("scheduled_bodywork") or []), session_record]
+        trip.suggested_plan = plan
 
         content = (
             f"KAI SANCTUARY - 1:1 MASTER BODYWORK CONFIRMATION\n"
@@ -4185,9 +4305,11 @@ def schedule_bodywork_session(
             recipient_email=clean_email,
             content=content,
             status="pending_review",
+            target_entity_type="crm_trips",
+            target_entity_id=trip.id,
         )
         db.add(draft)
-        _audit(db, admin, "SCHEDULE_BODYWORK", "crm_trips", trip.id if trip else norm_slug, {"client_name": payload.client_name, "date": payload.session_date, "time": payload.requested_time_slot})
+        _audit(db, admin, "SCHEDULE_BODYWORK", "crm_trips", trip.id, {"client_name": payload.client_name, "date": payload.session_date, "time": payload.requested_time_slot})
         db.commit()
         db.refresh(draft)
 

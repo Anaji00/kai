@@ -1,4 +1,6 @@
+import hashlib
 import html
+import json
 import logging
 import uuid
 import requests
@@ -148,7 +150,7 @@ def _send_smtp_email(
                 server.starttls(context=tls_context)
             server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             server.sendmail(sender_address, clean_recipients, msg.as_string())
-        logger.info(f"[SMTP Live] Dispatched email to {clean_recipients} via {settings.SMTP_HOST} (From: {from_header})")
+        logger.info(f"[SMTP Live] Dispatched email to {len(clean_recipients)} recipient(s) via {settings.SMTP_HOST} (From: {from_header})")
         return True
     except Exception as e:
         logger.error(f"[SMTP Error] Failed sending to {clean_recipients} via {settings.SMTP_HOST}: {e}")
@@ -164,6 +166,7 @@ def send_email_with_smtp_fallback(
     display_name: str = "KAI Concierge Desk",
     force_live: bool = False,
     reply_to: Optional[str] = None,
+    idempotency_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Unified outbound email dispatcher with automatic SMTP fallback:
@@ -252,13 +255,18 @@ def send_email_with_smtp_fallback(
             payload["text"] = text_body or ""
 
         def _post_to_resend() -> requests.Response:
+            headers = {
+                "Authorization": f"Bearer {settings.RESEND_API_KEY}",
+                "Content-Type": "application/json",
+            }
+            if idempotency_key:
+                # Resend refuses a key it has seen with other content, so an edited retry needs its own.
+                content = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+                headers["Idempotency-Key"] = f"{idempotency_key}-{content}"
             return requests.post(
                 "https://api.resend.com/emails",
                 json=payload,
-                headers={
-                    "Authorization": f"Bearer {settings.RESEND_API_KEY}",
-                    "Content-Type": "application/json",
-                },
+                headers=headers,
                 timeout=10,
             )
 
@@ -281,6 +289,12 @@ def send_email_with_smtp_fallback(
                     "error": None,
                 }
             resend_error = f"Resend HTTP {resp.status_code}: {resp.text[:200]}"
+            if resp.status_code == 409 and idempotency_key:
+                # The same email is already on its way; SMTP would send a second copy.
+                return {
+                    "delivered": False, "simulated": False, "provider": "resend", "message_id": None,
+                    "fallback_used": False, "error": resend_error,
+                }
             logger.warning(f"[Resend Error] {resend_error}; attempting SMTP fallback if configured.")
         except Exception as exc:
             resend_error = f"Resend exception: {exc}"
@@ -352,8 +366,12 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
     """
     # Keep the raw address for recipient/Reply-To headers; HTML escaping would corrupt e.g. "a&b@x.com".
     raw_guest_email = booking_data.get("email")
+    raw_booking = booking_data  # subjects and the saved draft are plain text, so they use these
     # Guest-supplied text goes into HTML email bodies below, so neutralize markup first.
-    booking_data = {k: html.escape(v, quote=False) if isinstance(v, str) else v for k, v in booking_data.items()}
+    booking_data = {k: html.escape(v, quote=True) if isinstance(v, str) else v for k, v in booking_data.items()}
+    raw_ref, raw_name = raw_booking.get("reference_code", "KAI-XXXXX"), raw_booking.get("full_name") or "Sanctuary Guest"
+    raw_title = retreat_info.get("title") or raw_booking.get("retreat_id") or "Sanctuary Retreat"
+    retreat_info = {k: html.escape(v, quote=True) if isinstance(v, str) else v for k, v in retreat_info.items()}
     ref = booking_data.get("reference_code", "KAI-XXXXX")
     retreat_title = retreat_info.get("title", booking_data.get("retreat_id", "Sanctuary Retreat"))
     retreat_dates = retreat_info.get("dates", "Dates to be confirmed")
@@ -484,7 +502,7 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
     if is_live:
         admin_res = send_email_with_smtp_fallback(
             to_emails=founder_recipients,
-            subject=f"[New KAI Inquiry] {retreat_title} - {guest_name} ({ref})",
+            subject=f"[New KAI Inquiry] {raw_title} - {raw_name} ({raw_ref})",
             html_body=admin_html,
             from_email=from_admin,
             display_name="KAI Sanctuary Reservations",
@@ -496,7 +514,7 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
         if raw_guest_email:
             guest_res = send_email_with_smtp_fallback(
                 to_emails=[raw_guest_email],
-                subject=f"Your KAI Sanctuary Reservation Inquiry for {retreat_title} [Ref: {ref}]",
+                subject=f"Your KAI Sanctuary Reservation Inquiry for {raw_title} [Ref: {raw_ref}]",
                 html_body=guest_html,
                 from_email=from_concierge,
                 display_name="KAI Concierge Desk",
@@ -510,7 +528,7 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
                     mirror_payload = {
                         "from": from_concierge,
                         "to": founder_recipients,
-                        "subject": f"[CUSTOMER CONFIRMATION: {guest_email}] Your KAI Reservation for {retreat_title} [Ref: {ref}]",
+                        "subject": _sanitize_header_value(f"[CUSTOMER CONFIRMATION: {raw_guest_email}] Your KAI Reservation for {raw_title} [Ref: {raw_ref}]"),
                         "html": f'''
                             <div style="background-color: #FFF3CD; border: 1px solid #FFEEBA; color: #856404; padding: 14px 18px; border-radius: 8px; margin-bottom: 24px; font-family: sans-serif; font-size: 13px; line-height: 1.5;">
                                 <strong>Customer Delivery Notice:</strong> In production, sent from the verified domain (<code>kaiwellnessretreats.com</code>), this confirmation is delivered directly to the customer (<code>{guest_email}</code>). In testing sandbox mode, Resend delivers this customer copy here to <code>{founder_recipients[0]}</code> so you can review the exact layout and reference code.
@@ -530,7 +548,7 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
                         timeout=8,
                     )
                     if mirror_res.status_code in (200, 201):
-                        logger.info(f"[Resend Fallback] Delivered customer confirmation preview to {founder_recipients} for {guest_email}")
+                        logger.info("[Resend Fallback] Delivered customer confirmation preview to the founders")
                 except Exception as e:
                     logger.error(f"[Resend Mirror Exception] Error mirroring confirmation to founders: {e}")
     else:
@@ -558,18 +576,18 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
                 else "Simulated / Staged"
             )
             draft_content = (
-                f"Guest Sanctuary Confirmation for {guest_name} [{ref}]\n"
-                f"Sanctuary: {retreat_title}\n"
+                f"Guest Sanctuary Confirmation for {raw_name} [{raw_ref}]\n"
+                f"Sanctuary: {raw_title}\n"
                 f"Dates: {retreat_dates}\n"
                 f"Suite Preference: {room_pref}\n"
                 f"Waiver Verified: {waiver_signed_by} ({waiver_signed_at})\n"
-                f"Recipient: {guest_email}\n"
+                f"Recipient: {raw_guest_email}\n"
                 f"Delivery Status: {delivery_label}\n\n"
                 f"Notice: Kareena and Armaan will personally reach out within 24–48 hours."
             )
             new_draft = ActionDraft(
                 type="guest_email_confirmation",
-                guest_name=guest_name,
+                guest_name=raw_name,
                 recipient_email=raw_guest_email,
                 content=draft_content,
                 status="sent" if success_guest and is_live else "pending_review",
@@ -597,7 +615,7 @@ def send_flight_request_alert(request_data: dict) -> bool:
     raw_guest_email = request_data.get("email")
     raw_guest_name = request_data.get("guest_name") or "Sanctuary Guest"
     raw_dep_airport = request_data.get("departure_airport") or "TBD"
-    safe = {k: html.escape(v, quote=False) if isinstance(v, str) else v for k, v in request_data.items()}
+    safe = {k: html.escape(v, quote=True) if isinstance(v, str) else v for k, v in request_data.items()}
     guest_name = safe.get("guest_name") or "Sanctuary Guest"
     guest_email = safe.get("email")
     dep_airport = safe.get("departure_airport") or "TBD"

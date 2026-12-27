@@ -17,6 +17,9 @@ from backend.models import SanctuaryCohort
 from backend.sidecar.models import CRMClient, CRMTrip
 from backend.sidecar.routers.copilot import get_copilot_crm_snapshot
 from backend.sidecar.services.copilot_toolkit import execute_universal_action
+from backend.services.auth_service import AdminPrincipal
+
+OPERATOR = AdminPrincipal(id="op-test", email="operator@example.com", full_name="Kareena Islam", role="ADMIN")
 
 
 @pytest.fixture()
@@ -113,7 +116,7 @@ def test_upsert_client_recovers_corrupted_tags_alumni_and_sanitizes_xss_email(db
             "tags": ["REPEAT_GUEST"],
             "alumni_cohorts": ["puerto-vallarta-2027"],
         },
-        db=db_session,
+        db=db_session, admin=OPERATOR
     )
     assert res["success"] is True
     db_session.refresh(client)
@@ -155,7 +158,7 @@ def test_toggle_compliance_survives_corrupted_activity_timeline(db_session):
     res = execute_universal_action(
         "toggle_client_compliance",
         {"client_id": client.id, "trip_id": trip.id, "waiver_signed": True},
-        db=db_session,
+        db=db_session, admin=OPERATOR
     )
     assert res["success"] is True
     db_session.refresh(trip)
@@ -182,7 +185,7 @@ def test_create_trip_rejects_invalid_deposit_amount_and_bogus_status(db_session)
         res = execute_universal_action(
             "create_trip",
             {"client_id": client.id, "total_investment": 4800, "deposit_amount": bad_dep},
-            db=db_session,
+            db=db_session, admin=OPERATOR
         )
         assert res["success"] is False, f"create_trip accepted bad deposit_amount={bad_dep!r}: {res}"
         assert "deposit_amount" in (res.get("error") or "").lower()
@@ -190,7 +193,7 @@ def test_create_trip_rejects_invalid_deposit_amount_and_bogus_status(db_session)
     res_status = execute_universal_action(
         "create_trip",
         {"client_id": client.id, "total_investment": 4800, "status": "BOGUS_INVENTED_STATUS"},
-        db=db_session,
+        db=db_session, admin=OPERATOR
     )
     assert res_status["success"] is False, f"create_trip accepted bogus status: {res_status}"
     assert "status" in (res_status.get("error") or "").lower()

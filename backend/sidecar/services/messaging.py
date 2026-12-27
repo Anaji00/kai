@@ -4,6 +4,7 @@ from typing import Optional, Dict, Any, List
 from sqlalchemy.orm import Session
 from backend.sidecar.models import SmsDispatch
 from backend.models import ActionDraft
+from backend.sidecar.services.crm_ledger import take_lock
 from backend.config import settings
 
 logger = logging.getLogger("kai_messaging")
@@ -35,12 +36,14 @@ def stage_operational_alert(
     draft = ActionDraft(
         type="sms_alert",
         guest_name=recipient_name,
-        content=f"Operational SMS Alert staged for {recipient_name} ({recipient_phone}): {message_body}"
+        content=f"Operational SMS Alert staged for {recipient_name} ({recipient_phone}): {message_body}",
+        target_entity_type="sms_dispatches",
+        target_entity_id=sms.id,
     )
     db.add(draft)
     db.commit()
 
-    logger.info(f"Staged operational alert ping for {recipient_name} ({recipient_phone}): '{message_body[:60]}...'")
+    logger.info("Staged an operational alert")
     return sms
 
 
@@ -94,13 +97,16 @@ def stage_campaign_broadcast(
             status="PENDING_APPROVAL"
         )
         db.add(sms)
+        db.flush()
         staged_dispatches.append(sms)
 
         # Push auto task to Action Drafts review queue
         draft = ActionDraft(
             type="campaign_broadcast",
             guest_name=c["name"],
-            content=f"Campaign broadcast ({target_segment}) staged for {c['name']} ({c['phone']}): {personalized_body}"
+            content=f"Campaign broadcast ({target_segment}) staged for {c['name']} ({c['phone']}): {personalized_body}",
+            target_entity_type="sms_dispatches",
+            target_entity_id=sms.id,
         )
         db.add(draft)
 
@@ -115,13 +121,16 @@ def stage_campaign_broadcast(
 def authorize_and_dispatch_sms(
     db: Session,
     sms_id: str,
-    operator_name: str = "Kareena Islam"
+    operator_name: str = "Kareena Islam",
+    body: Optional[str] = None,
+    draft: Optional[ActionDraft] = None,
 ) -> Dict[str, Any]:
     """
-    Explicit 1-click human operator authorization to send SMS.
-    Uses Twilio if configured, or simulated carrier dispatch if keys not set.
+    Sends one staged text after a person approved it. `body` is the text as they edited it.
+    Raises when Twilio refuses it, and says so plainly when Twilio is not set up.
     """
-    sms = db.query(SmsDispatch).filter(SmsDispatch.id == sms_id).first()
+    take_lock(db, f"sms:{sms_id}")
+    sms = db.query(SmsDispatch).filter(SmsDispatch.id == sms_id).populate_existing().with_for_update().first()
     if not sms:
         raise ValueError(f"SMS dispatch record {sms_id} not found")
 
@@ -130,39 +139,45 @@ def authorize_and_dispatch_sms(
             "success": True,
             "message": "SMS was already dispatched previously.",
             "sms_id": sms.id,
+            "live_dispatched": False,
+            "provider_message_id": None,
             "dispatched_at": sms.dispatched_at.isoformat() if sms.dispatched_at else None
         }
 
-    # Execute dispatch
-    dispatched_via = "SIMULATED_CARRIER"
+    if body:
+        sms.message_body = body
+    sid = None
     if settings.TWILIO_ACCOUNT_SID and settings.TWILIO_AUTH_TOKEN:
-        try:
-            from twilio.rest import Client
-            client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
-            message = client.messages.create(
-                to=sms.recipient_phone,
-                from_=settings.TWILIO_FROM_PHONE,
-                body=sms.message_body
-            )
-            dispatched_via = f"TWILIO_{message.sid}"
-            logger.info(f"Dispatched SMS via Twilio SID {message.sid} to {sms.recipient_phone}")
-        except Exception as e:
-            logger.error(f"Twilio dispatch error: {e}. Falling back to verified audit dispatch log.")
-            dispatched_via = f"ERROR_FALLBACK_{str(e)[:50]}"
+        from twilio.rest import Client
+        message = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN).messages.create(
+            to=sms.recipient_phone,
+            from_=settings.TWILIO_FROM_PHONE,
+            body=sms.message_body
+        )
+        sid = message.sid
+        logger.info(f"Dispatched SMS via Twilio SID {sid}")
     else:
-        logger.info(f"[SIMULATED SMS DISPATCH] Operator '{operator_name}' dispatched to {sms.recipient_phone}: {sms.message_body}")
+        logger.info(f"[SIMULATED SMS DISPATCH] Operator '{operator_name}' approved SMS {sms.id}")
 
     sms.status = "DISPATCHED"
     sms.authorized_by = operator_name
     sms.dispatched_at = datetime.now(timezone.utc)
-    db.commit()
+    if draft is not None:
+        draft.provider_message_id = sid
+    db.commit()  # at once: a text that has left cannot be taken back by a later rollback
     db.refresh(sms)
 
     return {
         "success": True,
-        "message": f"Message dispatched successfully to {sms.recipient_phone} via {dispatched_via}.",
+        "message": (
+            f"Message dispatched successfully to {sms.recipient_phone}."
+            if sid
+            else f"Approved, but no text was sent to {sms.recipient_phone}: Twilio is not set up"
+        ),
         "sms_id": sms.id,
         "recipient": sms.recipient_name or sms.recipient_phone,
+        "live_dispatched": bool(sid),
+        "provider_message_id": sid,
         "dispatched_at": sms.dispatched_at.isoformat(),
         "authorized_by": operator_name
     }

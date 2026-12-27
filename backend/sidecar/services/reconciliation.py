@@ -6,9 +6,12 @@ from sqlalchemy.orm import Session
 from rapidfuzz import fuzz
 from backend.sidecar.models import StagedVoucherDiff, StagingIntake, CRMTrip
 from backend.models import ActionDraft
+from backend.sidecar.services.cohort_capacity import DEFAULT_CAPACITY, find_cohort, holds_place
+from backend.sidecar.services.crm_ledger import slug_equals
 
 logger = logging.getLogger("kai_reconciliation")
 
+UNASSIGNED = "Unassigned"
 _HONORIFIC_RE = re.compile(r"\b(mr|mrs|ms|miss|dr|prof|sir|madam)\.?\b", re.IGNORECASE)
 
 
@@ -143,45 +146,38 @@ def audit_manifest_diff(
     document_name: str = "operator_manifest.csv"
 ) -> StagedVoucherDiff:
     """
-    Reconciles external ground operator guest lists against KAI's Sanctuary CRM staging records.
-    Uses RapidFuzz for name matching and Polars for manifest validation.
-    Strictly audits KAI's 12–14 guest maximum capacity constraint!
+    Compares a hotel's or operator's guest list with the retreat's bookings. The bookings in the CRM decide who is
+    coming; an intake counts only while its guest has no booking yet. The retreat's own capacity is the limit.
     """
     logger.info(f"Auditing manifest diff for sanctuary '{sanctuary_slug}' with {len(external_guest_records)} external records")
 
-    # Fetch staged or synced intakes PLUS active native CRMTrip records (deduped by email)
-    db_intakes = db.query(StagingIntake).filter(
-        StagingIntake.sanctuary_slug == sanctuary_slug,
-        StagingIntake.status.in_(["PENDING_APPROVAL", "APPROVED", "CONFIRMED_IN_CRM"])
-    ).all()
-
+    trips = db.query(CRMTrip).filter(slug_equals(CRMTrip.sanctuary_slug, sanctuary_slug)).order_by(CRMTrip.created_at).all()
     crm_records = [
         {
-            "id": i.id,
-            "client_name": i.client_name,
-            "email": (i.email or "").strip().lower(),
-            "room_tier": i.room_tier or "Private Villa Sanctuary",
-            "source_ref": i.source_ref or ""
-        }
-        for i in db_intakes
-    ]
-    seen_emails = {r["email"] for r in crm_records if r["email"]}
-    active_trips = db.query(CRMTrip).filter(
-        CRMTrip.sanctuary_slug == sanctuary_slug,
-        CRMTrip.status.notin_(["CANCELLED", "MEDICAL_FREEZE", "CANCELLED_WITH_REFUND", "CANCELLED_FORFEITED", "WAITLIST", "WAITLIST_PRIORITY"]),
-    ).all()
-    for t in active_trips:
-        e_norm = (t.client_email or "").strip().lower()
-        if e_norm and e_norm in seen_emails:
-            continue
-        if e_norm:
-            seen_emails.add(e_norm)
-        crm_records.append({
             "id": t.id,
             "client_name": t.client_name,
-            "email": e_norm,
-            "room_tier": t.room_tier or "Private Villa Sanctuary",
+            "room_tier": (t.room_tier or "").strip() or UNASSIGNED,
             "source_ref": t.crm_trip_id or "",
+        }
+        for t in trips if holds_place(t.status)
+    ]
+    # A cancelled booking also speaks for its guest: their old intake must not bring them back.
+    booked_refs = {t.crm_trip_id for t in trips}
+    booked_emails = {(t.client_email or "").strip().lower() for t in trips}
+    for i in db.query(StagingIntake).filter(
+        slug_equals(StagingIntake.sanctuary_slug, sanctuary_slug),
+        StagingIntake.status.in_(["PENDING_APPROVAL", "APPROVED", "CONFIRMED_IN_CRM"]),
+    ):
+        email = (i.email or "").strip().lower()
+        if i.crm_trip_id in booked_refs or email in booked_emails:
+            continue
+        if email:
+            booked_emails.add(email)
+        crm_records.append({
+            "id": i.id,
+            "client_name": i.client_name,
+            "room_tier": (i.room_tier or "").strip() or UNASSIGNED,
+            "source_ref": i.source_ref or "",
         })
 
     discrepancies: List[Dict[str, Any]] = []
@@ -195,11 +191,11 @@ def audit_manifest_diff(
         if isinstance(g, dict) and _normalize_manifest_name(_ext_name(g))
     ]
 
-    # Polars manifest validation
     ext_count = len(valid_ext_records)
     crm_count = len(crm_records)
     confirmed_crm_count = crm_count
-    cohort_cap = 14
+    cohort = find_cohort(db, sanctuary_slug)
+    cohort_cap = int((cohort.capacity_limit if cohort else None) or DEFAULT_CAPACITY)
 
     # Capacity Check
     over_capacity = "YES" if ext_count > cohort_cap or confirmed_crm_count > cohort_cap else "NO"
@@ -210,46 +206,55 @@ def audit_manifest_diff(
             "message": f"Sanctuary cohort limit of {cohort_cap} exceeded. External manifest contains {ext_count} guests (Sanctuary CRM staging: {confirmed_crm_count})."
         })
 
-    # Bidirectional RapidFuzz Name Matching (External -> CRM AND CRM -> External)
-    matched_crm_ids = set()
-    for ext_guest in valid_ext_records:
-        ext_name_raw = str(_ext_name(ext_guest) or "").strip()
-        ext_name_norm = _normalize_manifest_name(ext_name_raw)
-        ext_room = str(ext_guest.get("room") or ext_guest.get("room_tier") or "Unassigned").strip() or "Unassigned"
+    # The closest names are paired first, and each booking is used once, so two guests who share a name need two bookings.
+    ext_names = [str(_ext_name(g) or "").strip() for g in valid_ext_records]
+    crm_names = [_normalize_manifest_name(c["client_name"]) for c in crm_records]
+    scores = [
+        (fuzz.token_sort_ratio(_normalize_manifest_name(ext), crm), i, j)
+        for i, ext in enumerate(ext_names) for j, crm in enumerate(crm_names) if crm
+    ]
+    match_for: Dict[int, int] = {}
+    for score, i, j in sorted(scores, key=lambda item: (-item[0], item[1], item[2])):
+        if score >= 80 and i not in match_for and j not in match_for.values():
+            match_for[i] = j
+    matched_crm_ids = {crm_records[j]["id"] for j in match_for.values()}
 
-        best_score = 0
-        best_match = None
-
-        for crm_guest in crm_records:
-            crm_name_norm = _normalize_manifest_name(crm_guest.get("client_name"))
-            if not crm_name_norm:
-                continue
-            score = fuzz.token_sort_ratio(ext_name_norm, crm_name_norm)
-            if score > best_score:
-                best_score = score
-                best_match = crm_guest
-
-        if best_score >= 80 and best_match:
-            matched_crm_ids.add(best_match["id"])
-            # Check room tier alignment
-            crm_room = str(best_match.get("room_tier") or "")
-            if ext_room != "Unassigned" and ext_room.lower() not in crm_room.lower():
-                discrepancies.append({
-                    "type": "ROOM_TIER_MISMATCH",
-                    "severity": "MEDIUM",
-                    "external_name": ext_name_raw,
-                    "matched_crm_name": best_match["client_name"],
-                    "external_room": ext_room,
-                    "crm_room": best_match["room_tier"],
-                    "message": f"Room discrepancy for {ext_name_raw}: External listed as '{ext_room}', Sanctuary CRM as '{best_match['room_tier']}'."
-                })
-        else:
+    for i, ext_guest in enumerate(valid_ext_records):
+        ext_room = str(ext_guest.get("room") or ext_guest.get("room_tier") or "").strip() or UNASSIGNED
+        if i not in match_for:
+            best = max((score for score, row, _ in scores if row == i), default=0)
             discrepancies.append({
                 "type": "UNREGISTERED_MANIFEST_GUEST",
                 "severity": "HIGH",
-                "external_name": ext_name_raw,
+                "external_name": ext_names[i],
                 "external_room": ext_room,
-                "message": f"Guest '{ext_name_raw}' appears on external ground manifest but does not match any Sanctuary CRM cohort record (best score: {best_score}%)."
+                "message": f"Guest '{ext_names[i]}' is on the operator's list but matches no remaining booking for this retreat (closest name: {round(best)}% alike)."
+            })
+            continue
+        booking = crm_records[match_for[i]]
+        crm_room = booking["room_tier"]
+        if UNASSIGNED.lower() in (ext_room.lower(), crm_room.lower()):
+            missing_at = " and ".join(
+                where for where, room in (("the operator's list", ext_room), ("the CRM", crm_room)) if room.lower() == UNASSIGNED.lower()
+            )
+            discrepancies.append({
+                "type": "ROOM_NOT_ASSIGNED",
+                "severity": "MEDIUM",
+                "external_name": ext_names[i],
+                "matched_crm_name": booking["client_name"],
+                "external_room": ext_room,
+                "crm_room": crm_room,
+                "message": f"{ext_names[i]} has no room on {missing_at}."
+            })
+        elif ext_room.lower() not in crm_room.lower():
+            discrepancies.append({
+                "type": "ROOM_TIER_MISMATCH",
+                "severity": "MEDIUM",
+                "external_name": ext_names[i],
+                "matched_crm_name": booking["client_name"],
+                "external_room": ext_room,
+                "crm_room": crm_room,
+                "message": f"Room discrepancy for {ext_names[i]}: External listed as '{ext_room}', Sanctuary CRM as '{crm_room}'."
             })
 
     # Reverse audit: Flag active CRM guests MISSING from the external hotel/ground-operator manifest!
@@ -281,10 +286,13 @@ def audit_manifest_diff(
         status="PENDING_APPROVAL"
     )
     db.add(diff_record)
+    db.flush()
 
     # Stage ActionDraft if discrepancies or over-capacity conditions exist
     if discrepancies or over_capacity == "YES":
         disc_summary = "\n".join([f"• [{d.get('severity', 'WARN')}] {d.get('message', '')}" for d in discrepancies[:3]])
+        if len(discrepancies) > 3:
+            disc_summary += f"\n... and {len(discrepancies) - 3} more. Open Guest List & Room Check to see them all."
         draft = ActionDraft(
             type="manifest_discrepancy",
             guest_name=f"{sanctuary_slug.title()} Ground Manifest",
@@ -295,7 +303,9 @@ def audit_manifest_diff(
                 f"Issues Flagged:\n{disc_summary}\n\n"
                 f"Approving this draft acknowledges and resolves the discrepancy in the audit log."
             ),
-            status="pending_review"
+            status="pending_review",
+            target_entity_type="staged_voucher_diffs",
+            target_entity_id=str(diff_record.id),
         )
         db.add(draft)
 

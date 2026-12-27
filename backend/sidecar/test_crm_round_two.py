@@ -266,6 +266,8 @@ def test_letters_are_not_sent_to_made_up_addresses(admin_client, monkeypatch):
 
 def test_a_second_click_does_not_stage_a_second_reminder(admin_client):
     trip, other = make_trip(admin_client), make_trip(admin_client)
+    for booking in (trip, other):
+        admin_client.patch(f"{CRM}/trips/{booking['id']}/itinerary", json={"status": "CONFIRMED"})
     url = f"{CRM}/cohorts/{trip['sanctuary_slug']}/chaser-batch"
     assert admin_client.post(url, json={"milestone": "T-30"}).json()["staged_count"] == 1
     again = admin_client.post(url, json={"milestone": "T-30"}).json()

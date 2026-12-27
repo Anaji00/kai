@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef, useDeferredValue } from "react";
+import { downloadCsv } from "@/lib/csv";
 import {
   Plus,
   Download,
@@ -26,7 +27,8 @@ import {
   CRMClientItem,
   CRMTripItem,
   CRMCohortItem,
-  executeCopilotCrmAction,
+  correctCrmTripPaidTotal,
+  deleteCrmTrip,
   automateCrmTripOutreach,
   createCrmTrip,
   updateCrmClient,
@@ -215,29 +217,6 @@ function EditableCell({
       className={className}
     />
   );
-}
-
-function escapeCsvCell(raw: unknown): string {
-  const str = String(raw ?? "").replace(/\r?\n/g, " ").trim();
-  // Prevent spreadsheet formula injection (=, +, -, @) while keeping negative numbers safe
-  const safeStr = /^[=+\-@]/.test(str) && !/^-\d+(\.\d+)?$/.test(str) ? `'${str}` : str;
-  return `"${safeStr.replace(/"/g, '""')}"`;
-}
-
-function downloadCsvRows(filename: string, headers: string[], rowsData: unknown[][]) {
-  const csvContent = [
-    headers.map(escapeCsvCell).join(","),
-    ...rowsData.map((row) => row.map(escapeCsvCell).join(",")),
-  ].join("\n");
-  const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.setAttribute("href", url);
-  link.setAttribute("download", filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
 }
 
 export default function AttendeeSpreadsheetTab({
@@ -504,13 +483,8 @@ export default function AttendeeSpreadsheetTab({
     if (!window.confirm(`Record a signed waiver for ${names}?\n\nOnly do this if you have each signed copy.`)) return;
     setBulkBusy(true);
     await runSave(async () => {
-      const res = await executeCopilotCrmAction({
-        form_type: "batch_crm_update",
-        action_type: "batch_crm_update",
-        fields: { batch_operation: "mark waivers signed", trip_ids: unsigned.map((r) => r.tripId!) },
-      });
-      if (!res.success) throw new Error(res.summary || "The waivers were not recorded.");
-      return `Recorded signed waivers for ${unsigned.length} guest(s).`;
+      const res = await executeBulkTripAction({ trip_ids: unsigned.map((r) => r.tripId!), action: "sign_waivers" });
+      return `Recorded signed waivers for ${res.affected_count} guest(s).`;
     });
     setBulkBusy(false);
   };
@@ -536,7 +510,7 @@ export default function AttendeeSpreadsheetTab({
   };
 
   const exportCsv = (targetRows: AttendeeRow[], label: string) => {
-    downloadCsvRows(
+    downloadCsv(
       `KAI_${label}_${officeToday()}.csv`,
       [
         "Guest Name",
@@ -696,15 +670,9 @@ export default function AttendeeSpreadsheetTab({
     ) {
       return;
     }
-    void saveRow(row, { amountPaid: paid, balanceDue: Math.max(0, row.totalPrice - paid) }, async () => {
-      const res = await executeCopilotCrmAction({
-        form_type: "crm_mutation",
-        action_type: "update_crm_record",
-        target_id: row.crmTripId || row.id,
-        fields: { amount_paid: paid },
-      });
-      if (!res.success) throw new Error(res.summary || "The amount was not saved.");
-    });
+    void saveRow(row, { amountPaid: paid, balanceDue: Math.max(0, row.totalPrice - paid) }, () =>
+      correctCrmTripPaidTotal(row.id, paid, row.amountPaid)
+    );
   };
 
   const quickCohort = cohorts.find((c) => c.slug === quickSanctuary) || cohorts[0];
@@ -746,28 +714,15 @@ export default function AttendeeSpreadsheetTab({
     setAddingGuest(false);
   };
 
-  // Delete row from UI and Backend CRM (respects Financial Audit Guard for paid bookings)
   const handleDeleteRow = async (row: AttendeeRow) => {
-    if (!confirm(`Remove ${row.name}'s booking from the CRM?`)) return;
+    if (!row.tripId) return;
+    if (!confirm(`Delete ${row.name}'s booking? Their guest profile is kept.`)) return;
     setSaveState("saving");
     try {
-      const res = await executeCopilotCrmAction({
-        form_type: "crm_mutation",
-        action_type: "delete_crm_record",
-        target_id: row.crmTripId || row.tripId,
-        fields: {
-          client_name: row.name,
-          target_id: row.crmTripId || row.tripId,
-        },
-      });
-      if (res && res.success === false) {
-        setSaveState("error");
-        setSaveMessage(res.summary || `Cannot delete ${row.name}'s paid booking. Use Cancel instead.`);
-        return;
-      }
+      await deleteCrmTrip(row.tripId);
       setRows((prev) => prev.filter((r) => r.id !== row.id));
       setSaveState("saved");
-      setSaveMessage(`Removed ${row.name}`);
+      setSaveMessage(`Deleted ${row.name}'s booking`);
       onRefreshData?.();
     } catch (err) {
       console.error("Failed to delete CRM trip:", err);
@@ -1344,7 +1299,7 @@ export default function AttendeeSpreadsheetTab({
                       window.dispatchEvent(new Event("drafts-updated"));
                       return (
                         `${staged} ${chaserMilestone} reminder(s) ready for review` +
-                        (waiting ? `, ${waiting} already waiting there` : "") +
+                        (waiting ? `, ${waiting} already have this reminder` : "") +
                         (ready ? `, ${ready} guest(s) need nothing` : "")
                       );
                     });

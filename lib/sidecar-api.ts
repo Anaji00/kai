@@ -420,9 +420,7 @@ export async function dispatchSms(
   operatorName: string = "Kareena Islam"
 ): Promise<{ success: boolean; message: string; sms_id: string; dispatched_at: string }> {
   const res = await authFetch(`${getBaseUrl()}/messaging/${smsId}/dispatch`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ operator_name: operatorName })
+    method: "POST"
   });
   if (!res.ok) throw new Error("Failed to dispatch SMS");
   return await res.json();
@@ -476,7 +474,7 @@ export async function runManifestDiff(
       diff_document_name: diffDocumentName
     })
   });
-  if (!res.ok) throw new Error("Failed to run manifest diff audit");
+  if (!res.ok) throw new Error(`The lists were not compared (${res.status}). Try again.`);
   return await res.json();
 }
 
@@ -496,13 +494,10 @@ export async function fetchManifestDiffs(sanctuarySlug?: string, status?: string
 }
 
 export async function resolveManifestDiff(
-  diffId: string,
-  operatorName: string = "Kareena Islam"
+  diffId: string
 ): Promise<{ success: boolean; message: string; diff_id: string; status: string }> {
   const res = await authFetch(`${getBaseUrl()}/reconciliation/diffs/${diffId}/resolve`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ operator_name: operatorName })
+    method: "POST"
   });
   if (!res.ok) throw new Error("Failed to resolve manifest diff");
   return await res.json();
@@ -849,324 +844,6 @@ export interface CopilotStreamCallbacks {
   onError?: (err: Error) => void;
 }
 
-export type SmartPasteExtractionResult = SmartPasteExtractedData;
-
-// Never silently fake CRM persistence in localStorage; surface clear errors if backend is unreachable.
-
-export interface SmartPasteExtractedData {
-  guest_name: string;
-  companion_name?: string;
-  email: string;
-  phone: string;
-  vax_reservation_number?: string;
-  dates?: string;
-  sanctuary_slug: string;
-  room_tier: string;
-  airline: string;
-  flight_number: string;
-  origin_airport: string;
-  arrival_airport: string;
-  dietary_requirements: string;
-  total_investment: number;
-  deposit_paid: number;
-  balance_due: number;
-  status: string;
-  summary_note: string;
-}
-
-function normalizeExtractedPersonName(raw: string): string {
-  const trimmed = raw.trim().replace(/\s+/g, " ");
-  // Handle GDS / airline slash format: "VANCE/CAMILA MRS" -> "Camila Vance"
-  const slashMatch = trimmed.match(/^([A-Za-z'-]+)\/([A-Za-z'-]+)(?:\s+(?:MR|MRS|MS|DR|MISS))?$/i);
-  if (slashMatch) {
-    const first = slashMatch[2];
-    const last = slashMatch[1];
-    return `${first} ${last}`
-      .toLowerCase()
-      .replace(/(?:^|[\s'-])([a-z])/g, (m) => m.toUpperCase());
-  }
-  const clean = trimmed.replace(/\b(?:mr|mrs|ms|miss|dr)\.?\s+/gi, "");
-  return clean
-    .toLowerCase()
-    .replace(/(?:^|[\s'-])([a-z])/g, (m) => m.toUpperCase());
-}
-
-const NAME_STOPWORDS = new Set([
-  "the",
-  "folio",
-  "split",
-  "with",
-  "and",
-  "for",
-  "from",
-  "booking",
-  "reservation",
-  "guest",
-  "client",
-  "traveler",
-  "passenger",
-  "roommate",
-  "companion",
-  "united",
-  "delta",
-  "american",
-  "jetblue",
-  "penthouse",
-  "cliffside",
-  "oceanfront",
-  "villa",
-  "suite",
-  "nosara",
-  "vallarta",
-  "riviera",
-  "amalfi",
-  "bali",
-]);
-
-function isValidPersonNameCandidate(candidate: string): boolean {
-  const tokens = candidate.trim().split(/\s+/);
-  if (tokens.length === 0 || tokens.length > 4) return false;
-  if (tokens.every((t) => NAME_STOPWORDS.has(t.toLowerCase()))) return false;
-  if (NAME_STOPWORDS.has(tokens[0].toLowerCase())) return false;
-  return tokens.some((t) => /^[A-Za-zÀ-ÖØ-öø-ÿ'-]{2,}$/.test(t));
-}
-
-/**
- * Reads booking details out of pasted text. A detail the text does not state comes back empty (or 0),
- * so staff fill it in: a plausible stand-in would be saved to a real guest's booking.
- */
-export function parseSmartPasteText(
-  rawText: string,
-  defaultSanctuary: string = ""
-): SmartPasteExtractedData {
-  const cleaned = (rawText || "").trim();
-  const lower = cleaned.toLowerCase();
-
-  // Extract email
-  const emailMatch = cleaned.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
-  const extractedEmail = emailMatch ? emailMatch[1].toLowerCase() : "";
-
-  // Extract phone (require separators or '+' so bare 10-digit confirmation numbers don't collide)
-  const phoneMatch =
-    cleaned.match(/(\+\d{1,3}[\s.-]?\(?\d{2,4}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4})/) ||
-    cleaned.match(/(?<![\d-])((?:1[-. ])?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4})\b/);
-  const extractedPhone = phoneMatch ? phoneMatch[1].trim() : "";
-
-  // Extract guest name (handles GDS slash "VANCE/CAMILA", lowercase, apostrophes, hyphens, accents)
-  const gdsSlashMatch = cleaned.match(
-    /(?:Passenger|Traveler|Guest|Name)[:\s]+([A-Za-z'-]+\/[A-Za-z'-]+(?:\s+(?:MR|MRS|MS|DR))?)/i
-  );
-  const namePatterns = [
-    // "Resort Name:" names a place or a supplier, not the guest.
-    /(?<!\b(?:resort|hotel|property|villa|room|suite|package|retreat|tour|supplier|vendor|agent|agency|advisor|airline|company)[ \t]+)(?:Passengers?|Travell?er|Guest|Client|From|Name)[:\s]+([A-Za-zÀ-ÖØ-öø-ÿ'-]+(?:[ \t]+[A-Za-zÀ-ÖØ-öø-ÿ'-]+){1,2})/i,
-    /(?:Hi|Hey|Hello)\s+(?:Kareena|Armaan|KAI|team)[,!\s]+(?:this\s+is|it's|its|I'm|im|i\s+am)\s+([A-Za-zÀ-ÖØ-öø-ÿ'-]+(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ'-]+){0,2})/i,
-    /\b(?:this\s+is|i'm|i\s+am)\s+([A-Za-zÀ-ÖØ-öø-ÿ'-]+\s+[A-Za-zÀ-ÖØ-öø-ÿ'-]+)/i,
-    /\b(?:for|booking)\s+([A-Z][a-zÀ-ÖØ-öø-ÿ'-]+\s+[A-Z][a-zA-ZÀ-ÖØ-öø-ÿ'-]+)/,
-  ];
-  let guestName = "";
-  if (gdsSlashMatch && gdsSlashMatch[1]) {
-    guestName = normalizeExtractedPersonName(gdsSlashMatch[1]);
-  } else {
-    for (const pat of namePatterns) {
-      const m = cleaned.match(pat);
-      if (m && m[1]) {
-        const cleanedCandidate = m[1]
-          .split(/\s+/)
-          .filter((tok) => !NAME_STOPWORDS.has(tok.toLowerCase()))
-          .slice(0, 3)
-          .join(" ");
-        if (isValidPersonNameCandidate(cleanedCandidate)) {
-          guestName = normalizeExtractedPersonName(cleanedCandidate);
-          break;
-        }
-      }
-    }
-  }
-  if (!guestName && extractedEmail) {
-    const prefix = extractedEmail.split("@")[0].replace(/[._-]+/g, " ");
-    guestName = normalizeExtractedPersonName(prefix);
-  }
-
-  // Companion name
-  const compMatch = cleaned.match(
-    /(?:with\s+my\s+(?:husband|wife|partner|sister|brother|friend|roommate|mom|mother|fiance|fiancée)|companion[:\s]+|roommate[:\s]+|and\s+traveler\s+2[:\s]+)\s*([A-Za-zÀ-ÖØ-öø-ÿ'-]+(?:[ \t]+[A-Za-zÀ-ÖØ-öø-ÿ'-]+)?)/i
-  );
-  let companionName: string | undefined;
-  if (compMatch && compMatch[1]) {
-    const compTokens = compMatch[1]
-      .split(/\s+/)
-      .filter((tok) => !NAME_STOPWORDS.has(tok.toLowerCase()))
-      .slice(0, 2)
-      .join(" ");
-    if (isValidPersonNameCandidate(compTokens)) {
-      companionName = normalizeExtractedPersonName(compTokens);
-    }
-  }
-
-  // Sanctuary
-  let sanctuarySlug = defaultSanctuary;
-  if (/riviera|cancun|tulum|el dorado|cun\b/i.test(lower)) sanctuarySlug = "riviera-maya";
-  else if (/nosara|costa rica|liberia|lir\b/i.test(lower)) sanctuarySlug = "nosara";
-  else if (/amalfi|italy|naples|nap\b/i.test(lower)) sanctuarySlug = "amalfi";
-  else if (/bali|ubud|uluwatu|dps\b/i.test(lower)) sanctuarySlug = "bali";
-  else if (/vallarta|marival|punta de mita|pvr\b/i.test(lower)) sanctuarySlug = "puerto-vallarta-2027";
-
-  // Room tier
-  let roomTier = "";
-  if (/penthouse|two-bedroom|2-bedroom/i.test(lower)) roomTier = "Two-Bedroom Oceanfront Penthouse Villa";
-  else if (/cliffside|plunge/i.test(lower)) roomTier = "Private Cliffside Plunge Villa";
-  else if (/shared|pavilion|double/i.test(lower)) roomTier = "Shared Ocean Pavilion";
-  else if (/private villa/i.test(lower)) roomTier = "Private Villa Sanctuary";
-  // A room written after its label is what the supplier booked, so it wins over a keyword elsewhere in the text.
-  const labeledRoom = cleaned.match(/^\s*(?:room(?:\s+(?:type|category))?|suite type|accommodation)\s*:\s*([^\n|;]{3,80})/im);
-  if (labeledRoom) roomTier = labeledRoom[1].trim();
-
-  // Flight & Origin (supports UA, AA, DL, B6, WN, AS, AC, BA, AF, LH, AM)
-  const flightMatches = Array.from(cleaned.matchAll(/\b(UA|AA|DL|B6|WN|AS|AC|BA|AF|LH|AM)[-\s]?(\d{2,4})\b/gi));
-  const flightNumber =
-    flightMatches.length > 0
-      ? flightMatches.map((m) => `${m[1].toUpperCase()}-${m[2]}`).join(" / ")
-      : "";
-  const airlineCode = flightMatches[0]?.[1]?.toUpperCase() || "";
-  const airlineMap: Record<string, string> = {
-    UA: "United Airlines",
-    AA: "American Airlines",
-    DL: "Delta Air Lines",
-    B6: "JetBlue Mint",
-    WN: "Southwest Airlines",
-    AS: "Alaska Airlines",
-    AC: "Air Canada",
-    BA: "British Airways",
-    AF: "Air France",
-    LH: "Lufthansa",
-    AM: "Aeromexico",
-  };
-  const airline = airlineMap[airlineCode] || "";
-
-  const airportMatches = Array.from(
-    cleaned.matchAll(/\b(IAH|ORD|JFK|EWR|LAX|DFW|SFO|MIA|BOS|AUS|ATL|DEN|SEA|YYZ|LHR)\b/gi)
-  );
-  const originAirport = airportMatches[0]?.[1]?.toUpperCase() || "";
-  const arrivalAirport =
-    sanctuarySlug === "riviera-maya"
-      ? "CUN"
-      : sanctuarySlug === "nosara"
-      ? "LIR"
-      : sanctuarySlug === "amalfi"
-      ? "NAP"
-      : sanctuarySlug === "bali"
-      ? "DPS"
-      : sanctuarySlug.startsWith("puerto-vallarta")
-      ? "PVR"
-      : "";
-
-  // Dietary
-  const diets: string[] = [];
-  if (/gluten[-\s]?free|celiac|\bgf\b/i.test(lower)) diets.push("Gluten-Free");
-  if (/dairy[-\s]?free|no dairy|lactose/i.test(lower)) diets.push("Dairy-Free");
-  if (/vegan|plant[-\s]?based|plant[-\s]?forward/i.test(lower)) diets.push("Plant-Forward / Vegan");
-  if (/pescatarian/i.test(lower)) diets.push("Pescatarian");
-  if (/vegetarian/i.test(lower)) diets.push("Vegetarian");
-  if (/nut[-\s]?free|tree[-\s]?nut|peanut|no nuts/i.test(lower)) diets.push("Nut Allergy (Strict)");
-  if (/shellfish|no shrimp/i.test(lower)) diets.push("No Shellfish");
-  if (/halal/i.test(lower)) diets.push("Halal");
-  if (/kosher/i.test(lower)) diets.push("Kosher");
-  const dietaryRequirements = diets.join(", ");
-
-  // Money amounts: extract explicitly labeled Total, Deposit, and Balance Due first
-  // so VAX confirmations listing all three never confuse Balance Due for Deposit Paid.
-  const extractLabeledUsd = (pat: RegExp): number | null => {
-    const m = cleaned.match(pat);
-    if (!m || !m[1]) return null;
-    const v = parseFloat(m[1].replace(/,/g, ""));
-    return Number.isFinite(v) && v >= 0 ? v : null;
-  };
-  const labeledTotal =
-    extractLabeledUsd(/(?:package\s+total|total\s+(?:package|investment|price|cost|amount)|grand\s+total)[\s:$USD]*\$?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i) ??
-    extractLabeledUsd(/^\s*total\s*:?\s*(?:usd\s*)?\$?\s*([0-9,]+(?:\.[0-9]{1,2})?)/im) ??
-    extractLabeledUsd(/\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:usd\s+)?(?:total|package)/i);
-  const labeledDeposit =
-    extractLabeledUsd(/(?:deposit\s+(?:paid|received)|amount\s+paid|paid\s+to\s+date)[\s:$USD]*\$?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i) ??
-    extractLabeledUsd(/\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:usd\s+)?(?:deposit\s+|dep\s+)?(?:paid|received)\b/i);
-  const labeledBalance =
-    extractLabeledUsd(/(?:balance\s+due|remaining\s+balance|final\s+balance)[\s:$USD]*\$?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
-
-  const parsedAmounts: number[] = [];
-  for (const m of cleaned.matchAll(/\$\s*([0-9,]+(?:\.[0-9]{1,2})?)\s*(k)?\b/gi)) {
-    const base = parseFloat(m[1].replace(/,/g, ""));
-    const val = m[2] ? Math.round(base * 1000 * 100) / 100 : base;
-    if (val >= 250) parsedAmounts.push(val);
-  }
-  for (const m of cleaned.matchAll(/\b([0-9]+(?:\.[0-9]{1,2})?)\s*k\s*(?:usd|total|deposit|paid)\b/gi)) {
-    const val = Math.round(parseFloat(m[1]) * 1000 * 100) / 100;
-    if (val >= 250 && !parsedAmounts.includes(val)) parsedAmounts.push(val);
-  }
-  for (const m of cleaned.matchAll(/\b(?:usd\s*([0-9,]{3,8}(?:\.[0-9]{1,2})?)|([0-9,]{4,8}(?:\.[0-9]{1,2})?)\s*usd)\b/gi)) {
-    const rawNum = m[1] || m[2];
-    const val = parseFloat(rawNum.replace(/,/g, ""));
-    if (val >= 250 && val !== 2026 && val !== 2027 && !parsedAmounts.includes(val)) {
-      parsedAmounts.push(val);
-    }
-  }
-
-  // Only amounts the text states. A deposit that is due, or an unlabeled second amount, is not money received.
-  let totalInvestment = 0;
-  if (labeledTotal !== null && labeledTotal >= 250) {
-    totalInvestment = labeledTotal;
-  } else if (labeledDeposit === null && labeledBalance === null && !/\bdeposit\b/i.test(lower) && parsedAmounts.length === 1) {
-    totalInvestment = parsedAmounts[0];
-  }
-  let depositPaid = 0;
-  if (labeledDeposit !== null) {
-    depositPaid = totalInvestment > 0 ? Math.min(totalInvestment, labeledDeposit) : labeledDeposit;
-  } else if (labeledBalance !== null && labeledBalance <= totalInvestment) {
-    depositPaid = Math.round((totalInvestment - labeledBalance) * 100) / 100;
-  }
-  // "Not paid in full" and "must be paid in full by May" both use the words without the money.
-  const saysPaidInFull = [...lower.replace(/\u2019/g, "'").matchAll(/paid in full|100%\s*paid|zero balance/g)].some(
-    (m) => !/(?:\b(?:not|never|be|until|till|unless|once|when|if|after|must|yet)|n't)\b[^.\n;]{0,25}$/.test(m.input.slice(0, m.index))
-  );
-  if (totalInvestment > 0 && saysPaidInFull) {
-    depositPaid = totalInvestment;
-  }
-  const balanceDue = Math.max(0, Math.round((totalInvestment - depositPaid) * 100) / 100);
-
-  const explicitVaxMatch = cleaned.match(
-    /\b(?:vax|reservation|confirmation|booking)(?:[ \t]+(?:reservation|confirmation|number|no\.?|id))*[\s\-#:]*(\d{8})\b/i
-  );
-  const datesMatch =
-    cleaned.match(/(\d{4}-\d{2}-\d{2}\s*(?:to|–|—|-)\s*\d{4}-\d{2}-\d{2})/i) ||
-    cleaned.match(/^\s*(?:travel\s+)?dates?\s*:\s*([^\n|;]*\d{4})/im);
-
-  const summary = [
-    guestName || "Unnamed guest",
-    [airline, flightNumber].filter(Boolean).join(" "),
-    roomTier,
-    dietaryRequirements,
-  ].filter(Boolean);
-
-  return {
-    guest_name: guestName,
-    companion_name: companionName,
-    email: extractedEmail,
-    phone: extractedPhone,
-    vax_reservation_number: explicitVaxMatch?.[1],
-    dates: datesMatch?.[1].trim(),
-    sanctuary_slug: sanctuarySlug,
-    room_tier: roomTier,
-    airline,
-    flight_number: flightNumber,
-    origin_airport: originAirport,
-    arrival_airport: arrivalAirport,
-    dietary_requirements: dietaryRequirements,
-    total_investment: totalInvestment,
-    deposit_paid: depositPaid,
-    balance_due: balanceDue,
-    status: depositPaid <= 0 ? "PROPOSED_ITINERARY" : totalInvestment > 0 && balanceDue === 0 ? "CONFIRMED" : "DEPOSIT_PAID",
-    summary_note: `Read from the pasted text: ${summary.join(" · ")}`,
-  };
-}
-
 export async function chatWithCopilot(
   message: string,
   mode: string = "wellness_safety",
@@ -1427,139 +1104,19 @@ export async function fetchLaymanToolGuide(): Promise<{
 export interface IntegrationProvider {
   id: string;
   name: string;
-  category: string;
-  status: "HEALTHY" | "DEGRADED" | "STANDBY";
-  webhook_url: string;
-  active_events: string[];
   description: string;
-  icon: string;
+  webhook_url: string;
+  /** False while the server has no secret for it: every message is refused. */
+  enabled: boolean;
+  /** False when messages are handled without a copy being kept, so the last one is not known. */
+  records_messages: boolean;
+  last_event_at: string | null;
 }
 
-export interface WebhookEventLog {
-  id: string;
-  provider: string;
-  event_type: string;
-  status: "PROCESSED" | "VERIFIED" | "FAILED" | "STAGED";
-  payload: Record<string, unknown>;
-  error_message?: string;
-  processed_at: string;
-}
-
-export async function fetchIntegrationProviders(): Promise<{
-  providers: IntegrationProvider[];
-  total_active: number;
-}> {
-  try {
-    const res = await authFetch(`${getBaseUrl()}/webhooks/providers`);
-    if (!res.ok) throw new Error("Failed to fetch provider telemetry");
-    return await res.json();
-  } catch (err) {
-    console.warn("Using fallback integration providers:", err);
-    return {
-      providers: [
-        
-        {
-          id: "expedia_pms",
-          name: "Expedia EPS / Hotel PMS",
-          category: "Luxury Hospitality Connector",
-          status: "HEALTHY",
-          webhook_url: "/api/v1/sidecar/webhooks/hospitality",
-          active_events: ["booking.confirmed", "rate.updated", "inventory.allocated"],
-          description: "Provides curated pre/post-retreat luxury hotel inventory near sanctuary gateway airports (SJO, LIR, NAP, DPS, CUN).",
-          icon: "Building"
-        },
-        {
-          id: "cirium_flights",
-          name: "Grand Travel Flight Desk (Cirium)",
-          category: "Smart Flights & Flight Tracker",
-          status: "HEALTHY",
-          webhook_url: "/api/v1/sidecar/webhooks/flight-desk",
-          active_events: ["flight.status_update", "gate.assigned", "flight.landed"],
-          description: "Real-time gate and schedule telemetry for transcontinental flights, alerting private tarmac chauffeurs immediately.",
-          icon: "Plane"
-        },
-        {
-          id: "whatsapp_cloud",
-          name: "Meta WhatsApp Cloud API",
-          category: "Mobile Operator Dispatch",
-          status: "HEALTHY",
-          webhook_url: "/api/v1/sidecar/whatsapp/webhook",
-          active_events: ["messages.received", "button.clicked", "message.delivered"],
-          description: "Sends interactive 1-tap proposal cards to Kareena's phone and parses natural language mobile replies.",
-          icon: "MessageSquare"
-        },
-        {
-          id: "resend_email",
-          name: "Resend Transactional Email",
-          category: "Clinical Concierge Email",
-          status: "HEALTHY",
-          webhook_url: "/api/v1/sidecar/email-in/ingest",
-          active_events: ["email.received", "email.delivered", "email.opened"],
-          description: "Secure inbound concierge email triage and nurse-guided response drafting.",
-          icon: "Mail"
-        }
-      ],
-      total_active: 4
-    };
-  }
-}
-
-export async function fetchWebhookEventLogs(
-  provider?: string,
-  limit: number = 25
-): Promise<WebhookEventLog[]> {
-  try {
-    const params = new URLSearchParams({ limit: String(limit) });
-    if (provider && provider !== "ALL") params.append("provider", provider);
-
-    const res = await sidecarFetch(`/webhooks/events?${params.toString()}`, { cache: "no-store" });
-    if (!res.ok) throw new Error("Failed to fetch webhook logs");
-    return await res.json();
-  } catch (err) {
-    console.warn("Using fallback webhook logs:", err);
-    return [
-      
-      {
-        id: "log_expedia_01",
-        provider: "expedia_pms",
-        event_type: "booking.confirmed",
-        status: "PROCESSED",
-        payload: { hotel: "Finca Rosa Blanca Coffee Plantation", gateway: "SJO", nights: 1 },
-        processed_at: new Date(Date.now() - 3600000).toISOString()
-      },
-      {
-        id: "log_cirium_01",
-        provider: "cirium_flights",
-        event_type: "flight.status_update",
-        status: "PROCESSED",
-        payload: { flight: "DL 1928", route: "MIA -> LIR", status: "ON_TIME", eta: "13:45 UTC" },
-        processed_at: new Date(Date.now() - 7200000).toISOString()
-      }
-    ];
-  }
-}
-
-export async function simulateWebhookEvent(
-  provider: string,
-  eventType: string,
-  payload?: Record<string, unknown>
-): Promise<{ success: boolean; log_id: string; message: string }> {
-  try {
-    const res = await sidecarFetch("/webhooks/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider, event_type: eventType, payload })
-    });
-    if (!res.ok) throw new Error("Failed to simulate webhook event");
-    return await res.json();
-  } catch (err) {
-    console.warn("Using fallback simulated webhook:", err);
-    return {
-      success: true,
-      log_id: `wh_sim_${Date.now()}`,
-      message: `Simulated ${eventType} from ${provider} recorded.`
-    };
-  }
+export async function fetchIntegrationProviders(): Promise<IntegrationProvider[]> {
+  const res = await authFetch(`${getBaseUrl()}/webhooks/providers`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Could not load the connected services (${res.status}).`);
+  return (await res.json()).providers;
 }
 
 // -----------------------------------------------------------------------------
@@ -2465,7 +2022,7 @@ export interface UploadedDocument {
   extracted_summary: string;
   clinical_notes_found: string[];
   travel_details_found: string[];
-  safety_clearance_status: "CLEARED" | "ATTENTION_NEEDED";
+  safety_clearance_status: "CLEARED" | "ATTENTION_NEEDED" | "PENDING_RN_REVIEW";
   created_at: string;
 }
 
@@ -2692,10 +2249,13 @@ export interface ApiActionDraft {
   target_entity_id?: string;
   target_entity_version_hash?: string;
   staged_patch_json?: string;
+  /** Why the last try to send it failed; set while status is "dispatch_failed". */
+  dispatch_error?: string | null;
 }
 
 export interface DraftStats {
   total_pending: number;
+  total_failed?: number;
   total_approved: number;
   total_discarded: number;
   total_all: number;
@@ -2817,6 +2377,8 @@ export async function batchApproveDraftsAction(
 ): Promise<{
   status: string;
   approved_count: number;
+  failed_count: number;
+  failures?: Array<{ guest_name?: string }>;
   operator_name: string;
   results: Array<{ draft_id: number; type: string; guest_name: string; dispatch_result?: Record<string, unknown> }>;
   safety_notice?: string;
@@ -3264,7 +2826,13 @@ export interface CRMTripCreatePayload {
   client_id?: string;
   client_name?: string;
   client_email?: string;
+  /** Phone and diet fill gaps in the guest's profile. They never replace what is on file. */
   client_phone?: string;
+  client_diet?: string;
+  companion_name?: string;
+  companion_email?: string;
+  /** VAX number. The server refuses a second booking with the same one. */
+  reservation_number?: string;
   sanctuary_slug: string;
   title?: string;
   dates: string;
@@ -4838,9 +4406,30 @@ export async function applyTaskTemplate(
   return await res.json();
 }
 
+async function changeTrip<T>(path: string, method: "POST" | "DELETE", body?: unknown): Promise<T> {
+  const res = await sidecarFetch(`/crm/trips/${path}`, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Nothing was saved (${res.status}). Try again.`);
+  return data;
+}
+
+/** `expectedPaid` is the total on screen. The server refuses when someone recorded a payment in the meantime. */
+export const correctCrmTripPaidTotal = (tripId: string, amountPaid: number, expectedPaid: number) =>
+  changeTrip<{ success: boolean }>(`${encodeURIComponent(tripId)}/paid-total`, "POST", { amount_paid: amountPaid, expected_paid: expectedPaid });
+
+export const splitCrmTrip = (tripId: string, split: { companion_name: string; companion_email: string; expected_total: number }) =>
+  changeTrip<{ success: boolean; summary: string }>(`${encodeURIComponent(tripId)}/split`, "POST", split);
+
+/** Refused for a booking with money on it. The guest's profile is kept. */
+export const deleteCrmTrip = (tripId: string) => changeTrip<{ success: boolean }>(encodeURIComponent(tripId), "DELETE");
+
 export async function executeBulkTripAction(payload: {
   trip_ids: string[];
-  action: "assign_host" | "update_status" | "stage_broadcast";
+  action: "assign_host" | "update_status" | "sign_waivers" | "stage_broadcast";
   value?: string;
   message?: string;
 }): Promise<{

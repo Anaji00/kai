@@ -13,7 +13,7 @@ def generate_flight_chauffeur_draft(db: Session, guest_name: str, flight_details
     )
     db.add(draft)
     db.commit()
-    logger.info(f"Generated flight draft for {guest_name}")
+    logger.info("Generated flight draft")
 
 def generate_whatsapp_concierge_draft(db: Session, guest_name: str, intention: str):
     content = f"Hi {guest_name},\n\nWe saw your intention for the retreat was '{intention}'. The Founder has prepared a specific 432Hz track for you tonight to help with this. Also, your Grand Travel private chauffeur has confirmed your private pickup for tomorrow morning's excursion. Let us know how you sleep!"
@@ -24,7 +24,7 @@ def generate_whatsapp_concierge_draft(db: Session, guest_name: str, intention: s
     )
     db.add(draft)
     db.commit()
-    logger.info(f"Generated whatsapp draft for {guest_name}")
+    logger.info("Generated whatsapp draft")
 
 def generate_packing_dossier_draft(db: Session, guest_name: str, location: str):
     content = f"Pre-Arrival Packing Concierge for {guest_name}\nDestination: {location}\n\n- Passport (Required for your Grand Travel international flights)\n- Organic linen layers (evenings can be cool)\n- 2 bathing suits (for hydrotherapy)\n- The acoustic earplugs we recommended during intake have already been placed in your suite.\n\nYour lie-flat seating and VIP tarmac transfers are fully confirmed."
@@ -35,7 +35,7 @@ def generate_packing_dossier_draft(db: Session, guest_name: str, location: str):
     )
     db.add(draft)
     db.commit()
-    logger.info(f"Generated packing draft for {guest_name}")
+    logger.info("Generated packing draft")
 
 def generate_post_retreat_integration_draft(db: Session, guest_name: str):
     content = f"Dear {guest_name},\n\nIt has been two weeks since you returned from the sanctuary. As part of your integration protocol, we recommend scheduling your follow-up telehealth session with Kareena.\n\nAdditionally, our Grand Travel desk has noted your interest in future wellness journeys, and we have placed a complimentary hold on priority business class routing for our upcoming 2027 escapes.\n\nBooking Link: [Calendar Link]\n\nWarmly,\nKAI Concierge"
@@ -46,7 +46,7 @@ def generate_post_retreat_integration_draft(db: Session, guest_name: str):
     )
     db.add(draft)
     db.commit()
-    logger.info(f"Generated post-retreat draft for {guest_name}")
+    logger.info("Generated post-retreat draft")
 
 
 def simulate_flight_status_check(db: Session, flight_number: str = "AF 066", guest_name: str = "Elena Rostova", delay_minutes: int = 45):
@@ -69,7 +69,7 @@ def simulate_flight_status_check(db: Session, flight_number: str = "AF 066", gue
     db.add(draft)
     db.commit()
     db.refresh(draft)
-    logger.info(f"Staged flight_delay_chauffeur_update draft {draft.id} for {guest_name} ({flight_number})")
+    logger.info(f"Staged flight_delay_chauffeur_update draft {draft.id} ({flight_number})")
     return draft
 
 
@@ -108,7 +108,7 @@ def generate_guest_companion_invitation_draft(
     db.add(draft)
     db.commit()
     db.refresh(draft)
-    logger.info(f"Staged guest_companion_invitation draft {draft.id} for {guest_name}")
+    logger.info(f"Staged guest_companion_invitation draft {draft.id}")
     return draft
 
 
@@ -144,7 +144,7 @@ def generate_guest_flight_update_draft(
     db.add(draft)
     db.commit()
     db.refresh(draft)
-    logger.info(f"Staged flight update draft {draft.id} for guest {guest_name}")
+    logger.info(f"Staged flight update draft {draft.id}")
     return draft
 
 
@@ -177,6 +177,6 @@ def generate_culinary_refinement_draft(
     db.add(draft)
     db.commit()
     db.refresh(draft)
-    logger.info(f"Staged culinary refinement draft {draft.id} for guest {guest_name}")
+    logger.info(f"Staged culinary refinement draft {draft.id}")
     return draft
 

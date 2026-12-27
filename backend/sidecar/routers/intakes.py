@@ -34,7 +34,7 @@ from backend.sidecar.services.crm_ledger import serialized, slug_equals
 from backend.sidecar.services.voice_transcriber import extract_entities_from_transcript
 from backend.sidecar.services.llm_service import transcribe_audio, LLMServiceError
 from backend.dependencies.auth import get_current_admin
-from backend.services.auth_service import AdminPrincipal, record_audit
+from backend.services.auth_service import AdminPrincipal, record_audit, record_clinical_access
 
 router = APIRouter(prefix="/intakes", tags=["KAI Sanctuary CRM: Guest Inquiries & Guides"])
 
@@ -82,6 +82,7 @@ def create_staged_intake(
     from backend.sidecar.services.clinical_governance_engine import (
         attach_clinical_evaluation,
         HITLDraftConcurrencyGuard,
+        intake_snapshot,
     )
 
     thesis = generate_pre_call_thesis(
@@ -111,16 +112,8 @@ def create_staged_intake(
     db.refresh(intake)
 
     # Compute entity version hash for Cryptographic OCC
-    intake_snapshot = {
-        "id": str(intake.id),
-        "client_name": intake.client_name,
-        "email": intake.email,
-        "phone": intake.phone,
-        "sanctuary_slug": intake.sanctuary_slug,
-        "room_tier": intake.room_tier,
-        "status": intake.status,
-    }
-    intake_occ_hash = HITLDraftConcurrencyGuard.compute_entity_hash(intake_snapshot)
+    snapshot = intake_snapshot(intake)
+    intake_occ_hash = HITLDraftConcurrencyGuard.compute_entity_hash(snapshot)
 
     # Push auto task to Action Drafts review queue with OCC hash
     from backend.models import ActionDraft
@@ -132,7 +125,7 @@ def create_staged_intake(
         target_entity_type="staging_intakes",
         target_entity_id=str(intake.id),
         target_entity_version_hash=intake_occ_hash,
-        staged_patch_json=json.dumps({"base": intake_snapshot}, default=str),
+        staged_patch_json=json.dumps({"base": snapshot}, default=str),
     )
     db.add(draft)
     db.commit()
@@ -512,6 +505,7 @@ def update_staged_intake(
     if payload.clinical_profile is not None or payload.wellness_profile is not None:
         screen_intake(intake)
     # Field names only: the audit trail must not hold health details.
+    record_clinical_access(db, operator, intake.client_name, "EDIT_INTAKE", None, str(intake.id))
     record_audit(db, operator, "intake.updated", "staging_intake", intake.id, {
         "fields": sorted(payload.model_dump(exclude_none=True)),
     }, commit=False)
@@ -676,6 +670,7 @@ def override_clinical_hold(
         "deterministic_hash": evaluation.get("deterministic_hash"),
     }
     intake.consultation_thesis = thesis
+    record_clinical_access(db, operator, intake.client_name, "CLEAR_CLINICAL_HOLD", None, str(intake.id))
     record_audit(db, operator, "clinical_hold.override", "staging_intake", intake.id, {
         "reason": payload.reason,
         "blocked_modalities": evaluation.get("blocked_modalities", []),

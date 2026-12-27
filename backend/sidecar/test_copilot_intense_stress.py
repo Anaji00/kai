@@ -47,6 +47,8 @@ from backend.sidecar.services.copilot_toolkit import (
 )
 from backend.sidecar.services.llm_service import LLMServiceError
 
+OPERATOR = AdminPrincipal(id="op-test", email="operator@example.com", full_name="Kareena Islam", role="ADMIN")
+
 
 @pytest.fixture()
 def copilot_env():
@@ -298,7 +300,7 @@ def test_fuzzy_resolution_typos_email_phone_vax_and_5way_disambiguation(copilot_
         db.add(cl)
     db.commit()
 
-    ambig = plan_universal_actions("Mark Elena's waiver signed", db=db)
+    ambig = plan_universal_actions("Mark Elena's waiver signed", db=db, admin=OPERATOR)
     assert ambig is not None
     assert "disambiguation" in ambig
     assert len(ambig["disambiguation"]["options"]) == 5
@@ -306,7 +308,7 @@ def test_fuzzy_resolution_typos_email_phone_vax_and_5way_disambiguation(copilot_
     assert db.query(CRMClient).filter(CRMClient.full_name.like("Elena %"), CRMClient.waiver_status == "SIGNED").count() == 0
 
     # 6. Non-existent guest -> no crash
-    missing = plan_universal_actions("Mark Zorgblatt Nonexistent waiver signed", db=db)
+    missing = plan_universal_actions("Mark Zorgblatt Nonexistent waiver signed", db=db, admin=OPERATOR)
     if missing is not None:
         assert missing.get("executed") is False
 
@@ -324,7 +326,7 @@ def test_multistep_chaining_and_strict_3tier_safety(copilot_env, monkeypatch):
         "Mark Serena Vance's waiver signed, mark her medical cleared, assign Armaan as her host, and add a task to call her next Friday",
         db=db,
         auto_run_low_risk=True,
-        today=date(2027, 1, 4),
+        today=date(2027, 1, 4), admin=OPERATOR
     )
     assert plan is not None
     assert plan["executed"] is False
@@ -335,7 +337,7 @@ def test_multistep_chaining_and_strict_3tier_safety(copilot_env, monkeypatch):
         "Log note for Serena Vance: prefers sparkling mineral water and add a task to send welcome basket tomorrow",
         db=db,
         auto_run_low_risk=True,
-        today=date(2027, 1, 4),
+        today=date(2027, 1, 4), admin=OPERATOR
     )
     assert low_plan is not None
     assert low_plan["executed"] is True
@@ -369,7 +371,7 @@ def test_multistep_chaining_and_strict_3tier_safety(copilot_env, monkeypatch):
          patch("smtplib.SMTP") as mock_smtp:
         tier_c = plan_universal_actions(
             "Email Serena Vance reminding her to bring linen attire for Punta de Mita",
-            db=db,
+            db=db, admin=OPERATOR
         )
         assert tier_c is not None
         assert tier_c["safety_tier"] == "tier_c"

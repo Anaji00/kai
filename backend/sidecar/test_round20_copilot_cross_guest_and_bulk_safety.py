@@ -29,6 +29,9 @@ from backend.database import Base
 from backend.models import ActionDraft, SanctuaryCohort
 from backend.sidecar.models import CRMAdvisorTask, CRMClient, CRMTrip
 from backend.sidecar.services.copilot_toolkit import execute_universal_action
+from backend.services.auth_service import AdminPrincipal
+
+OPERATOR = AdminPrincipal(id="op-test", email="operator@example.com", full_name="Kareena Islam", role="ADMIN")
 
 
 @pytest.fixture
@@ -145,7 +148,7 @@ def test_update_task_for_guest_with_no_tasks_never_mutates_another_guests_task(r
     res = execute_universal_action(
         "update_advisor_task",
         {"client_id": elena.id, "client_name": elena.full_name, "status": "DONE"},
-        db=db,
+        db=db, admin=OPERATOR
     )
     assert res["success"] is False, f"Cross-guest wrong-task mutation! Got: {res}"
 
@@ -165,7 +168,7 @@ def test_bulk_broadcast_excludes_cancelled_and_medical_freeze_guests(r20_db):
             "sanctuary_slug": "puerto-vallarta-2027",
             "message": "Pack a light linen wrap for sunset sound baths!",
         },
-        db=db,
+        db=db, admin=OPERATOR
     )
     assert res["success"] is True
     drafts = db.query(ActionDraft).filter(ActionDraft.type == "bulk_cohort_update").all()
@@ -187,7 +190,7 @@ def test_upsert_commission_rejects_negative_nan_and_non_numeric_expected_amount(
                 "supplier_name": "Funjet Vacations",
                 "expected_commission": bad_exp,
             },
-            db=db,
+            db=db, admin=OPERATOR
         )
         assert res["success"] is False, f"Expected failure for expected_commission={bad_exp!r}, got {res}"
 
@@ -198,7 +201,7 @@ def test_create_task_normalizes_garbage_priority(r20_db):
     res = execute_universal_action(
         "create_advisor_task",
         {"client_id": elena.id, "title": "Check flight", "priority": "SUPER_BOGUS_99"},
-        db=db,
+        db=db, admin=OPERATOR
     )
     assert res["success"] is True
     assert res["changes"]["priority"] in ("HIGH", "NORMAL", "LOW")

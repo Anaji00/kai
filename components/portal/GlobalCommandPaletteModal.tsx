@@ -29,8 +29,13 @@ import {
   Command,
   CornerDownLeft,
 } from "lucide-react";
-import { AttendeeRow } from "@/components/portal/crm/AttendeeSpreadsheetTab";
+import { downloadCsv } from "@/lib/csv";
+import { flightLabel, isCancelledTrip, officeToday, realEmail, tripStatusLabel } from "@/lib/crm-display";
 import { fetchDraftStats, fetchCrmClients, fetchCrmTrips, CRMClientItem, CRMTripItem } from "@/lib/sidecar-api";
+
+/** Nothing is due while a trip is cancelled, on medical hold or postponed. */
+const owes = (status: string) =>
+  !isCancelledTrip(status) && !["MEDICAL_FREEZE", "FORCE_MAJEURE_POSTPONED"].includes((status || "").toUpperCase());
 
 interface GlobalCommandPaletteModalProps {
   isOpen: boolean;
@@ -68,7 +73,6 @@ export default function GlobalCommandPaletteModal({
   const [pendingDraftsCount, setPendingDraftsCount] = useState<number>(0);
   const [liveClients, setLiveClients] = useState<CRMClientItem[]>([]);
   const [liveTrips, setLiveTrips] = useState<CRMTripItem[]>([]);
-  const [cachedAttendees, setCachedAttendees] = useState<AttendeeRow[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -213,9 +217,9 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "screen-webhooks",
-        title: "Service Connections & Webhooks",
-        subtitle: "Status of external integrations: Grand Travel, Expedia, WhatsApp & CRM",
-        href: "/portal/webhooks",
+        title: "Connected Services",
+        subtitle: "Which outside services can send messages to KAI, and when they last did",
+        href: "/portal/staff#connections",
         icon: Globe2,
         badge: "Integrations",
         keywords: ["webhooks", "integrations", "connections", "services", "api", "health"],
@@ -279,9 +283,6 @@ export default function GlobalCommandPaletteModal({
       });
     });
 
-    const combinedGuests = cachedAttendees;
-    void combinedGuests;
-
     // 3. Quick Actions
     const quickActions: Array<{
       id: string;
@@ -312,9 +313,6 @@ export default function GlobalCommandPaletteModal({
           "reservation",
           "package",
           "import",
-          "84920174",
-          "84920319",
-          "84920911",
         ],
         action: () => {
           onClose();
@@ -354,45 +352,39 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "action-export-csv",
-        title: "Export Attendee Spreadsheet to CSV",
-        subtitle: "Instantly download live guest roster with room assignments, pricing & flights",
+        title: "Export All Bookings to CSV",
+        subtitle: "Download every booking with its room, price, payments and flight",
         icon: Download,
         badge: "Download",
         badgeColor: "bg-emerald-600 text-white",
         keywords: ["export", "csv", "excel", "download", "roster", "spreadsheet"],
         action: () => {
           onClose();
-          // Dispatch export event if on spreadsheet tab, or trigger download from cached rows
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(new CustomEvent("kai:spreadsheet:export-csv"));
-            // Fallback direct export if not on spreadsheet tab
-            try {
-              const cached = localStorage.getItem("kai_attendee_board_rows_v2");
-              const rowsToExport = cached ? JSON.parse(cached) : combinedGuests;
-              const headers = ["Guest Name", "Email", "Phone", "Sanctuary", "Room", "Booking Status", "Total ($)", "Paid ($)", "Balance ($)", "Flight Details"];
-              const csvLines = rowsToExport.map((r: any) => [
-                `"${r.name}"`,
-                `"${r.email}"`,
-                `"${r.phone || ""}"`,
-                `"${r.sanctuaryName || ""}"`,
-                `"${r.roomNumber || r.roomTier || ""}"`,
-                `"${r.bookingStatus || ""}"`,
-                r.totalPrice || 0,
-                r.amountPaid || 0,
-                r.balanceDue || 0,
-                `"${r.flightDetails || ""}"`,
-              ].join(","));
-              const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...csvLines].join("\n");
-              const link = document.createElement("a");
-              link.href = encodeURI(csvContent);
-              link.download = `KAI_Sanctuary_Attendees_${new Date().toISOString().slice(0, 10)}.csv`;
-              document.body.appendChild(link);
-              link.click();
-              document.body.removeChild(link);
-            } catch (err) {
-              console.error("Export fallback failed:", err);
-            }
-          }
+          fetchCrmTrips()
+            .then((trips) =>
+              downloadCsv(
+                `KAI_bookings_${officeToday()}.csv`,
+                ["Guest Name", "Email", "Phone", "Retreat", "Dates", "Room", "Booking Status", "Total ($)", "Paid ($)", "Balance ($)", "Flight"],
+                trips.map((t) => {
+                  const total = Number(t.total_investment || 0);
+                  const paid = Number(t.paid_amount || 0);
+                  return [
+                    t.client_name,
+                    realEmail(t.client_email),
+                    t.client_phone,
+                    t.title,
+                    t.dates,
+                    t.assigned_room_number || t.room_tier,
+                    tripStatusLabel(t.status),
+                    total,
+                    paid,
+                    owes(t.status) ? Math.max(0, Math.round((total - paid) * 100) / 100) : 0,
+                    flightLabel(t),
+                  ];
+                })
+              )
+            )
+            .catch(() => window.alert("The bookings could not be loaded, so nothing was downloaded. Try again."));
         },
       },
       {
@@ -562,7 +554,7 @@ export default function GlobalCommandPaletteModal({
     });
 
     return items;
-  }, [pendingDraftsCount, cachedAttendees, onClose, router, onOpenVoiceMemo, onOpenFormsHub, onOpenCopilot]);
+  }, [pendingDraftsCount, liveClients, liveTrips, onClose, router, onOpenVoiceMemo, onOpenFormsHub, onOpenCopilot]);
 
   // Filter items by category and fuzzy query
   const filteredItems = useMemo(() => {

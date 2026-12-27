@@ -386,7 +386,7 @@ def test_webhook_integrations_and_telemetry():
     res_providers = client.get("/api/v1/sidecar/webhooks/providers")
     assert res_providers.status_code == 200
     prov_data = res_providers.json()
-    assert prov_data["total_active"] == len(prov_data["providers"])
+    assert prov_data["total_active"] == sum(p["enabled"] for p in prov_data["providers"])
     provider_ids = {p["id"] for p in prov_data["providers"]}
     assert ("cirium_flights" in provider_ids or "crm_vault" in provider_ids)
     assert "expedia_pms" in provider_ids
