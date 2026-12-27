@@ -189,7 +189,7 @@ def parse_document_content(
     if flight_matches:
         travel_details.append(f"Detected flight itinerary: {', '.join(flight_matches)}")
 
-    airport_matches = re.findall(r"\b(PVR|SJD|LIR|SJO|NAP|FCO|DPS|CUN|MBJ|PUJ)\b", text_content)
+    airport_matches = re.findall(r"\b(PVR|CZM|SJD|LIR|SJO|NAP|FCO|DPS|CUN|MBJ|PUJ)\b", text_content)
     if airport_matches:
         travel_details.append(f"Arrival airport detected: {', '.join(set(airport_matches))}")
 

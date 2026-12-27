@@ -1,6 +1,6 @@
 import re
 import logging
-from typing import Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 from datetime import datetime, timezone
 
 from backend.sidecar.services.llm_service import query_llm_chat, LLMServiceError
@@ -9,6 +9,7 @@ from backend.config import settings
 logger = logging.getLogger("kai_voice_transcriber")
 
 SANCTUARY_KEYWORDS = {
+    "cozumel-2027": ["cozumel", "dreams cape", "czm", "el cielo"],
     "puerto-vallarta-2027": ["puerto vallarta", "vallarta", "marival", "harmony", "armony", "banderas", "pvr", "punta de mita"],
     "nosara": ["nosara", "costa rica", "nicoya", "guanacaste", "canopy", "lir"],
     "amalfi": ["amalfi", "positano", "naples", "italy", "capri", "mediterranean", "nap"],
@@ -22,6 +23,24 @@ ROOM_TIER_KEYWORDS = {
     "Shared Ocean Pavilion": ["shared", "pavilion", "shared ocean", "twin"],
     "Private Villa Sanctuary": ["private villa", "villa", "ocean villa", "master villa", "private canopy"]
 }
+
+COZUMEL = "cozumel-2027"
+NO_ROOM_YET = "Room not chosen yet"
+
+
+def _mentions(text: str, words: List[str]) -> bool:
+    """Whole words only, so that a guest who likes to nap is not sent to Naples (NAP)."""
+    return any(re.search(rf"\b{re.escape(word)}\b", text) for word in words)
+
+
+def _cozumel_room(text: str) -> str:
+    """Cozumel has two rooms. Nothing is picked for a guest who did not say which one they want."""
+    if _mentions(text, ["shared", "sharing", "double", "twin", "roommate"]):
+        return "Ocean View Double Suite"
+    if _mentions(text, ["private", "single", "own room"]):
+        return "Ocean View Single Suite"
+    return NO_ROOM_YET
+
 
 CONTRAINDICATION_TRIGGERS = [
     "epilepsy", "seizure", "pregnant", "pregnancy", "trimester",
@@ -112,19 +131,19 @@ def extract_entities_from_transcript(transcript: Optional[str]) -> Dict[str, Any
     # 3. Sanctuary Selection
     sanctuary_slug = "puerto-vallarta-2027"
     for slug, kws in SANCTUARY_KEYWORDS.items():
-        if any(kw in text_lower for kw in kws):
+        if _mentions(text_lower, kws):
             sanctuary_slug = slug
             break
 
     # 4. Room Tier Selection
     room_tier = "Private Villa Sanctuary"
     for tier, kws in ROOM_TIER_KEYWORDS.items():
-        if any(kw in text_lower for kw in kws):
+        if _mentions(text_lower, kws):
             room_tier = tier
             break
 
     # 5. Flight & Air Desk Info
-    departure_airport = "MIA"
+    departure_airport = ""
     airport_match = re.search(r'\b(?:from|out of|airport|flying from)\s+([A-Z]{3})\b', text, re.IGNORECASE)
     if airport_match:
         departure_airport = airport_match.group(1).upper()
@@ -191,7 +210,7 @@ def extract_entities_from_transcript(transcript: Optional[str]) -> Dict[str, Any
 Extract the GUEST details (the guest being consulted, NOT the founder Kareena Islam). Return ONLY a JSON object with:
 {{
   "guest_name": "string or null",
-  "sanctuary_slug": "puerto-vallarta-2027 | nosara | amalfi | bali | riviera-maya or null",
+  "sanctuary_slug": "cozumel-2027 | puerto-vallarta-2027 | nosara | amalfi | bali | riviera-maya or null",
   "room_tier": "string or null",
   "primary_focus": "string or null",
   "nutrition_preferences": "string or null",
@@ -238,6 +257,9 @@ Extract the GUEST details (the guest being consulted, NOT the founder Kareena Is
     except Exception as e:
         logger.debug(f"LLM voice parsing fallback: {e}")
 
+    if sanctuary_slug == COZUMEL:
+        room_tier = _cozumel_room(text_lower)
+
     # Ensure types are string
     if isinstance(primary_focus, list):
         primary_focus = ", ".join(str(x) for x in primary_focus)
@@ -252,21 +274,17 @@ Extract the GUEST details (the guest being consulted, NOT the founder Kareena Is
         sanitized_name = re.sub(r'[^a-zA-Z0-9]+', '.', client_name.lower()).strip('.') or "guest"
         email = f"{sanitized_name}@vip.kai"
 
-    # Build welcome note for Action Draft
+    # The letter only repeats what was dictated: nothing is booked and no flight is arranged at this point.
+    retreat = sanctuary_slug.replace("-", " ").title()
+    room_wish = "you have not chosen a room yet" if room_tier == NO_ROOM_YET else f"you are interested in this room: {room_tier}"
+    leaving_from = f", and that you would fly from {departure_airport}" if departure_airport else ""
     welcome_content = (
-        f"Dearest {client_name},\n\n"
-        f"Thank you for taking the time to connect during our consultation call today. "
-        f"It was an honor to hear your reflections on {primary_focus.lower()}.\n\n"
-        f"I have prepared your reservation for the KAI {sanctuary_slug.replace('-', ' ').title()} Sanctuary "
-        f"in our {room_tier}, ensuring complete quietude, circadian harmony, and unbroken sleep.\n\n"
-        f"Our travel coordinators at Grand Travel & Cruise (Funjet 500 Club volume contract) are standing by "
-        f"to manage your flight logistics from {departure_airport} "
-        f"{f'(Flight {flight_number})' if flight_number else ''} with direct private tarmac transit.\n\n"
-        f"Your reservation has been staged with the KAI Sanctuary Travel CRM. Once you review and authorize the itinerary, "
-        f"your 30% deposit hold will be confirmed.\n\n"
-        f"With warmth and restorative stillness,\n\n"
-        f"Kareena Islam\n"
-        f"Founder & Somatic Director | KAI Wellness Retreats"
+        f"Dear {client_name},\n\n"
+        f"Thank you for talking with us today about our {retreat} retreat. "
+        f"I noted that {room_wish}{leaving_from}.\n\n"
+        "Nothing is booked yet. When you are ready, reply to this email and we will send you the details and the next steps. "
+        "If you have an allergy, a dietary need or a health condition we should know about, please tell us in your reply.\n\n"
+        "Warmly,\nKareena and Armaan\nKAI Wellness Retreats"
     )
 
     return {
@@ -288,7 +306,7 @@ Extract the GUEST details (the guest being consulted, NOT the founder Kareena Is
         },
         "flight_request": {
             "departure_airport": departure_airport,
-            "cabin_class": "Business / Lie-Flat",
+            "cabin_class": "Business / Lie-Flat" if _mentions(text_lower, ["business", "business class", "lie-flat", "lie flat", "first class"]) else "",
             "flight_number": flight_number,
             "air_desk": "Grand Travel & Cruise (Funjet 500 Club)"
         },
@@ -298,7 +316,7 @@ Extract the GUEST details (the guest being consulted, NOT the founder Kareena Is
             f"AI Suggested Retreat & Cultural Plan ({sanctuary_slug})",
             f"Welcome Email & Flight Desk Draft (routed to kareena@grandtravelcruise.com & armaan@grandtravelcruise.com)",
             f"Dietary & Somatic Kitchen Brief ({nutrition_preferences})",
-            f"Grand Travel PVR/Airport Transfer Request ({departure_airport})",
+            f"Grand Travel Airport Transfer Request ({departure_airport or 'airport not given'})",
         ],
         "extracted_at": datetime.now(timezone.utc).isoformat()
     }

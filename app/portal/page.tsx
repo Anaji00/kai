@@ -42,7 +42,10 @@ import {
   SanctuaryCohortStatus,
   generateGuestPortalToken,
 } from "@/lib/sidecar-api";
+import { formatDay } from "@/lib/crm-display";
 import { onFormFill, getAndClearPendingFormFill, FormFillProposal } from "@/lib/portal-form-bus";
+import { askForText, notify } from "@/lib/portal-dialog";
+import { failureText } from "@/lib/api-error";
 import ContinuityJourneyModal from "@/components/portal/ContinuityJourneyModal";
 
 export default function PortalDashboard() {
@@ -195,7 +198,7 @@ export default function PortalDashboard() {
       setTimeout(() => setSeedToast(null), 6000);
     } catch (e: any) {
       console.error("Failed seeding synthetic data:", e);
-      alert(e?.message || "Failed to seed synthetic data");
+      notify(failureText(e, "The demo data was not added."), "error");
     } finally {
       setSeedingData(false);
     }
@@ -230,7 +233,7 @@ export default function PortalDashboard() {
       setTimeout(() => setSeedToast(null), 5000);
     } catch (err) {
       console.error("Failed to stage intake from proposal:", err);
-      alert(err instanceof Error ? err.message : "Failed to stage intake");
+      notify(failureText(err, "The inquiry was not saved."), "error");
     } finally {
       setSubmittingStaged(false);
     }
@@ -243,7 +246,7 @@ export default function PortalDashboard() {
       setIntakes((prev) => prev.map((i) => (i.id === intakeId ? updated : i)));
     } catch (e) {
       console.error("Failed to generate thesis:", e);
-      alert("Failed to generate conversation guide");
+      notify(failureText(e, "The conversation guide was not written."), "error");
     } finally {
       setGeneratingThesisId(null);
     }
@@ -277,7 +280,7 @@ export default function PortalDashboard() {
       const updatedCohorts = await fetchCohortCapacities();
       setCohorts(updatedCohorts);
     } catch (e: unknown) {
-      alert(`KAI CRM Confirmation Error: ${(e as Error).message || "Failed to sync"}`);
+      notify(failureText(e, `${intake.client_name} was not added to the CRM.`), "error");
     } finally {
       setSyncingIntakeId(null);
     }
@@ -294,13 +297,18 @@ export default function PortalDashboard() {
         const note = "It works once and expires in 24 hours. After that, the guest signs in with their email and booking reference.";
         try {
           await navigator.clipboard.writeText(res.portal_url);
-          alert(`${intake.client_name}'s private link is copied. ${note}`);
+          notify(`${intake.client_name}'s private link is copied. ${note}`);
         } catch {
-          window.prompt(`Copy ${intake.client_name}'s private link. ${note}`, res.portal_url);
+          await askForText({
+            title: `Copy ${intake.client_name}'s private link`,
+            body: note,
+            confirmLabel: "Done",
+            input: { label: "Private link", value: res.portal_url, readOnly: true },
+          });
         }
       }
     } catch (e: unknown) {
-      alert(`Guest Companion Hub generation error: ${(e as Error).message || "Failed"}`);
+      notify(failureText(e, "The private link was not created."), "error");
     } finally {
       setGeneratingHubId(null);
     }
@@ -312,7 +320,7 @@ export default function PortalDashboard() {
       const updated = await updateStagedIntake(intakeId, { room_tier: newTier });
       setIntakes((prev) => prev.map((i) => (i.id === intakeId ? updated : i)));
     } catch (e) {
-      console.error("Failed to update room tier:", e);
+      notify(failureText(e, "The room was not changed."), "error");
     }
   };
 
@@ -371,11 +379,11 @@ export default function PortalDashboard() {
 
           <button
             onClick={() => window.dispatchEvent(new CustomEvent("kai:voice:open"))}
-            title="Voice Memo to Guest Dossier"
+            title="Turn notes from a call into an inquiry"
             className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-neutral-950 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-md transition-all cursor-pointer"
           >
             <Mic className="w-3.5 h-3.5 text-amber-900" />
-            <span>Voice Memo</span>
+            <span>Call notes</span>
           </button>
 
           {process.env.NODE_ENV !== "production" && (
@@ -595,7 +603,7 @@ export default function PortalDashboard() {
                           &middot; Sanctuary: {(intake.sanctuary_slug || "Nosara").toUpperCase()}
                         </span>
                         <span>
-                          &middot; Received: {new Date(intake.created_at).toLocaleDateString()}
+                          &middot; Received: {formatDay(intake.created_at)}
                         </span>
                       </div>
                     </div>
@@ -981,14 +989,14 @@ export default function PortalDashboard() {
         )}
       </div>
 
-      {/* 30-Day Post-Sanctuary Continuity Care Journey Modal */}
-      <ContinuityJourneyModal
-        isOpen={!!continuityIntake}
-        intake={continuityIntake}
-        onClose={() => setContinuityIntake(null)}
-        onSuccess={loadData}
-      />
-
+      {continuityIntake && (
+        <ContinuityJourneyModal
+          key={continuityIntake.id}
+          intake={continuityIntake}
+          onClose={() => setContinuityIntake(null)}
+          onSuccess={loadData}
+        />
+      )}
 
       {/* 1-Click Founder Staged Reservation Modal */}
       {stagedProposal && (

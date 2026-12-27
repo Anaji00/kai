@@ -293,7 +293,7 @@ def _serialize_cohort(db: Session, cohort: SanctuaryCohort, matching: List[CRMTr
         "destination": cohort.destination,
         "country": cohort.country,
         "resort_name": getattr(cohort, "resort_name", None) or cohort.destination,
-        "gateway_airport": getattr(cohort, "gateway_airport", None) or "PVR",
+        "gateway_airport": getattr(cohort, "gateway_airport", None) or "",
         "dates": cohort.dates,
         "year": cohort.year,
         "season": cohort.season,

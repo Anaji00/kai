@@ -1,12 +1,10 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   User,
   Edit3,
-  CalendarPlus,
   X,
-  ShieldCheck,
   AlertCircle,
   HeartPulse,
   Plane,
@@ -22,12 +20,11 @@ import {
   Copy,
   Users,
   CheckCircle2,
-  Clock,
-  ArrowRight,
   RefreshCw,
-  Sparkles,
 } from "lucide-react";
-import { triggerCopilotForGuest } from "@/lib/portal-form-bus";
+import { failureText } from "@/lib/api-error";
+import { askToConfirm, notify } from "@/lib/portal-dialog";
+import GuestMessageComposer from "./GuestMessageComposer";
 import TaskTemplatePicker from "./TaskTemplatePicker";
 import {
   CRMClientDetailResponse,
@@ -42,6 +39,7 @@ import {
   updateCrmClient,
   verifyGuestDocument,
   guestDocumentDownloadUrl,
+  TripMessageAction,
   UploadedGuestDocument,
 } from "@/lib/sidecar-api";
 import {
@@ -49,6 +47,7 @@ import {
   addDays,
   flightLabel,
   formatDay,
+  formatMoment,
   holdsPlace,
   isCancelledTrip,
   medicalStatusLabel,
@@ -79,15 +78,18 @@ function timelineGroup(category: string): TimelineFilter {
   return code === "CLINICAL" ? "HEALTH" : "OTHER";
 }
 
-const failureText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
+const TRIP_MESSAGES: Array<{ action: TripMessageAction; label: string; icon: typeof Mail }> = [
+  { action: "draft_welcome", label: "Welcome email", icon: Mail },
+  { action: "draft_packing_guide", label: "Packing list", icon: FileCheck2 },
+  { action: "draft_flight_coordination", label: "Flight, to the air desk", icon: Plane },
+  { action: "draft_post_retreat_arc", label: "After the retreat", icon: Compass },
+];
 
 interface GuestDetailDrawerProps {
   detail: CRMClientDetailResponse;
   onClose: () => void;
   onEditClient: (client: CRMClientItem) => void;
   onNewProposal: (clientId: string) => void;
-  onAutomateTrip: (tripId: string, actionType: string, label: string) => void;
-  automatingTripId?: string | null;
   onInspectCompanion?: (companionName: string, companionId?: string) => void;
   onRefreshData?: () => void;
   onInspectTrip?: (tripId: string) => void;
@@ -98,8 +100,6 @@ export function GuestDetailDrawer({
   onClose,
   onEditClient,
   onNewProposal,
-  onAutomateTrip,
-  automatingTripId,
   onInspectCompanion,
   onRefreshData,
   onInspectTrip,
@@ -115,6 +115,8 @@ export function GuestDetailDrawer({
   // Active drawer tab
   const [activeDrawerTab, setActiveDrawerTab] = useState<"overview" | "activity" | "reservations">("overview");
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("ALL");
+  /** The message being written, below the trip it is about. */
+  const [composing, setComposing] = useState<{ tripId: string; action: TripMessageAction } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // Local state for optimistic updates
@@ -132,16 +134,20 @@ export function GuestDetailDrawer({
   const [uploadedDocs, setUploadedDocs] = useState<UploadedGuestDocument[]>(client.uploaded_documents || []);
   const [verifyingDocId, setVerifyingDocId] = useState<string | null>(null);
 
-  // Sync local drawer state whenever the inspected guest changes (e.g., clicking "Inspect Companion")
-  React.useEffect(() => {
+  // The page gives the drawer the guest as key, so another guest always starts fresh. These follow a refresh of the same
+  // guest. The companion has its own, so a refresh for another reason doesn't close the name being typed.
+  useEffect(() => {
     setWaiverStatus(client.waiver_status || "PENDING");
     setMedicalStatus(client.medical_clearance_status || "PENDING_REVIEW");
+    setActivities(detail.activities || []);
+    setUploadedDocs(client.uploaded_documents || []);
+  }, [client.waiver_status, client.medical_clearance_status, client.uploaded_documents, detail.activities]);
+
+  useEffect(() => {
     setCompanionName(client.companion_name || "");
     setCompanionInput(client.companion_name || "");
     setEditingCompanion(false);
-    setActivities(detail.activities || []);
-    setUploadedDocs(client.uploaded_documents || []);
-  }, [client.id, client.waiver_status, client.medical_clearance_status, client.companion_name, client.uploaded_documents, detail.activities]);
+  }, [client.id, client.companion_name]);
 
   const handleVerifyDocument = async (docId: string) => {
     setSaveError(null);
@@ -170,19 +176,22 @@ export function GuestDetailDrawer({
   const [newTaskAssignee, setNewTaskAssignee] = useState("Kareena Islam");
   const [savingTask, setSavingTask] = useState(false);
 
-  const loadGuestTasks = React.useCallback(
-    () =>
-      fetchCrmTasks({ client_id: client.id })
-        .then((rows) => setGuestTasks(rows))
-        .catch(() => {
-          setGuestTasks([]);
-          setSaveError("Could not load this guest's tasks.");
-        }),
-    [client.id]
-  );
+  const taskRequest = useRef(0);
+  const loadGuestTasks = useCallback(async () => {
+    const request = ++taskRequest.current;
+    try {
+      const tasks = await fetchCrmTasks({ client_id: client.id });
+      if (request === taskRequest.current) setGuestTasks(tasks);
+    } catch (err) {
+      if (request === taskRequest.current) setSaveError(failureText(err, "This guest's tasks could not be loaded."));
+    }
+  }, [client.id]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     void loadGuestTasks();
+    return () => {
+      taskRequest.current += 1;
+    };
   }, [loadGuestTasks]);
 
   const handleAddGuestTask = async (e: React.FormEvent) => {
@@ -211,10 +220,12 @@ export function GuestDetailDrawer({
 
   const handleToggleWaiver = async () => {
     const isSigned = waiverStatus === "SIGNED";
-    const question = isSigned
-      ? `Mark ${client.full_name}'s waiver as not signed?`
-      : `Mark ${client.full_name}'s waiver as signed? Only do this if you have the signed copy.`;
-    if (!window.confirm(question)) return;
+    const confirmed = await askToConfirm({
+      title: `Mark ${client.full_name}'s waiver as ${isSigned ? "not signed" : "signed"}?`,
+      body: isSigned ? undefined : "Only do this if you have the signed copy.",
+      confirmLabel: isSigned ? "Mark as not signed" : "I have the signed copy",
+    });
+    if (!confirmed) return;
     setComplianceSaving(true);
     setSaveError(null);
     try {
@@ -231,10 +242,16 @@ export function GuestDetailDrawer({
 
   const handleToggleMedical = async () => {
     const isCleared = medicalStatus === "CLEARED";
-    const question = isCleared
-      ? `Send ${client.full_name} back to medical review?`
-      : `${client.full_name} is marked "${medicalStatusLabel(medicalStatus)}".\n\nClear them to travel? Only do this after a nurse has reviewed their health notes.`;
-    if (!window.confirm(question)) return;
+    const confirmed = await askToConfirm(
+      isCleared
+        ? { title: `Send ${client.full_name} back to medical review?`, confirmLabel: "Send to review" }
+        : {
+            title: `Clear ${client.full_name} to travel?`,
+            body: `They are marked "${medicalStatusLabel(medicalStatus)}" now. Only do this after a nurse has reviewed their health notes.`,
+            confirmLabel: "A nurse has cleared them",
+          }
+    );
+    if (!confirmed) return;
     setComplianceSaving(true);
     setSaveError(null);
     try {
@@ -508,8 +525,9 @@ export function GuestDetailDrawer({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={complianceSaving}
                   onClick={handleToggleWaiver}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
                     waiverStatus === "SIGNED"
                       ? "bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100"
                       : "bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100"
@@ -525,8 +543,9 @@ export function GuestDetailDrawer({
 
                 <button
                   type="button"
+                  disabled={complianceSaving}
                   onClick={handleToggleMedical}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
                     medicalStatus === "CLEARED"
                       ? "bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100"
                       : "bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100"
@@ -549,10 +568,10 @@ export function GuestDetailDrawer({
                 </div>
                 <div>
                   <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold">Phone</span>
-                  <div className="font-semibold text-[#2D3E35] truncate mt-0.5">{client.phone || "—"}</div>
+                  <div className="font-semibold text-[#2D3E35] truncate mt-0.5">{client.phone || "Not on file"}</div>
                 </div>
                 <div>
-                  <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold">Lifetime Spend</span>
+                  <span className="text-[10px] text-[#5C6B5E] uppercase block font-semibold">Total spent</span>
                   <div className="font-bold text-[#2D3E35] mt-0.5">${client.total_lifetime_spend.toLocaleString()}</div>
                 </div>
                 <div>
@@ -568,7 +587,7 @@ export function GuestDetailDrawer({
               <div className="p-3.5 rounded-xl bg-white border border-[#E5DDD0] space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-[#2D3E35]">
-                    Private Advisor Notes
+                    Private notes
                   </span>
                   <div className="flex items-center gap-2">
                     {notesSavedToast && (
@@ -905,16 +924,14 @@ export function GuestDetailDrawer({
             </div>
           )}
 
-          {/* ================================================================= */}
           {/* TAB 2: ACTIVITY FEED & 3-SECOND QUICK LOGGER                      */}
-          {/* ================================================================= */}
           {activeDrawerTab === "activity" && (
             <div className="space-y-4">
               {/* 3-Second Quick Activity Logger (Staff-First Workflow) */}
               <div className="p-4 rounded-xl bg-white border border-[#E5DDD0] shadow-xs space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-xs uppercase tracking-wider text-[#2D3E35]">
-                    Quick Activity Logger
+                    Log a call or note
                   </span>
                 </div>
 
@@ -979,7 +996,7 @@ export function GuestDetailDrawer({
                     type="text"
                     value={logSummary}
                     onChange={(e) => setLogSummary(e.target.value)}
-                    placeholder="Type update and press Enter to log..."
+                    placeholder="What happened? Press Enter to save."
                     maxLength={160}
                     className="flex-1 px-3 py-2 text-xs rounded-lg border border-[#E5DDD0] focus:outline-none focus:ring-1 focus:ring-[#2D3E35] bg-[#FAF7F2]"
                   />
@@ -1036,16 +1053,6 @@ export function GuestDetailDrawer({
                       const isUpgrade = act.category === "SUITE_UPGRADE";
                       const isPayment = act.category === "PAYMENT_RECORDED";
 
-                      const formattedTime = act.timestamp
-                        ? new Date(act.timestamp).toLocaleString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                            year: "numeric",
-                            hour: "numeric",
-                            minute: "2-digit",
-                          })
-                        : "No date";
-
                       return (
                         <div
                           key={act.id}
@@ -1085,7 +1092,7 @@ export function GuestDetailDrawer({
                               </span>
                             </div>
                             <span className="text-[10px] text-[#5C6B5E] font-mono">
-                              {formattedTime}
+                              {formatMoment(act.timestamp) || "No date"}
                             </span>
                           </div>
 
@@ -1110,9 +1117,7 @@ export function GuestDetailDrawer({
             </div>
           )}
 
-          {/* ================================================================= */}
           {/* TAB 3: RESERVATIONS & FLIGHT AUTOMATIONS                           */}
-          {/* ================================================================= */}
           {activeDrawerTab === "reservations" && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
@@ -1127,7 +1132,7 @@ export function GuestDetailDrawer({
                   }}
                   className="text-xs font-semibold text-emerald-800 hover:text-emerald-950 underline decoration-emerald-300 cursor-pointer"
                 >
-                  + Add Reservation
+                  + Add booking
                 </button>
               </div>
 
@@ -1140,7 +1145,7 @@ export function GuestDetailDrawer({
                   {trips.map((t) => {
                     const flightCode =
                       (t.smart_flight?.flight_number || flightLabel(t)).match(/\b([A-Z][A-Z0-9]|[0-9][A-Z])[-\s]?(\d{1,4})\b/)?.[0]?.replace(/[-\s]/g, "") || null;
-                    const isAutomating = automatingTripId === t.id;
+                    const message = composing?.tripId === t.id ? TRIP_MESSAGES.find((m) => m.action === composing.action) : undefined;
 
                     return (
                       <div
@@ -1173,10 +1178,10 @@ export function GuestDetailDrawer({
                                   onClose();
                                 }}
                                 className="mt-1 inline-flex items-center space-x-1 text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 underline decoration-emerald-300 transition-colors cursor-pointer"
-                                title="Edit Reservation & Itinerary"
+                                title="Edit this booking"
                               >
                                 <Compass className="w-3 h-3 text-[#C07D63]" />
-                                <span>Edit Itinerary</span>
+                                <span>Edit booking</span>
                               </button>
                             )}
                           </div>
@@ -1211,52 +1216,42 @@ export function GuestDetailDrawer({
                         </div>
 
                         {!isCancelledTrip(t.status) && (
-                        <div className="pt-1">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B5E] mb-1.5">
-                            Draft a message for review
+                          <div className="pt-1">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C6B5E] mb-1.5">
+                              Write a message
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {TRIP_MESSAGES.map(({ action, label, icon: Icon }) => (
+                                <button
+                                  key={action}
+                                  type="button"
+                                  aria-expanded={message?.action === action}
+                                  onClick={() => setComposing(message?.action === action ? null : { tripId: t.id, action })}
+                                  className={`inline-flex items-center justify-center space-x-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#2D3E35] border rounded-md transition-colors cursor-pointer ${
+                                    message?.action === action ? "bg-white border-[#2D3E35]" : "bg-[#FAF7F2] hover:bg-[#F2ECE4] border-[#E5DDD0]"
+                                  }`}
+                                >
+                                  <Icon className="w-3 h-3 text-[#5C6B5E]" />
+                                  <span>{label}</span>
+                                </button>
+                              ))}
+                            </div>
+                            {message && (
+                              <GuestMessageComposer
+                                key={message.action}
+                                tripId={t.id}
+                                guestName={t.client_name || client.full_name}
+                                action={message.action}
+                                title={message.label}
+                                onClose={() => setComposing(null)}
+                                onDone={(result) => {
+                                  setComposing(null);
+                                  notify(result);
+                                  onRefreshData?.();
+                                }}
+                              />
+                            )}
                           </div>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isAutomating}
-                              onClick={() => onAutomateTrip(t.id, "draft_welcome", "Welcome Letter & Sanctuary Orientation")}
-                              className="inline-flex items-center justify-center space-x-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#2D3E35] bg-[#FAF7F2] hover:bg-[#F2ECE4] border border-[#E5DDD0] rounded-md transition-colors cursor-pointer disabled:opacity-50"
-                            >
-                              <Mail className="w-3 h-3 text-[#5C6B5E]" />
-                              <span>Welcome Email</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={isAutomating}
-                              onClick={() => onAutomateTrip(t.id, "draft_packing_guide", "Packing List & Microclimate Guide")}
-                              className="inline-flex items-center justify-center space-x-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#2D3E35] bg-[#FAF7F2] hover:bg-[#F2ECE4] border border-[#E5DDD0] rounded-md transition-colors cursor-pointer disabled:opacity-50"
-                            >
-                              <FileCheck2 className="w-3 h-3 text-[#5C6B5E]" />
-                              <span>Packing List</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={isAutomating}
-                              onClick={() => onAutomateTrip(t.id, "draft_flight_coordination", "Chauffeur & Flight Alignment")}
-                              className="inline-flex items-center justify-center space-x-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#2D3E35] bg-[#FAF7F2] hover:bg-[#F2ECE4] border border-[#E5DDD0] rounded-md transition-colors cursor-pointer disabled:opacity-50"
-                            >
-                              <Plane className="w-3 h-3 text-[#5C6B5E]" />
-                              <span>Flight Alignment</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={isAutomating}
-                              onClick={() => onAutomateTrip(t.id, "draft_post_retreat_arc", "Post-Retreat Follow-Up")}
-                              className="inline-flex items-center justify-center space-x-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#2D3E35] bg-[#FAF7F2] hover:bg-[#F2ECE4] border border-[#E5DDD0] rounded-md transition-colors cursor-pointer disabled:opacity-50"
-                            >
-                              <Compass className="w-3 h-3 text-[#5C6B5E]" />
-                              <span>Follow-Up</span>
-                            </button>
-                          </div>
-                        </div>
                         )}
                       </div>
                     );

@@ -28,6 +28,7 @@ import {
   syncVendorToCrm,
   VendorSupplierCreateRequest
 } from "@/lib/sidecar-api";
+import { notify } from "@/lib/portal-dialog";
 import { onFormFill, FormFillProposal } from "@/lib/portal-form-bus";
 
 const CATEGORIES = [
@@ -137,7 +138,7 @@ export default function VendorSuppliersRegistry() {
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name.trim() || !formData.service_description.trim()) {
-      alert("Please fill in Supplier Name and Service Description.");
+      notify("Enter the supplier's name and what they provide.", "error");
       return;
     }
 
@@ -150,7 +151,7 @@ export default function VendorSuppliersRegistry() {
       loadVendors();
       showToast(`Supplier '${res.name}' registered in KAI CRM successfully!`);
     } else {
-      alert("Failed to save vendor. Please check backend connection.");
+      notify("The supplier was not saved. Check your connection and try again.", "error");
     }
   };
 

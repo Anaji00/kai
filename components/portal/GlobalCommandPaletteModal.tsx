@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { downloadCsv } from "@/lib/csv";
 import { flightLabel, isCancelledTrip, officeToday, realEmail, tripStatusLabel } from "@/lib/crm-display";
+import { notify } from "@/lib/portal-dialog";
 import { fetchDraftStats, fetchCrmClients, fetchCrmTrips, CRMClientItem, CRMTripItem } from "@/lib/sidecar-api";
 
 /** Nothing is due while a trip is cancelled, on medical hold or postponed. */
@@ -140,7 +141,7 @@ export default function GlobalCommandPaletteModal({
         subtitle: pendingDraftsCount > 0 ? `${pendingDraftsCount} pending messages waiting for your review` : "Review drafts before sending — nothing goes out without your approval",
         href: "/portal/drafts",
         icon: Send,
-        badge: pendingDraftsCount > 0 ? `${pendingDraftsCount} Pending` : "Drafts",
+        badge: pendingDraftsCount > 0 ? `${pendingDraftsCount} waiting` : "Drafts",
         keywords: ["drafts", "queue", "approval", "review", "actions", "pending", "write", "governance"],
       },
       {
@@ -296,10 +297,10 @@ export default function GlobalCommandPaletteModal({
     }> = [
       {
         id: "action-import-vax",
-        title: "Paste VAX / Supplier Confirmation",
-        subtitle: "Paste a VAX or supplier confirmation email to import guest, flights & resort details",
+        title: "Paste a booking confirmation",
+        subtitle: "Fill in the guest, flight and resort from a VAX or supplier email",
         icon: Plane,
-        badge: "VAX Import",
+        badge: "Paste",
         badgeColor: "bg-[#2D3E35] text-[#FAF7F2]",
         keywords: [
           "vax",
@@ -323,8 +324,8 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "action-add-attendee",
-        title: "+ Add New Attendee Row",
-        subtitle: "Insert an editable row into the Monday.com-style retreat guest board",
+        title: "Add a guest",
+        subtitle: "Add someone to the guest list of a retreat",
         icon: Plus,
         badge: "Action",
         badgeColor: "bg-[#C07D63] text-white",
@@ -339,10 +340,10 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "action-review-drafts",
-        title: pendingDraftsCount > 0 ? `Review ${pendingDraftsCount} Pending Action Drafts` : "Review Pending Action Drafts",
-        subtitle: "Review or approve queued messages (nothing is sent automatically)",
+        title: pendingDraftsCount > 0 ? `Review ${pendingDraftsCount} waiting message${pendingDraftsCount === 1 ? "" : "s"}` : "Review waiting messages",
+        subtitle: "Nothing is sent until you approve it",
         icon: Send,
-        badge: `${pendingDraftsCount} Pending`,
+        badge: `${pendingDraftsCount} waiting`,
         badgeColor: "bg-amber-600 text-white",
         keywords: ["review", "drafts", "approve", "pending", "queue"],
         action: () => {
@@ -352,7 +353,7 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "action-export-csv",
-        title: "Export All Bookings to CSV",
+        title: "Download all bookings (CSV)",
         subtitle: "Download every booking with its room, price, payments and flight",
         icon: Download,
         badge: "Download",
@@ -384,13 +385,13 @@ export default function GlobalCommandPaletteModal({
                 })
               )
             )
-            .catch(() => window.alert("The bookings could not be loaded, so nothing was downloaded. Try again."));
+            .catch(() => notify("The bookings could not be loaded, so nothing was downloaded. Try again.", "error"));
         },
       },
       {
         id: "action-voice-memo",
-        title: "Start Founder Voice Memo",
-        subtitle: "Record clinical thoughts, travel notes or guest observations hands-free",
+        title: "Notes from a call",
+        subtitle: "Record or type what you talked about and turn it into an inquiry",
         icon: Mic,
         badge: "Voice",
         badgeColor: "bg-purple-600 text-white",
@@ -406,8 +407,8 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "action-print-manifest",
-        title: "Print Cohort Manifest & Emergency Dossier",
-        subtitle: "Generate clean printable roster for on-site sanctuary hosts and medical team",
+        title: "Print the guest list",
+        subtitle: "Open the guest table, then choose Print",
         icon: Printer,
         badge: "Print",
         badgeColor: "bg-stone-700 text-white",
@@ -419,10 +420,10 @@ export default function GlobalCommandPaletteModal({
       },
       {
         id: "action-native-forms",
-        title: "Open KAI Native Forms Hub",
-        subtitle: "Share direct guest intake, studio referral and travel preference form links",
+        title: "Links for guests",
+        subtitle: "Copy the booking form or the guest sign-in link",
         icon: FileText,
-        badge: "Hub",
+        badge: "Links",
         badgeColor: "bg-[#2D3E35] text-[#FAF7F2]",
         keywords: ["forms", "hub", "intake", "share", "public", "links"],
         action: () => {

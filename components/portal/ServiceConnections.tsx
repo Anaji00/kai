@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { fetchIntegrationProviders, type IntegrationProvider } from "@/lib/sidecar-api";
+import { formatMoment } from "@/lib/crm-display";
 
 /** The outside services that can send messages to KAI, and when each last did. */
 export default function ServiceConnections() {
@@ -34,7 +35,7 @@ export default function ServiceConnections() {
                   {!service.records_messages
                     ? "No record of messages is kept"
                     : service.last_event_at
-                      ? `Last message ${new Date(service.last_event_at).toLocaleString()}`
+                      ? `Last message ${formatMoment(service.last_event_at)}`
                       : "No message yet"}
                 </p>
               </div>

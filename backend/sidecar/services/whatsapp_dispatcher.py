@@ -25,8 +25,8 @@ def build_interactive_intake_card(intake: StagingIntake) -> Dict[str, Any]:
 
     sanctuary_title = (intake.sanctuary_slug or "nosara").replace("-", " ").title()
     room_tier = intake.room_tier or "Private Villa Sanctuary"
-    cabin_class = flight.get("cabin_class", "Business") if flight else "Standard"
-    dep_airport = flight.get("departure_airport", "MIA") if flight else "N/A"
+    cabin_class = flight.get("cabin_class") or "cabin not chosen"
+    dep_airport = flight.get("departure_airport") or "airport not given"
 
     primary_focus = wellness.get("primary_focus", "Deep Rest & Nervous System Reset")
     intention = wellness.get("intention", "Restore circadian rhythm, quiet luxury hospitality.")
@@ -316,6 +316,11 @@ def handle_whatsapp_action(
         }
 
     return {"success": False, "message": f"Unknown action ID: {action_id}"}
+
+
+def approved_whatsapp_is_sent() -> bool:
+    """Whether approving a WhatsApp message really sends it. Otherwise it is only marked as approved."""
+    return bool(settings.ENABLE_LIVE_WHATSAPP_DISPATCH and settings.WHATSAPP_CLOUD_API_KEY and settings.WHATSAPP_PHONE_NUMBER_ID)
 
 
 def dispatch_whatsapp_cloud_api(payload: Dict[str, Any]) -> Dict[str, Any]:

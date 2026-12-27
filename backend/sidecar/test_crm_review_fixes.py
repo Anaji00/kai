@@ -262,7 +262,7 @@ def test_partial_payment_keeps_a_confirmed_trip_confirmed(admin_client):
 def outbox():
     drafts = "backend.routers.drafts"
     with mock.patch(f"{drafts}.settings.ENABLE_LIVE_EMAIL_DISPATCH", True), \
-            mock.patch(f"{drafts}.has_live_email_transport", return_value=True), \
+            mock.patch(f"{drafts}.approved_email_is_sent", return_value=True), \
             mock.patch(f"{drafts}.send_email_with_smtp_fallback", return_value={"delivered": True, "message_id": "m"}) as send:
         yield send
 

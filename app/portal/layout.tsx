@@ -19,6 +19,7 @@ import {
   FileText,
 } from "lucide-react";
 import { authFetch } from "@/lib/auth-fetch";
+import PortalDialogs from "@/components/portal/PortalDialogs";
 import { fetchCohortCapacities, SanctuaryCohortStatus, fetchDraftStats } from "@/lib/sidecar-api";
 import NativeFormsModal from "@/components/portal/NativeFormsModal";
 import ClinicalCopilotDrawer from "@/components/portal/ClinicalCopilotDrawer";
@@ -504,14 +505,16 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
         initialQuery={copilotInitialQuery}
         initialMode={copilotInitialMode}
       />
-      <VoiceConsultationModal
-        isOpen={isVoiceOpen}
-        onClose={() => setIsVoiceOpen(false)}
-        onSuccess={() => {
-          window.dispatchEvent(new Event("intakes-updated"));
-          window.dispatchEvent(new Event("drafts-updated"));
-        }}
-      />
+      {isVoiceOpen && (
+        <VoiceConsultationModal
+          onClose={() => setIsVoiceOpen(false)}
+          onSuccess={() => {
+            window.dispatchEvent(new Event("intakes-updated"));
+            window.dispatchEvent(new Event("drafts-updated"));
+          }}
+        />
+      )}
+      <PortalDialogs />
     </div>
   );
 }

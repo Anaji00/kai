@@ -2,7 +2,9 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { AlertCircle, Loader2, UserPlus } from "lucide-react";
+import { formatMoment } from "@/lib/crm-display";
 import ServiceConnections from "@/components/portal/ServiceConnections";
+import { askToConfirm } from "@/lib/portal-dialog";
 import { authFetch } from "@/lib/auth-fetch";
 
 interface StaffMember {
@@ -97,7 +99,17 @@ export default function StaffPage() {
   };
 
   const act = async (member: StaffMember, action: "send-access" | "deactivate" | "reactivate") => {
-    if (action === "deactivate" && !window.confirm(`Deactivate ${member.full_name}? They'll be signed out straight away.`)) return;
+    if (
+      action === "deactivate" &&
+      !(await askToConfirm({
+        title: `Deactivate ${member.full_name}?`,
+        body: "They will be signed out straight away. You can reactivate them later.",
+        confirmLabel: "Deactivate",
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     clearMessages();
     setBusyId(member.id);
     try {
@@ -166,7 +178,7 @@ export default function StaffPage() {
               </p>
               <p className="text-sm text-[#5C6B5E] break-all">{member.email}</p>
               <p className="text-xs text-[#5C6B5E] mt-0.5">
-                {member.last_login_at ? `Last signed in ${new Date(member.last_login_at).toLocaleString()}` : "Hasn't signed in yet"}
+                {member.last_login_at ? `Last signed in ${formatMoment(member.last_login_at)}` : "Hasn't signed in yet"}
               </p>
             </div>
             <span className={`self-start sm:self-center text-xs px-2 py-0.5 rounded border ${STATUS_STYLE[member.status]}`}>{STATUS_LABEL[member.status]}</span>

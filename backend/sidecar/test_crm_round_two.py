@@ -255,7 +255,7 @@ def test_letters_are_not_sent_to_made_up_addresses(admin_client, monkeypatch):
     from backend.config import settings
     from backend.routers import drafts
     monkeypatch.setattr(settings, "ENABLE_LIVE_EMAIL_DISPATCH", True)
-    monkeypatch.setattr(drafts, "has_live_email_transport", lambda: True)
+    monkeypatch.setattr(drafts, "approved_email_is_sent", lambda: True)
     monkeypatch.setattr(drafts, "send_email_with_smtp_fallback", lambda **_: pytest.fail("sent"))
     draft = ActionDraft(type="pre_departure_chaser", guest_name="No Email", recipient_email="no.email@kai-guest.com", content="Hi")
     with SessionLocal() as db, pytest.raises(RuntimeError, match="no real email"):

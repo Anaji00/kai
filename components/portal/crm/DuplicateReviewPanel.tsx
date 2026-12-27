@@ -2,13 +2,15 @@
 
 import React, { useState } from "react";
 import { DuplicateClientPair, mergeDuplicateClients } from "@/lib/sidecar-api";
+import { askToConfirm } from "@/lib/portal-dialog";
 import { realEmail, usd } from "@/lib/crm-display";
 
 interface DuplicateReviewPanelProps {
   pairs: DuplicateClientPair[];
   onClose: () => void;
   onInspectGuest: (clientId: string) => void;
-  onMerged: (message: string) => void;
+  /** Resolves once the list of duplicates is up to date again. */
+  onMerged: (message: string) => Promise<void>;
   onNotify: (message: string) => void;
 }
 
@@ -36,15 +38,20 @@ export default function DuplicateReviewPanel({
     const keepSecond = keepByPair[key] === pair.duplicate.id;
     const keep = keepSecond ? pair.duplicate : pair.primary;
     const remove = keepSecond ? pair.primary : pair.duplicate;
-    const confirmed = window.confirm(
-      `Keep ${keep.full_name} (${keep.email}) and delete ${remove.full_name} (${remove.email})?\n\n` +
-        "Trips, tasks, notes and documents move to the record you keep. This cannot be undone."
-    );
+    const confirmed = await askToConfirm({
+      title: `Merge ${remove.full_name} into ${keep.full_name}?`,
+      body:
+        `Keep: ${keep.full_name} (${keep.email})\nDelete: ${remove.full_name} (${remove.email})\n\n` +
+        "Trips, tasks, notes and documents move to the record you keep. This cannot be undone.",
+      confirmLabel: "Merge",
+      danger: true,
+    });
     if (!confirmed) return;
     setMergingKey(key);
     try {
       const res = await mergeDuplicateClients(keep.id, remove.id);
-      onMerged(`Merged ${res.merged_email} into ${keep.full_name}. Trips moved: ${res.moved_trips}. Tasks moved: ${res.moved_tasks}.`);
+      // Until the list reloads, the deleted record is still on screen and could be merged again.
+      await onMerged(`Merged ${res.merged_email} into ${keep.full_name}. Trips moved: ${res.moved_trips}. Tasks moved: ${res.moved_tasks}.`);
     } catch (err) {
       onNotify(`Notice: ${err instanceof Error ? err.message : "The records were not merged"}`);
     } finally {

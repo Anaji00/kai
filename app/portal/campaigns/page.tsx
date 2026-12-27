@@ -11,6 +11,8 @@ import {
   MessageSquare,
   ShieldCheck,
 } from "lucide-react";
+import { notify } from "@/lib/portal-dialog";
+import { failureText } from "@/lib/api-error";
 import {
   fetchSmsQueue,
   stageOperationalAlert,
@@ -18,6 +20,7 @@ import {
   dispatchSms,
   SmsDispatch,
 } from "@/lib/sidecar-api";
+import { formatMoment } from "@/lib/crm-display";
 
 export default function CampaignsPage() {
   const [dispatches, setDispatches] = useState<SmsDispatch[]>([]);
@@ -74,10 +77,10 @@ export default function CampaignsPage() {
     try {
       await stageBroadcastCampaign(campaignName, targetSegment, messageBody, sanctuarySlug);
       await loadQueue();
-      alert("Broadcast campaign successfully staged into PENDING_APPROVAL queue!");
+      notify("The group text is ready for your review below. Nothing has been sent yet.");
     } catch (e) {
       console.error(e);
-      alert("Failed to stage campaign");
+      notify(failureText(e, "The group text was not saved."), "error");
     } finally {
       setStagingBroadcast(false);
     }
@@ -92,7 +95,7 @@ export default function CampaignsPage() {
       await loadQueue();
     } catch (e: unknown) {
       console.error(e);
-      alert(`Dispatch failed: ${(e as Error).message || "Unknown carrier error"}`);
+      notify(failureText(e, "The text was not sent."), "error");
     } finally {
       setDispatchingId(null);
     }
@@ -401,10 +404,10 @@ export default function CampaignsPage() {
                   </p>
 
                   <div className="text-[10px] text-[#5C6B5E] flex items-center space-x-3">
-                    <span>Staged: {new Date(sms.created_at).toLocaleString()}</span>
+                    <span>Staged: {formatMoment(sms.created_at)}</span>
                     {isDispatched && sms.dispatched_at && (
                       <span className="text-emerald-800 font-semibold">
-                        Dispatched: {new Date(sms.dispatched_at).toLocaleTimeString()} by{" "}
+                        Dispatched: {formatMoment(sms.dispatched_at)} by{" "}
                         {sms.authorized_by || "Operator"}
                       </span>
                     )}

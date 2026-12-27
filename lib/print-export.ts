@@ -4,6 +4,7 @@
  */
 
 import { DIET_UNKNOWN, formatDay, usd } from "@/lib/crm-display";
+import { notify } from "@/lib/portal-dialog";
 import type { CRMPaymentRecord } from "@/lib/sidecar-api";
 
 interface ManifestGuest {
@@ -73,7 +74,7 @@ function openPrintWindow(title: string, bodyHtml: string): void {
 
   const printWindow = window.open("", "_blank", "width=900,height=800,menubar=no,toolbar=no,location=no,status=no");
   if (!printWindow) {
-    alert("Please allow popups to open printable KAI Sanctuary documents.");
+    notify("Your browser blocked the print window. Allow pop-ups for this site, then try again.", "error");
     return;
   }
 

@@ -33,6 +33,11 @@ def has_live_email_transport() -> bool:
     return bool(settings.RESEND_API_KEY or has_smtp_config())
 
 
+def approved_email_is_sent() -> bool:
+    """Whether email really leaves. Otherwise it is only logged, and an approved letter is only marked as approved."""
+    return has_live_email_transport() and (settings.ENABLE_LIVE_EMAIL_DISPATCH or settings.ENVIRONMENT == "production")
+
+
 def _sanitize_header_value(value: Optional[str]) -> str:
     """Strips CR/LF characters from email header fields to prevent SMTP header injection."""
     if not value:
@@ -390,13 +395,7 @@ def send_booking_confirmation(booking_data: dict, retreat_info: dict) -> bool:
 
     founder_recipients = _get_founder_recipients()
 
-    is_live = bool(
-        has_live_email_transport()
-        and (
-            getattr(settings, "ENABLE_LIVE_EMAIL_DISPATCH", False)
-            or settings.ENVIRONMENT == "production"
-        )
-    )
+    is_live = approved_email_is_sent()
 
     from_admin = settings.RESEND_FROM_EMAIL or "KAI Sanctuary Reservations <reservations@kaiwellnessretreats.com>"
     from_concierge = (
@@ -626,13 +625,7 @@ def send_flight_request_alert(request_data: dict) -> bool:
 
     founder_recipients = _get_founder_recipients()
 
-    is_live = bool(
-        has_live_email_transport()
-        and (
-            getattr(settings, "ENABLE_LIVE_EMAIL_DISPATCH", False)
-            or settings.ENVIRONMENT == "production"
-        )
-    )
+    is_live = approved_email_is_sent()
 
     from_concierge = (
         settings.RESEND_CONCIERGE_FROM_EMAIL

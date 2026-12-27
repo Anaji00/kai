@@ -13,6 +13,7 @@ import {
   PlaneLanding,
   Plus,
 } from "lucide-react";
+import { failureText } from "@/lib/api-error";
 import {
   CRMAdvisorTaskItem,
   CRMClientItem,
@@ -49,8 +50,6 @@ const ASSIGNEES = ["Kareena Islam", "Armaan Islam"];
 const inputClass = "px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white text-xs text-[#2D3E35]";
 const smallButton =
   "px-2 py-1 rounded-md border border-[#E5DDD0] bg-white hover:bg-[#F2ECE4] text-[11px] font-semibold text-[#2D3E35] cursor-pointer disabled:opacity-50";
-
-const failureText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
 function Section({
   icon,

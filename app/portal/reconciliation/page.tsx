@@ -13,6 +13,7 @@ import {
   resolveManifestDiff,
   runManifestDiff,
 } from "@/lib/sidecar-api";
+import { formatMoment } from "@/lib/crm-display";
 
 type VoucherDetails = Awaited<ReturnType<typeof parseVoucher>>["parsed_data"];
 
@@ -312,7 +313,7 @@ export default function ReconciliationPage() {
                     <td className="py-2.5 pr-3">{h.cohort_cap}</td>
                     <td className="py-2.5 pr-3">{h.discrepancies.length}</td>
                     <td className="py-2.5 pr-3">{h.status === "RESOLVED" ? `Settled${h.reviewed_by ? ` by ${h.reviewed_by}` : ""}` : "Open"}</td>
-                    <td className="py-2.5">{new Date(h.created_at).toLocaleString()}</td>
+                    <td className="py-2.5">{formatMoment(h.created_at)}</td>
                   </tr>
                 ))}
               </tbody>

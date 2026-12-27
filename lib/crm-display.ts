@@ -129,16 +129,31 @@ export function addDays(isoDay: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-/** Formats a calendar date without shifting it into the viewer's time zone. */
-export function formatDay(isoDay?: string | null): string {
-  const match = (isoDay || "").match(/^\d{4}-\d{2}-\d{2}/);
-  if (!match) return isoDay || "";
-  return new Date(`${match[0]}T00:00:00Z`).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+const DAY_FORMAT: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" };
+
+/** A recorded moment, or null for a plain calendar date. A date stored as a timestamp reads exactly midnight. */
+function toMoment(iso?: string | null): Date | null {
+  const match = (iso || "").match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+  if (!match || /^00:00(:00(\.0+)?)?$/.test(match[2])) return null;
+  // The server records UTC, and some rows leave the zone out.
+  const moment = new Date(`${match[1]}T${match[2]}${match[3] || "Z"}`);
+  return Number.isNaN(moment.getTime()) ? null : moment;
+}
+
+/** Formats a day. A calendar date is never shifted; a recorded moment shows the day it was in the office. */
+export function formatDay(iso?: string | null): string {
+  const moment = toMoment(iso);
+  if (moment) return moment.toLocaleDateString("en-US", { ...DAY_FORMAT, timeZone: OFFICE_TIMEZONE });
+  const match = (iso || "").match(/^\d{4}-\d{2}-\d{2}/);
+  if (!match) return iso || "";
+  return new Date(`${match[0]}T00:00:00Z`).toLocaleDateString("en-US", { ...DAY_FORMAT, timeZone: "UTC" });
+}
+
+/** When something happened, in office time, such as "Dec 26, 2026, 9:07 PM". */
+export function formatMoment(iso?: string | null): string {
+  const moment = toMoment(iso);
+  if (!moment) return formatDay(iso);
+  return moment.toLocaleString("en-US", { ...DAY_FORMAT, hour: "numeric", minute: "2-digit", timeZone: OFFICE_TIMEZONE });
 }
 
 export function daysBetween(fromIsoDay: string, toIsoDay: string): number {

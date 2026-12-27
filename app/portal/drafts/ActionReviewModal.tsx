@@ -13,11 +13,12 @@ import {
   Handshake, 
   Loader2, 
   AlertTriangle,
-  GitBranch,
-  ArrowRight,
   ShieldAlert
 } from "lucide-react";
+import { ApiError, failureText } from "@/lib/api-error";
+import { formatMoment } from "@/lib/crm-display";
 import { ApiActionDraft, recordClinicalClearance } from "@/lib/sidecar-api";
+import { draftTypeLabel } from "./labels";
 
 export interface StateDriftConflictData {
   error_code: string;
@@ -57,10 +58,6 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
   );
   const [clearanceReason, setClearanceReason] = useState("");
 
-  const getTypeLabel = (type: string) => {
-    return type.split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
-  };
-
   const getChannelIcon = (badge?: string) => {
     switch (badge) {
       case "travel": return <Plane className="w-4 h-4 text-sky-600" />;
@@ -80,13 +77,14 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
     setGeneralError(null);
     try {
       await onApprove(content, forceOverride);
-    } catch (err: any) {
-      if (err?.data?.error_code === "CLINICAL_HOLD_ACTIVE") {
-        setClinicalHold({ message: err.message, findings: err.data.findings || [] });
-      } else if (err?.data?.error_code === "OCC_STATE_DRIFT_CONFLICT") {
-        setDriftConflict(err.data as StateDriftConflictData);
+    } catch (err) {
+      const conflict = err instanceof ApiError ? err.data : undefined;
+      if (conflict?.error_code === "CLINICAL_HOLD_ACTIVE") {
+        setClinicalHold({ message: failureText(err, ""), findings: (conflict.findings as string[]) || [] });
+      } else if (conflict?.error_code === "OCC_STATE_DRIFT_CONFLICT") {
+        setDriftConflict(conflict as unknown as StateDriftConflictData);
       } else {
-        setGeneralError(err?.message || "Failed to authorize and dispatch draft.");
+        setGeneralError(failureText(err, "The message was not sent."));
       }
     } finally {
       setIsApproving(false);
@@ -100,8 +98,8 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
     try {
       await recordClinicalClearance(draft.target_entity_id, clearanceReason);
       setClinicalHold(null);
-    } catch (err: any) {
-      setGeneralError(err?.message || "Failed to record the clearance.");
+    } catch (err) {
+      setGeneralError(failureText(err, "The clearance was not recorded."));
       setIsApproving(false);
       return;
     }
@@ -113,6 +111,8 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
     setIsDiscarding(true);
     try {
       await onDiscard();
+    } catch (err) {
+      setGeneralError(failureText(err, "The message was not discarded."));
     } finally {
       setIsDiscarding(false);
     }
@@ -136,18 +136,18 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-xl font-serif font-bold text-[#2D3E35]">Action Draft Review</h2>
+                <h2 className="text-xl font-serif font-bold text-[#2D3E35]">Review this message</h2>
                 <span className="text-xs px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-medium">
                   Draft #{draft.id}
                 </span>
                 {draft.target_entity_version_hash && (
-                  <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-stone-100 text-stone-600 border border-stone-200" title={`Entity Version SHA: ${draft.target_entity_version_hash}`}>
-                    Sync Protected
+                  <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-stone-100 text-stone-600 border border-stone-200">
+                    Checked against the record
                   </span>
                 )}
               </div>
               <p className="text-xs text-[#5C6B5E] mt-0.5">
-                {getTypeLabel(draft.type)} • Guest: <strong className="text-[#2D3E35]">{draft.guest_name}</strong>
+                {draftTypeLabel(draft.type)} • Guest: <strong className="text-[#2D3E35]">{draft.guest_name}</strong>
               </p>
             </div>
           </div>
@@ -164,14 +164,14 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
           <div className="flex items-center space-x-2">
             <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
             <span className="text-xs text-emerald-900 font-medium">
-              Sending Destination:
+              Goes to:
             </span>
             <span className="text-xs font-semibold text-emerald-800 bg-white px-2 py-0.5 rounded border border-emerald-200">
-              {draft.channel_target || "Founder Authorized Channel"}
+              {[draft.channel_target || "Staff", draft.recipient].filter(Boolean).join(": ")}
             </span>
           </div>
           <span className="text-[11px] text-emerald-700 font-mono hidden sm:inline-block">
-            100% Founder Approval Required
+            Sent only when you approve
           </span>
         </div>
 
@@ -185,10 +185,10 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
                 <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
                 <div>
                   <h4 className="text-sm font-semibold text-amber-900">
-                    Record Updated Elsewhere: Please Review Differences
+                    This record changed after the message was written
                   </h4>
                   <p className="text-xs text-amber-800 mt-0.5">
-                    This guest or retreat record was updated in the system while this draft was waiting. Please review the comparison below to ensure no recent updates are accidentally lost.
+                    Compare the values below before you approve, so a newer change is not lost.
                   </p>
                 </div>
               </div>
@@ -198,10 +198,10 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
                 <table className="w-full text-left text-xs">
                   <thead className="bg-amber-100/60 text-amber-900 font-semibold border-b border-amber-200">
                     <tr>
-                      <th className="py-2 px-3">Detail / Field</th>
-                      <th className="py-2 px-3">Value When Draft Was Prepared</th>
-                      <th className="py-2 px-3 bg-rose-50 text-rose-900">Current Value in System</th>
-                      <th className="py-2 px-3 bg-emerald-50 text-emerald-900">Proposed Update</th>
+                      <th className="py-2 px-3">Detail</th>
+                      <th className="py-2 px-3">When it was written</th>
+                      <th className="py-2 px-3 bg-rose-50 text-rose-900">Now on record</th>
+                      <th className="py-2 px-3 bg-emerald-50 text-emerald-900">After you approve</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-amber-100">
@@ -224,7 +224,7 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
                   onClick={() => setDriftConflict(null)}
                   className="text-xs text-stone-600 hover:text-stone-900 font-medium underline"
                 >
-                  Edit Message Before Sending
+                  Edit the message first
                 </button>
                 <div className="flex items-center space-x-2">
                   <button
@@ -234,7 +234,7 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
                     className="flex items-center space-x-1.5 px-3.5 py-1.5 bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold rounded-lg shadow-sm transition-all"
                   >
                     {isApproving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldAlert className="w-3.5 h-3.5" />}
-                    <span>Approve & Apply These Changes Anyway</span>
+                    <span>Approve these changes anyway</span>
                   </button>
                 </div>
               </div>
@@ -267,7 +267,7 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
                     onChange={(e) => setClearanceReason(e.target.value)}
                     className="w-full h-20 p-3 bg-white border border-rose-200 rounded-lg text-xs text-[#2D3E35] focus:outline-none focus:ring-2 focus:ring-rose-300"
                   />
-                  <p className="text-[11px] text-rose-800">At least 10 characters. This is saved to the audit record.</p>
+                  <p className="text-[11px] text-rose-800">At least 10 characters. This is saved in the staff history.</p>
                   <button
                     type="button"
                     onClick={recordClearanceAndApprove}
@@ -295,7 +295,7 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
           <div>
             <div className="flex justify-between items-center mb-2">
               <label className="block text-xs font-semibold tracking-wider text-[#5C6B5E] uppercase">
-                Draft Message & Details
+                Message
               </label>
               <span className="text-xs text-[#738475]">
                 {content.length} characters
@@ -305,7 +305,7 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
               value={content}
               onChange={(e) => setContent(e.target.value)}
               className="w-full h-48 p-4 bg-white border border-[#E5DDD0] rounded-xl text-[#2D3E35] focus:outline-none focus:ring-2 focus:ring-[#C07D63] font-sans text-sm leading-relaxed resize-none shadow-inner"
-              placeholder="Draft content..."
+              placeholder="Message text"
             />
             <p className="mt-1.5 text-xs text-[#5C6B5E]">
               You can edit anything above before sending. Once approved, this message or update will be sent immediately.
@@ -314,8 +314,8 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
 
           <div className="bg-[#F2ECE4]/60 rounded-xl p-3.5 border border-[#E5DDD0]/70 text-xs text-[#5C6B5E] space-y-1">
             <div className="flex justify-between">
-              <span className="font-medium text-[#2D3E35]">Created Timestamp:</span>
-              <span>{new Date(draft.created_at).toLocaleString()}</span>
+              <span className="font-medium text-[#2D3E35]">Written:</span>
+              <span>{formatMoment(draft.created_at)}</span>
             </div>
           </div>
         </div>
@@ -332,7 +332,7 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
             ) : (
               <Trash2 className="w-4 h-4 text-rose-600" />
             )}
-            <span>Discard Draft</span>
+            <span>Discard</span>
           </button>
           
           <div className="flex items-center space-x-3">
@@ -351,12 +351,12 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
               {isApproving ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Executing Dispatch...</span>
+                  <span>Sending…</span>
                 </>
               ) : (
                 <>
                   <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <span>1-Click Approve & Dispatch</span>
+                  <span>Approve and send</span>
                 </>
               )}
             </button>

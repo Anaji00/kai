@@ -214,7 +214,7 @@ def guest_history(client: CRMClient, trips: Iterable[CRMTrip], today: Optional[d
         "last_contacted_at": max(contacts, default=None),
         "last_travelled_on": max(travelled).isoformat() if travelled else None,
         "next_trip_on": min(upcoming).isoformat() if upcoming else None,
-        "guest_since": client.created_at.date().isoformat() if client.created_at else None,
+        "guest_since": client.created_at.isoformat() if client.created_at else None,
     }
 
 

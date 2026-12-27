@@ -109,6 +109,16 @@ def _init_db_schema():
     _apply_schema(engine)
 
 
+RETREAT_AIRPORTS = {
+    "cozumel-2027": "CZM",
+    "puerto-vallarta-2027": "PVR",
+    "nosara-2027": "LIR",
+    "amalfi-2027": "NAP",
+    "bali-2027": "DPS",
+    "riviera-2026": "CUN",
+}
+
+
 def _move_marival_bookings(db, slugs) -> int:
     """
     Gives bookings still on Marival's old January dates the dates its retreat has now, with their checklist tasks.
@@ -389,6 +399,7 @@ def _apply_schema(engine):
                         tagline=r.get("tagline"),
                         description=r.get("description"),
                         hero_image=r.get("heroImage"),
+                        gateway_airport=RETREAT_AIRPORTS.get(r["id"]),
                         status="OPEN"
                     )
                     db.add(cohort)
@@ -422,6 +433,19 @@ def _apply_schema(engine):
             _move_marival_bookings(db, [marival["id"], marival["slug"]])
     except Exception as e:
         logger.warning(f"Marival Armony date update notice: {e}")
+
+    # 4b2. Every seeded retreat used to get Puerto Vallarta's airport, which the booking form then put on guests' flights.
+    try:
+        from backend.models import SanctuaryCohort
+        with SessionLocal() as db:
+            for slug, airport in RETREAT_AIRPORTS.items():
+                if airport != "PVR":
+                    db.query(SanctuaryCohort).filter(
+                        SanctuaryCohort.slug == slug, SanctuaryCohort.gateway_airport == "PVR"
+                    ).update({"gateway_airport": airport}, synchronize_session=False)
+            db.commit()
+    except Exception as e:
+        logger.warning(f"Retreat airport correction notice: {e}")
 
     # 4c. Website intakes used to copy all health notes into the diet field, which kitchens and hotels are shown.
     # Those copies are cut down to food and allergy details. The full text stays in health_notes.

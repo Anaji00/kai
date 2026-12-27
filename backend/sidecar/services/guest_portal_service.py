@@ -489,7 +489,7 @@ def get_guest_portal_data(token: Optional[str], db: Optional[Session] = None, gu
     if flight:
         flight_summary = {
             "departure_airport": flight.get("departure_airport", ""),
-            "cabin_class": flight.get("cabin_class", "Business"),
+            "cabin_class": flight.get("cabin_class") or "Not chosen yet",
             "preferred_airline": flight.get("preferred_airline", ""),
             "special_requests": flight.get("special_requests", ""),
             "status": "Your Grand Travel & Cruise Air Desk is coordinating your lie-flat seats. Final itinerary sent 72 hours before departure.",

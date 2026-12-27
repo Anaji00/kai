@@ -11,6 +11,8 @@ import {
   Edit3,
   Check,
 } from "lucide-react";
+import { notify } from "@/lib/portal-dialog";
+import { failureText } from "@/lib/api-error";
 import {
   fetchStagedLeads,
   triggerLeadDiscovery,
@@ -70,7 +72,7 @@ export default function LeadsQueuePage() {
       await loadLeads();
     } catch (e) {
       console.error(e);
-      alert("Failed to run discovery worker");
+      notify(failureText(e, "The search for studios did not run."), "error");
     } finally {
       setDiscovering(false);
     }
@@ -83,7 +85,7 @@ export default function LeadsQueuePage() {
       setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
     } catch (e) {
       console.error(e);
-      alert("Failed to approve lead");
+      notify(failureText(e, "The studio was not approved."), "error");
     } finally {
       setApprovingId(null);
     }
@@ -96,7 +98,7 @@ export default function LeadsQueuePage() {
       setEditingLeadId(null);
     } catch (e) {
       console.error(e);
-      alert("Failed to update thesis");
+      notify(failureText(e, "The note was not saved. Your text is still in the box."), "error");
     }
   };
 

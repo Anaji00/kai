@@ -6,6 +6,7 @@
 
 import { FormFillProposal } from "./portal-form-bus";
 import { backendOrigin } from "./backend-origin";
+import { apiFailure } from "./api-error";
 import { authFetch } from "./auth-fetch";
 
 export * from "./api/guest-docs";
@@ -210,10 +211,7 @@ export async function createStagedIntake(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to create staged intake");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to create staged intake");
   return await res.json();
 }
 
@@ -222,7 +220,7 @@ export async function seedDemoIntakes(): Promise<StagingIntake[]> {
     method: "POST",
     headers: { "Content-Type": "application/json" }
   });
-  if (!res.ok) throw new Error("Failed to seed demonstration records");
+  if (!res.ok) throw await apiFailure(res, "Failed to seed demonstration records");
   return await res.json();
 }
 
@@ -236,10 +234,7 @@ export async function seedSyntheticData(): Promise<{
     method: "POST",
     headers: { "Content-Type": "application/json" }
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to seed comprehensive synthetic data");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to seed comprehensive synthetic data");
   return await res.json();
 }
 
@@ -252,7 +247,7 @@ export async function updateStagedIntake(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) throw new Error("Failed to update staged intake");
+  if (!res.ok) throw await apiFailure(res, "Failed to update staged intake");
   return await res.json();
 }
 
@@ -265,7 +260,7 @@ export async function generateIntakeThesis(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ regenerate: true, custom_notes: customNotes })
   });
-  if (!res.ok) throw new Error("Failed to generate pre-call thesis");
+  if (!res.ok) throw await apiFailure(res, "Failed to generate pre-call thesis");
   return await res.json();
 }
 
@@ -290,10 +285,7 @@ export async function commitIntakeToCrm(
       override_room_tier: overrideRoomTier
     })
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to commit reservation to Sanctuary CRM");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to commit reservation to Sanctuary CRM");
   return await res.json();
 }
 
@@ -326,7 +318,7 @@ export async function triggerLeadDiscovery(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ city, category, limit })
   });
-  if (!res.ok) throw new Error("Failed to trigger lead discovery worker");
+  if (!res.ok) throw await apiFailure(res, "Failed to trigger lead discovery worker");
   return await res.json();
 }
 
@@ -339,7 +331,7 @@ export async function updateStagedLead(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
   });
-  if (!res.ok) throw new Error("Failed to update lead thesis");
+  if (!res.ok) throw await apiFailure(res, "Failed to update lead thesis");
   return await res.json();
 }
 
@@ -353,7 +345,7 @@ export async function approveStagedLead(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ operator_name: operatorName, custom_outreach: customOutreach })
   });
-  if (!res.ok) throw new Error("Failed to approve B2B partner lead");
+  if (!res.ok) throw await apiFailure(res, "Failed to approve B2B partner lead");
   return await res.json();
 }
 
@@ -390,7 +382,7 @@ export async function stageOperationalAlert(
       dispatch_type: "OPERATIONAL_ALERT"
     })
   });
-  if (!res.ok) throw new Error("Failed to stage operational alert");
+  if (!res.ok) throw await apiFailure(res, "Failed to stage operational alert");
   return await res.json();
 }
 
@@ -411,7 +403,7 @@ export async function stageBroadcastCampaign(
       operator_name: "Kareena Islam"
     })
   });
-  if (!res.ok) throw new Error("Failed to stage broadcast campaign");
+  if (!res.ok) throw await apiFailure(res, "Failed to stage broadcast campaign");
   return await res.json();
 }
 
@@ -422,7 +414,7 @@ export async function dispatchSms(
   const res = await authFetch(`${getBaseUrl()}/messaging/${smsId}/dispatch`, {
     method: "POST"
   });
-  if (!res.ok) throw new Error("Failed to dispatch SMS");
+  if (!res.ok) throw await apiFailure(res, "Failed to dispatch SMS");
   return await res.json();
 }
 
@@ -456,7 +448,7 @@ export async function parseVoucher(
       document_name: documentName
     })
   });
-  if (!res.ok) throw new Error("Failed to parse voucher text");
+  if (!res.ok) throw await apiFailure(res, "Failed to parse voucher text");
   return await res.json();
 }
 
@@ -474,7 +466,7 @@ export async function runManifestDiff(
       diff_document_name: diffDocumentName
     })
   });
-  if (!res.ok) throw new Error(`The lists were not compared (${res.status}). Try again.`);
+  if (!res.ok) throw await apiFailure(res, `The lists were not compared (${res.status}). Try again.`);
   return await res.json();
 }
 
@@ -499,7 +491,7 @@ export async function resolveManifestDiff(
   const res = await authFetch(`${getBaseUrl()}/reconciliation/diffs/${diffId}/resolve`, {
     method: "POST"
   });
-  if (!res.ok) throw new Error("Failed to resolve manifest diff");
+  if (!res.ok) throw await apiFailure(res, "Failed to resolve manifest diff");
   return await res.json();
 }
 
@@ -532,7 +524,7 @@ export async function ingestEmail(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sender, recipient, subject, raw_body: rawBody })
   });
-  if (!res.ok) throw new Error("Failed to ingest and parse email");
+  if (!res.ok) throw await apiFailure(res, "Failed to ingest and parse email");
   return await res.json();
 }
 
@@ -546,7 +538,7 @@ export async function approveEmailAction(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action_type: actionType, operator_name: operatorName })
   });
-  if (!res.ok) throw new Error("Failed to approve email action");
+  if (!res.ok) throw await apiFailure(res, "Failed to approve email action");
   return await res.json();
 }
 
@@ -603,7 +595,7 @@ export async function fetchWhatsAppCard(intakeId: string): Promise<WhatsAppSimul
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ intake_id: intakeId, action: "GET_CARD" })
     });
-    if (!res.ok) throw new Error("Failed to fetch WhatsApp card");
+    if (!res.ok) throw await apiFailure(res, "Failed to fetch WhatsApp card");
     return await res.json();
   } catch (err) {
     console.warn("Using offline fallback for WhatsApp card:", err);
@@ -653,7 +645,7 @@ export async function executeWhatsAppButtonAction(
         operator_name: operatorName
       })
     });
-    if (!res.ok) throw new Error("Failed to execute WhatsApp action");
+    if (!res.ok) throw await apiFailure(res, "Failed to execute WhatsApp action");
     return await res.json();
   } catch (err) {
     console.warn("Using offline fallback for WhatsApp button action:", err);
@@ -692,7 +684,7 @@ export async function sendWhatsAppReplyText(
         reply_text: replyText
       })
     });
-    if (!res.ok) throw new Error("Failed to send WhatsApp reply");
+    if (!res.ok) throw await apiFailure(res, "Failed to send WhatsApp reply");
     return await res.json();
   } catch (err) {
     console.warn("Using offline fallback for WhatsApp reply:", err);
@@ -744,7 +736,7 @@ export async function fetchCalendarEvents(
     if (category && category !== "ALL") params.append("category", category);
 
     const res = await authFetch(`${getBaseUrl()}/calendar/events?${params.toString()}`);
-    if (!res.ok) throw new Error("Failed to fetch calendar events");
+    if (!res.ok) throw await apiFailure(res, "Failed to fetch calendar events");
     return await res.json();
   } catch (err) {
     console.warn("Using fallback calendar events:", err);
@@ -792,7 +784,7 @@ export async function createCalendarEvent(eventData: Partial<CalendarEvent>): Pr
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(eventData)
     });
-    if (!res.ok) throw new Error("Failed to create calendar event");
+    if (!res.ok) throw await apiFailure(res, "Failed to create calendar event");
     return await res.json();
   } catch (err) {
     console.warn("Using fallback created calendar event:", err);
@@ -867,10 +859,7 @@ export async function chatWithCopilot(
         auto_run_low_risk: autoRunLowRisk
       })
     });
-    if (!res.ok) {
-      const errBody = await res.json().catch(() => ({}));
-      throw new Error(errBody.detail || `Assistant request failed (${res.status})`);
-    }
+    if (!res.ok) throw await apiFailure(res, `Assistant request failed (${res.status})`);
     const data: CopilotChatResponse = await res.json();
     return data;
   } catch (err) {
@@ -994,10 +983,7 @@ export async function executeCopilotCrmAction(payload: {
     headers: getAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    throw new Error(errBody.detail || `CRM action failed (${res.status})`);
-  }
+  if (!res.ok) throw await apiFailure(res, `CRM action failed (${res.status})`);
   const data: CopilotExecuteActionResult = await res.json();
   if (data.success && typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("crm-updated", { detail: data }));
@@ -1017,10 +1003,7 @@ export async function transcribeCopilotVoice(
     method: "POST",
     body: formData,
   });
-  if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    throw new Error(errBody.detail || `Voice transcription failed (${res.status})`);
-  }
+  if (!res.ok) throw await apiFailure(res, `Voice transcription failed (${res.status})`);
   return await res.json();
 }
 
@@ -1031,7 +1014,7 @@ export async function fetchLaymanToolGuide(): Promise<{
 }> {
   try {
     const res = await authFetch(`${getBaseUrl()}/copilot/tool-guide`);
-    if (!res.ok) throw new Error("Failed to fetch layman tool guide");
+    if (!res.ok) throw await apiFailure(res, "Failed to fetch layman tool guide");
     return await res.json();
   } catch (err) {
     console.warn("Using fallback layman tool guide:", err);
@@ -1115,7 +1098,7 @@ export interface IntegrationProvider {
 
 export async function fetchIntegrationProviders(): Promise<IntegrationProvider[]> {
   const res = await authFetch(`${getBaseUrl()}/webhooks/providers`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Could not load the connected services (${res.status}).`);
+  if (!res.ok) throw await apiFailure(res, `Could not load the connected services (${res.status}).`);
   return (await res.json()).providers;
 }
 
@@ -2041,10 +2024,7 @@ export async function uploadGuestDocument(
       method: "POST",
       body: formData,
     });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.detail || "Failed to upload document");
-    }
+    if (!res.ok) throw await apiFailure(res, "Failed to upload document");
     return await res.json();
   } catch (e) {
     console.error("uploadGuestDocument error:", e);
@@ -2225,9 +2205,7 @@ export async function sendLeadEmail(leadId: string, subject: string, body: strin
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ subject, body })
     });
-    if (!res.ok) {
-      throw new Error(`Error: ${res.status}`);
-    }
+    if (!res.ok) throw await apiFailure(res, `Error: ${res.status}`);
     return await res.json();
   } catch (error) {
     console.error("Failed to send lead email:", error);
@@ -2243,6 +2221,8 @@ export interface ApiActionDraft {
   status: string;
   created_at: string;
   channel_target?: string;
+  /** The address or number it is written to, when the message has one. */
+  recipient?: string | null;
   channel_badge?: string;
   icon?: string;
   target_entity_type?: string;
@@ -2269,22 +2249,15 @@ const getApiBaseUrl = (): string => {
   return backendOrigin() + "/api/v1";
 };
 
+/** Rejects when the queue cannot be read, so that a failed load never looks like an empty queue. */
 export async function fetchPendingDrafts(status: string = "pending_review", category?: string): Promise<ApiActionDraft[]> {
-  try {
-    const params = new URLSearchParams();
-    if (status) params.append("status", status);
-    if (category && category !== "all") params.append("category", category);
-    const qs = params.toString() ? `?${params.toString()}` : "";
-    const res = await authFetch(`${getApiBaseUrl()}/drafts${qs}`, {
-      cache: 'no-store',
-      headers: getAuthHeaders()
-    });
-    if (!res.ok) throw new Error('Failed to fetch drafts');
-    return await res.json();
-  } catch (err) {
-    console.error(err);
-    return [];
-  }
+  const params = new URLSearchParams();
+  if (status) params.append("status", status);
+  if (category && category !== "all") params.append("category", category);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await authFetch(`${getApiBaseUrl()}/drafts${qs}`, { cache: "no-store", headers: getAuthHeaders() });
+  if (!res.ok) throw await apiFailure(res, `The messages could not be loaded (${res.status})`);
+  return await res.json();
 }
 
 export async function fetchDraftStats(): Promise<DraftStats> {
@@ -2293,7 +2266,7 @@ export async function fetchDraftStats(): Promise<DraftStats> {
       cache: 'no-store',
       headers: getAuthHeaders()
     });
-    if (!res.ok) throw new Error('Failed to fetch draft stats');
+    if (!res.ok) throw await apiFailure(res, 'Failed to fetch draft stats');
     return await res.json();
   } catch (err) {
     console.error(err);
@@ -2322,24 +2295,18 @@ export async function approveDraftAction(
       force_override: forceOverride
     }),
   });
-  if (!res.ok) {
-    if (res.status === 409) {
-      const errData = await res.json().catch(() => ({}));
-      const detail = errData?.detail;
-      const msg = typeof detail === 'object' && detail?.message 
-        ? detail.message 
-        : typeof detail === 'string'
-          ? detail
-          : 'State drift conflict detected';
-      const err = new Error(msg) as any;
-      err.status = 409;
-      err.data = typeof detail === 'object' ? detail : errData;
-      throw err;
-    }
-    const errText = await res.text().catch(() => 'Failed to approve draft');
-    throw new Error(errText || 'Failed to approve draft');
-  }
+  if (!res.ok) throw await apiFailure(res, 'The message was not approved');
   return await res.json();
+}
+
+/** Changes the text of a message that waits for approval. */
+export async function saveDraftForReview(draftId: number, content: string): Promise<void> {
+  const res = await authFetch(`${getApiBaseUrl()}/drafts/${draftId}`, {
+    method: 'PATCH',
+    headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ status: 'pending_review', content }),
+  });
+  if (!res.ok) throw await apiFailure(res, 'The message was not saved');
 }
 
 export async function discardDraftAction(
@@ -2352,22 +2319,8 @@ export async function discardDraftAction(
     headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ reason, operator_name: operatorName }),
   });
-  if (!res.ok) throw new Error('Failed to discard draft');
+  if (!res.ok) throw await apiFailure(res, 'Failed to discard draft');
   return await res.json();
-}
-
-export async function updateDraftStatus(draftId: number, status: string, content: string): Promise<boolean> {
-  try {
-    const res = await authFetch(`${getApiBaseUrl()}/drafts/${draftId}`, {
-      method: 'PATCH',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ status, content }),
-    });
-    return res.ok;
-  } catch (err) {
-    console.error(err);
-    return false;
-  }
 }
 
 export async function batchApproveDraftsAction(
@@ -2392,10 +2345,7 @@ export async function batchApproveDraftsAction(
       operator_name: operatorName
     }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to batch approve action drafts');
-  }
+  if (!res.ok) throw await apiFailure(res, 'Failed to batch approve action drafts');
   return await res.json();
 }
 
@@ -2410,10 +2360,7 @@ export async function dispatchDraftsDigestWhatsApp(): Promise<{
     method: 'POST',
     headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to dispatch WhatsApp drafts digest');
-  }
+  if (!res.ok) throw await apiFailure(res, 'Failed to dispatch WhatsApp drafts digest');
   return await res.json();
 }
 
@@ -2478,10 +2425,7 @@ export async function transcribeVoiceMemo(audio: Blob): Promise<string> {
     headers: getAuthHeaders(),
     body: form,
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to transcribe the recording');
-  }
+  if (!res.ok) throw await apiFailure(res, 'Failed to transcribe the recording');
   const data = await res.json();
   return data.transcript as string;
 }
@@ -2498,10 +2442,7 @@ export async function submitVoiceConsultationMemo(
       operator_name: operatorName
     }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to process voice consultation memo');
-  }
+  if (!res.ok) throw await apiFailure(res, 'Failed to process voice consultation memo');
   return await res.json();
 }
 
@@ -2519,10 +2460,7 @@ export async function generateContinuityArc(
       operator_name: operatorName
     }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to generate 30-day post-retreat continuity arc');
-  }
+  if (!res.ok) throw await apiFailure(res, 'Failed to generate 30-day post-retreat continuity arc');
   return await res.json();
 }
 
@@ -2538,10 +2476,7 @@ export async function fetchContinuityArcs(
     method: 'GET',
     headers: getAuthHeaders(),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to fetch continuity arcs');
-  }
+  if (!res.ok) throw await apiFailure(res, 'Failed to fetch continuity arcs');
   return await res.json();
 }
 
@@ -2560,10 +2495,7 @@ export async function generateGuestPortalToken(intakeId: string): Promise<GuestP
     method: 'POST',
     headers: getAuthHeaders(),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to generate guest portal token');
-  }
+  if (!res.ok) throw await apiFailure(res, 'Failed to generate guest portal token');
   return await res.json();
 }
 
@@ -2572,10 +2504,7 @@ export async function fetchGuestPortalDemoToken(): Promise<GuestPortalTokenRespo
   const res = await authFetch(url, {
     method: 'POST',
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to generate guest demo token');
-  }
+  if (!res.ok) throw await apiFailure(res, 'Failed to generate guest demo token');
   return await res.json();
 }
 
@@ -2596,10 +2525,7 @@ export async function generateStaffRetreatPlan(intakeId: string): Promise<StaffG
     headers: getAuthHeaders(),
     body: JSON.stringify({ intakeId }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to generate staff retreat plan');
-  }
+  if (!res.ok) throw await apiFailure(res, 'Failed to generate staff retreat plan');
   return await res.json();
 }
 
@@ -2782,7 +2708,8 @@ export interface CRMAutomateResponse {
   message: string;
   draft_id: number;
   draft_type: string;
-  recipient_email: string;
+  content: string;
+  recipient_email: string | null;
   status: string;
 }
 
@@ -2868,8 +2795,7 @@ export async function createCrmClient(
     if (res.ok) {
       return await res.json();
     }
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to save client (${res.status})`);
+    throw await apiFailure(res, `Failed to save client (${res.status})`);
   } catch (err) {
     throw err instanceof Error ? err : new Error("CRM backend unreachable — client not saved.");
   }
@@ -2888,14 +2814,7 @@ export async function updateCrmClient(
     if (res.ok) {
       return await res.json();
     }
-    const err = await res.json().catch(() => ({}));
-    // A rejected value comes back as a list of field errors rather than one message.
-    const detail = Array.isArray(err.detail)
-      ? err.detail
-          .map((e: { loc?: unknown[]; msg?: string }) => `${e.loc?.at(-1) ?? "field"}: ${e.msg ?? "invalid"}`)
-          .join("; ")
-      : err.detail;
-    throw new Error(detail || `Failed to update client (${res.status})`);
+    throw await apiFailure(res, `Failed to update client (${res.status})`);
   } catch (err) {
     throw err instanceof Error ? err : new Error("CRM backend unreachable — update not saved.");
   }
@@ -2919,8 +2838,7 @@ export async function logCrmClientActivity(
     if (res.ok) {
       return await res.json();
     }
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to log activity (${res.status})`);
+    throw await apiFailure(res, `Failed to log activity (${res.status})`);
   } catch (err) {
     throw err instanceof Error ? err : new Error("CRM backend unreachable — activity not logged.");
   }
@@ -2950,8 +2868,7 @@ export async function createCrmTrip(
     if (res.ok) {
       return await res.json();
     }
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to create reservation (${res.status})`);
+    throw await apiFailure(res, `Failed to create reservation (${res.status})`);
   } catch (err) {
     throw err instanceof Error ? err : new Error("CRM backend unreachable — reservation not saved.");
   }
@@ -2980,8 +2897,7 @@ export async function updateCrmTripItinerary(
     if (res.ok) {
       return await res.json();
     }
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to update trip (${res.status})`);
+    throw await apiFailure(res, `Failed to update trip (${res.status})`);
   } catch (err) {
     throw err instanceof Error ? err : new Error("CRM backend unreachable — trip update not saved.");
   }
@@ -3019,7 +2935,7 @@ export async function fetchCrmClients(q?: string, tag?: string): Promise<CRMClie
     if (res.ok) {
       return res.rows;
     }
-    throw new Error(`Failed to fetch CRM clients (${res.status})`);
+    throw new Error(`The guests could not be loaded (${res.status})`);
   } catch (err) {
     throw err instanceof Error ? err : new Error("Unable to reach CRM backend.");
   }
@@ -3031,7 +2947,7 @@ export async function fetchCrmClientDetail(clientId: string): Promise<CRMClientD
     if (res.ok) {
       return await res.json();
     }
-    throw new Error(`Failed to fetch client detail (${res.status})`);
+    throw await apiFailure(res, `Failed to fetch client detail (${res.status})`);
   } catch (err) {
     throw err instanceof Error ? err : new Error("Unable to reach CRM backend.");
   }
@@ -3046,7 +2962,7 @@ export async function fetchCrmTrips(sanctuary?: string, status?: string): Promis
     if (res.ok) {
       return res.rows;
     }
-    throw new Error(`Failed to fetch CRM trips (${res.status})`);
+    throw new Error(`The bookings could not be loaded (${res.status})`);
   } catch (err) {
     throw err instanceof Error ? err : new Error("Unable to reach CRM backend.");
   }
@@ -3058,28 +2974,46 @@ export async function fetchCrmTripDetail(tripId: string): Promise<CRMTripDetailR
     if (res.ok) {
       return await res.json();
     }
-    throw new Error(`Failed to fetch trip detail (${res.status})`);
+    throw await apiFailure(res, `Failed to fetch trip detail (${res.status})`);
   } catch (err) {
     throw err instanceof Error ? err : new Error("Unable to reach CRM backend.");
   }
 }
 
+export type TripMessageAction = "draft_welcome" | "draft_packing_guide" | "draft_flight_coordination" | "draft_post_retreat_arc";
+
+export interface TripMessagePreview {
+  audience: "guest" | "air_desk";
+  subject: string;
+  body: string;
+  /** Null when there is no real address on file. */
+  email: string | null;
+  phone: string | null;
+  /** Whether approving really sends it. */
+  email_is_live: boolean;
+  whatsapp_is_live: boolean;
+}
+
+/** The message as it would be written. Saves nothing. */
+export async function previewTripMessage(tripId: string, actionType: TripMessageAction): Promise<TripMessagePreview> {
+  const res = await sidecarFetch(`/crm/trips/${encodeURIComponent(tripId)}/message-preview?action_type=${actionType}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw await apiFailure(res, "The message could not be loaded");
+  return await res.json();
+}
+
+/** Puts a message in the review queue. Without `message` the standard letter is used as it is. */
 export async function automateCrmTripOutreach(
   tripId: string,
-  actionType: "draft_welcome" | "draft_packing_guide" | "draft_flight_coordination" | "draft_post_retreat_arc",
-  operatorName: string = "Kareena Islam"
+  actionType: TripMessageAction,
+  message?: { channel: "email" | "whatsapp"; subject?: string; body: string }
 ): Promise<CRMAutomateResponse> {
-  const params = new URLSearchParams({
-    action_type: actionType,
-    operator_name: operatorName,
-  });
-  const res = await sidecarFetch(`/crm/trips/${encodeURIComponent(tripId)}/automate?${params.toString()}`, {
+  const res = await sidecarFetch(`/crm/trips/${encodeURIComponent(tripId)}/automate?action_type=${actionType}`, {
     method: "POST",
+    ...(message ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(message) } : {}),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to trigger CRM automation");
-  }
+  if (!res.ok) throw await apiFailure(res, "The message was not written");
   return await res.json();
 }
 
@@ -3097,10 +3031,7 @@ export async function updateCrmTripFlightDelay(
   const res = await sidecarFetch(`/crm/trips/${encodeURIComponent(tripId)}/flight-delay?${params.toString()}`, {
     method: "POST",
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to record flight delay");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to record flight delay");
   return await res.json();
 }
 
@@ -3124,10 +3055,7 @@ export async function upgradeCrmTripSuiteTier(
   const res = await sidecarFetch(`/crm/trips/${encodeURIComponent(tripId)}/upgrade?${params.toString()}`, {
     method: "POST",
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to upgrade room tier");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to upgrade room tier");
   return await res.json();
 }
 
@@ -3145,10 +3073,7 @@ export async function triageCrmClientClinicalProfile(
   const res = await sidecarFetch(`/crm/clients/${encodeURIComponent(clientId)}/clinical-triage`, {
     method: "POST",
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to triage clinical profile");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to triage clinical profile");
   return await res.json();
 }
 
@@ -3175,10 +3100,7 @@ export async function freezeCrmTripMedicalEmergency(
   const res = await sidecarFetch(`/crm/trips/${encodeURIComponent(tripId)}/emergency-medical-freeze?${params.toString()}`, {
     method: "POST",
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to execute clinical freeze");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to execute clinical freeze");
   return await res.json();
 }
 
@@ -3210,10 +3132,7 @@ export async function cancelCrmTripWithPolicy(
   const res = await sidecarFetch(`/crm/trips/${encodeURIComponent(tripId)}/cancellation?${params.toString()}`, {
     method: "POST",
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to process cancellation");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to process cancellation");
   return await res.json();
 }
 
@@ -3259,8 +3178,7 @@ export async function recordCrmTripSplitPayment(
     if (res.ok) {
       return await res.json();
     }
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || `Failed to record payment (${res.status})`);
+    throw await apiFailure(res, `Failed to record payment (${res.status})`);
   } catch (err) {
     throw err instanceof Error ? err : new Error("CRM backend unreachable — payment not recorded.");
   }
@@ -3283,10 +3201,7 @@ export async function fetchSanctuaryDietaryManifest(
   generated_at: string;
 }> {
   const res = await sidecarFetch(`/crm/sanctuaries/${encodeURIComponent(sanctuarySlug)}/dietary-manifest`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to fetch kitchen manifest");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to fetch kitchen manifest");
   return await res.json();
 }
 
@@ -3318,10 +3233,7 @@ export async function reportCrmAviationDivert(
   const res = await sidecarFetch(`/crm/trips/${encodeURIComponent(tripId)}/aviation-divert?${params.toString()}`, {
     method: "POST",
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to report aviation diversion");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to report aviation diversion");
   return await res.json();
 }
 
@@ -3361,10 +3273,7 @@ export async function atomicReserveSanctuaryCohort(
   const res = await sidecarFetch(`/crm/cohorts/${encodeURIComponent(sanctuarySlug)}/atomic-reserve?${params.toString()}`, {
     method: "POST",
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to execute atomic cohort reservation");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to execute atomic cohort reservation");
   return await res.json();
 }
 
@@ -3396,10 +3305,7 @@ export async function postponeCohortForceMajeure(
   const res = await sidecarFetch(`/crm/cohorts/${encodeURIComponent(sanctuarySlug)}/force-majeure-postponement?${params.toString()}`, {
     method: "POST",
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to execute force majeure postponement");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to execute force majeure postponement");
   return await res.json();
 }
 
@@ -3431,10 +3337,7 @@ export async function triageSomaticPulseTelemetry(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to triage somatic pulse telemetry");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to triage somatic pulse telemetry");
   return await res.json();
 }
 
@@ -3487,10 +3390,7 @@ export async function resequenceCohortFlightDisruptions(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to re-sequence cohort flight disruptions");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to re-sequence cohort flight disruptions");
   return await res.json();
 }
 
@@ -3532,10 +3432,7 @@ export async function triggerAllergenQuarantineProtocol(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to trigger allergen quarantine protocol");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to trigger allergen quarantine protocol");
   return await res.json();
 }
 
@@ -3574,10 +3471,7 @@ export async function processPrivateCharterManifest(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to process private charter manifest");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to process private charter manifest");
   return await res.json();
 }
 
@@ -3609,10 +3503,7 @@ export async function resolveRoomAllocationConflict(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to resolve room allocation conflict");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to resolve room allocation conflict");
   return await res.json();
 }
 
@@ -3639,10 +3530,7 @@ export async function pivotCohortWeatherItinerary(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to pivot cohort weather itinerary");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to pivot cohort weather itinerary");
   return await res.json();
 }
 
@@ -3671,10 +3559,7 @@ export async function ingestReviewWithSentimentTriage(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to ingest review with sentiment triage");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to ingest review with sentiment triage");
   return await res.json();
 }
 
@@ -3706,10 +3591,7 @@ export async function handleLostLuggageEmergency(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to handle lost luggage emergency");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to handle lost luggage emergency");
   return await res.json();
 }
 
@@ -3739,10 +3621,7 @@ export async function triageThermalShockEscalation(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to triage thermal shock escalation");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to triage thermal shock escalation");
   return await res.json();
 }
 
@@ -3788,10 +3667,7 @@ export async function settleMultiGuestSplitFolio(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to settle multi-guest split folio");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to settle multi-guest split folio");
   return await res.json();
 }
 
@@ -3823,10 +3699,7 @@ export async function verifyPassportImmigrationValidity(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to verify passport validity");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to verify passport validity");
   return await res.json();
 }
 
@@ -3859,10 +3732,7 @@ export async function scheduleBodyworkSession(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to schedule bodywork session");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to schedule bodywork session");
   return await res.json();
 }
 
@@ -3915,10 +3785,7 @@ export async function fetchAiAutomationPlaybooks(category?: string): Promise<{
   if (category && category !== "ALL") params.set("category", category);
   const qs = params.toString() ? `?${params.toString()}` : "";
   const res = await sidecarFetch(`/copilot/playbooks${qs}`);
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to fetch AI automation playbooks");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to fetch AI automation playbooks");
   return await res.json();
 }
 
@@ -3946,10 +3813,7 @@ export async function executeAiAutomationPlaybook(
       operator_name: operatorName,
     }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to execute AI automation playbook");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to execute AI automation playbook");
   return await res.json();
 }
 
@@ -3960,10 +3824,7 @@ export async function recordClinicalClearance(intakeId: string, reason: string):
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reason }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to record the clearance');
-  }
+  if (!res.ok) throw await apiFailure(res, 'Failed to record the clearance');
 }
 
 // =============================================================================
@@ -4005,7 +3866,7 @@ export interface CRMCohortItem {
 
 export async function fetchCrmCohorts(): Promise<CRMCohortItem[]> {
   const res = await sidecarFetch(`/crm/cohorts`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Failed to fetch sanctuary cohorts");
+  if (!res.ok) throw await apiFailure(res, "Failed to fetch sanctuary cohorts");
   return await res.json();
 }
 
@@ -4035,10 +3896,7 @@ export async function createCrmCohort(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to create retreat cohort");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to create retreat cohort");
   return await res.json();
 }
 
@@ -4051,10 +3909,7 @@ export async function updateCrmCohort(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to update retreat cohort");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to update retreat cohort");
   return await res.json();
 }
 
@@ -4081,10 +3936,7 @@ export async function stageCohortChaserBatch(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to stage chaser batch");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to stage chaser batch");
   return await res.json();
 }
 
@@ -4124,7 +3976,7 @@ export async function fetchCrmCommissions(sanctuarySlug?: string): Promise<{
 }> {
   const qs = sanctuarySlug && sanctuarySlug !== "ALL" ? `?sanctuary_slug=${encodeURIComponent(sanctuarySlug)}` : "";
   const res = await sidecarFetch(`/crm/commissions${qs}`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Failed to fetch commission ledger");
+  if (!res.ok) throw await apiFailure(res, "Failed to fetch commission ledger");
   return await res.json();
 }
 
@@ -4151,10 +4003,7 @@ export async function createCrmCommission(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to create commission entry");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to create commission entry");
   return await res.json();
 }
 
@@ -4167,10 +4016,7 @@ export async function updateCrmCommission(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to update commission entry");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to update commission entry");
   return await res.json();
 }
 
@@ -4190,10 +4036,7 @@ export async function promoteWaitlistGuest(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Could not promote waitlisted guest");
-  }
+  if (!res.ok) throw await apiFailure(res, "Could not promote waitlisted guest");
   return await res.json();
 }
 
@@ -4217,7 +4060,7 @@ export async function fetchRoommateMatches(sanctuarySlug: string): Promise<{
   const res = await sidecarFetch(`/crm/cohorts/${encodeURIComponent(sanctuarySlug)}/roommate-matches`, {
     cache: "no-store",
   });
-  if (!res.ok) throw new Error("Failed to fetch roommate matches");
+  if (!res.ok) throw await apiFailure(res, "Failed to fetch roommate matches");
   return await res.json();
 }
 
@@ -4235,10 +4078,7 @@ export async function pairCohortRoommates(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to pair roommates");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to pair roommates");
   return await res.json();
 }
 
@@ -4307,7 +4147,7 @@ export interface CRMTodayResponse {
 
 export async function fetchCrmToday(): Promise<CRMTodayResponse> {
   const res = await sidecarFetch(`/crm/today`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Could not load today's list (${res.status})`);
+  if (!res.ok) throw await apiFailure(res, `Could not load today's list (${res.status})`);
   return await res.json();
 }
 
@@ -4322,7 +4162,7 @@ export async function fetchCrmTasks(params?: {
   if (params?.assigned_to) sp.set("assigned_to", params.assigned_to);
   const qs = sp.toString() ? `?${sp.toString()}` : "";
   const res = await sidecarFetch(`/crm/tasks${qs}`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Failed to fetch advisor tasks");
+  if (!res.ok) throw await apiFailure(res, "Failed to fetch advisor tasks");
   return await res.json();
 }
 
@@ -4341,10 +4181,7 @@ export async function createCrmTask(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to create advisor task");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to create advisor task");
   return await res.json();
 }
 
@@ -4357,10 +4194,7 @@ export async function updateCrmTask(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to update advisor task");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to update advisor task");
   return await res.json();
 }
 
@@ -4385,7 +4219,7 @@ export async function fetchTaskTemplates(
   tripId: string
 ): Promise<{ trip_id: string; dates: string | null; templates: CRMTaskTemplatePreview[] }> {
   const res = await sidecarFetch(`/crm/trips/${encodeURIComponent(tripId)}/task-templates`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`Could not load the checklists (${res.status})`);
+  if (!res.ok) throw await apiFailure(res, `Could not load the checklists (${res.status})`);
   return await res.json();
 }
 
@@ -4399,10 +4233,7 @@ export async function applyTaskTemplate(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ template_id: templateId, task_keys: taskKeys }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "The checklist was not added");
-  }
+  if (!res.ok) throw await apiFailure(res, "The checklist was not added");
   return await res.json();
 }
 
@@ -4412,9 +4243,8 @@ async function changeTrip<T>(path: string, method: "POST" | "DELETE", body?: unk
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Nothing was saved (${res.status}). Try again.`);
-  return data;
+  if (!res.ok) throw await apiFailure(res, `Nothing was saved (${res.status}). Try again.`);
+  return await res.json();
 }
 
 /** `expectedPaid` is the total on screen. The server refuses when someone recorded a payment in the meantime. */
@@ -4444,10 +4274,7 @@ export async function executeBulkTripAction(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Bulk action failed");
-  }
+  if (!res.ok) throw await apiFailure(res, "Bulk action failed");
   return await res.json();
 }
 
@@ -4477,7 +4304,7 @@ export interface DuplicateClientPair {
 
 export async function fetchDuplicateClients(): Promise<{ count: number; pairs: DuplicateClientPair[] }> {
   const res = await sidecarFetch(`/crm/clients/duplicates`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Failed to scan duplicate guests");
+  if (!res.ok) throw await apiFailure(res, "Failed to scan duplicate guests");
   return await res.json();
 }
 
@@ -4493,10 +4320,7 @@ export async function mergeDuplicateClients(
       duplicate_client_id: duplicateClientId,
     }),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to merge duplicate guest records");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to merge duplicate guest records");
   return await res.json();
 }
 
@@ -4513,7 +4337,7 @@ export interface CRMAuditEventItem {
 
 export async function fetchCrmAuditLog(limit: number = 50): Promise<CRMAuditEventItem[]> {
   const res = await sidecarFetch(`/crm/audit-log?limit=${limit}`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Failed to fetch staff audit log");
+  if (!res.ok) throw await apiFailure(res, "Failed to fetch staff audit log");
   return await res.json();
 }
 
@@ -4526,6 +4350,6 @@ export interface LiveFxRatesResponse {
 
 export async function fetchLiveFxRates(refresh: boolean = false): Promise<LiveFxRatesResponse> {
   const res = await sidecarFetch(`/crm/fx-rates${refresh ? "?refresh=true" : ""}`, { cache: "no-store" });
-  if (!res.ok) throw new Error("Failed to fetch FX rates");
+  if (!res.ok) throw await apiFailure(res, "Failed to fetch FX rates");
   return await res.json();
 }

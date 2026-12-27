@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { 
   fetchPendingDrafts, 
   fetchDraftStats, 
@@ -32,6 +32,10 @@ import {
   RefreshCw, 
   Smartphone
 } from "lucide-react";
+import { ApiError, failureText } from "@/lib/api-error";
+import { formatMoment } from "@/lib/crm-display";
+import { askToConfirm, notify } from "@/lib/portal-dialog";
+import { draftTypeLabel } from "./labels";
 import ActionReviewModal from "./ActionReviewModal";
 
 export default function DraftsQueuePage() {
@@ -52,35 +56,44 @@ export default function DraftsQueuePage() {
   const [selectedDraft, setSelectedDraft] = useState<ApiActionDraft | null>(null);
   const [selectedConflict, setSelectedConflict] = useState<{ error_code?: string; message?: string; findings?: string[] } | null>(null);
   const [dispatchingId, setDispatchingId] = useState<number | null>(null);
-  const [actionNotice, setActionNotice] = useState<{ message: string; type: "success" | "info" } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadRequest = useRef(0);
 
-  useEffect(() => {
-    loadData();
-    const handleUpdate = () => loadData();
-    window.addEventListener("drafts-updated", handleUpdate);
-    return () => window.removeEventListener("drafts-updated", handleUpdate);
-  }, [activeTab]);
-
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = useCallback(async () => {
+    const request = ++loadRequest.current;
     try {
-      const [draftsData, statsData] = await Promise.all([
-        fetchPendingDrafts("open", activeTab),
-        fetchDraftStats()
-      ]);
+      const [draftsData, statsData] = await Promise.all([fetchPendingDrafts("open", activeTab), fetchDraftStats()]);
+      if (request !== loadRequest.current) return; // another tab was chosen meanwhile
       setDrafts(draftsData);
       setStats(statsData);
+      setLoadError(null);
     } catch (err) {
-      console.error("Failed to load drafts queue:", err);
+      if (request === loadRequest.current) setLoadError(failureText(err, "The messages could not be loaded."));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === loadRequest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, [activeTab]);
+
+  useEffect(() => {
+    void loadData();
+    window.addEventListener("drafts-updated", loadData);
+    return () => window.removeEventListener("drafts-updated", loadData);
+  }, [loadData]);
 
   const handleRefresh = () => {
     setRefreshing(true);
-    loadData();
+    void loadData();
+  };
+
+  /** Reloads this list, and the counts elsewhere in the portal. */
+  const announceChange = () => window.dispatchEvent(new Event("drafts-updated"));
+
+  const reportApproved = (draft: ApiActionDraft, result?: Record<string, unknown>) => {
+    notify(`${draft.guest_name}: ${result?.action_taken || "approved"}`);
+    announceChange();
   };
 
   const handleQuickApprove = async (e: React.MouseEvent, draft: ApiActionDraft) => {
@@ -88,67 +101,57 @@ export default function DraftsQueuePage() {
     setDispatchingId(draft.id);
     try {
       const res = await approveDraftAction(draft.id);
-      const actionText = res.dispatch_result?.action_taken || "Action dispatched successfully.";
-      setActionNotice({
-        message: `Approved & Dispatched Draft #${draft.id}: ${actionText}`,
-        type: "success"
-      });
-      window.dispatchEvent(new Event("drafts-updated"));
-      await loadData();
-    } catch (err: any) {
-      if (err?.status === 409) {
+      reportApproved(draft, res.dispatch_result);
+    } catch (err) {
+      notify(failureText(err, "The message was not approved."), "error");
+      if (err instanceof ApiError && err.status === 409) {
         setSelectedConflict(err.data ?? null);
         setSelectedDraft(draft);
-        setActionNotice({
-          message: `Notice for Draft #${draft.id}: ${err.message} Please review it before approving.`,
-          type: "info"
-        });
-      } else {
-        alert(`Approval failed: ${err?.message || "Unknown error"}`);
-        await loadData();
       }
+      announceChange();
     } finally {
       setDispatchingId(null);
-      setTimeout(() => setActionNotice(null), 6000);
     }
   };
 
-  const handleQuickDiscard = async (e: React.MouseEvent, draftId: number) => {
+  const handleQuickDiscard = async (e: React.MouseEvent, draft: ApiActionDraft) => {
     e.stopPropagation();
-    if (!confirm("Are you sure you want to discard this draft?")) return;
+    const confirmed = await askToConfirm({
+      title: `Discard this message for ${draft.guest_name}?`,
+      body: "It will not be sent.",
+      confirmLabel: "Discard",
+      danger: true,
+    });
+    if (!confirmed) return;
     try {
-      await discardDraftAction(draftId);
-      setActionNotice({
-        message: `Draft #${draftId} discarded from queue.`,
-        type: "info"
-      });
-      window.dispatchEvent(new Event("drafts-updated"));
-      await loadData();
-    } catch (err: any) {
-      alert(`Discard failed: ${err?.message || "Unknown error"}`);
-    } finally {
-      setTimeout(() => setActionNotice(null), 5000);
+      await discardDraftAction(draft.id);
+      notify(`The message for ${draft.guest_name} was discarded.`);
+      announceChange();
+    } catch (err) {
+      notify(failureText(err, "The message was not discarded."), "error");
     }
   };
 
   const handleBatchApproveRoutine = async () => {
-    if (!confirm("Approve all routine communications (email replies, guest confirmations, priority welcomes)? Clinical reviews will remain protected for individual review.")) return;
+    const confirmed = await askToConfirm({
+      title: "Approve and send all routine messages?",
+      body: "These are email replies, booking confirmations and welcome letters. Health reviews, texts and staff notices stay here for your own look.",
+      confirmLabel: "Approve and send",
+    });
+    if (!confirmed) return;
     setBatchApproving(true);
     try {
       const res = await batchApproveDraftsAction(undefined, "routine");
-      setActionNotice({
-        message: res.failed_count
-          ? `Approved ${res.approved_count} routine drafts. ${res.failed_count} were not sent: ${(res.failures ?? []).map((f) => f.guest_name).filter(Boolean).join(", ")}. Open each one below to see why.`
-          : `Approved ${res.approved_count} routine drafts. Clinical reviews, texts and staff notices still need your own look.`,
-        type: res.failed_count ? "info" : "success"
-      });
-      window.dispatchEvent(new Event("drafts-updated"));
-      await loadData();
-    } catch (err: any) {
-      alert(`Batch approval failed: ${err?.message || "Unknown error"}`);
+      notify(`Routine messages approved: ${res.approved_count}.`);
+      if (res.failed_count) {
+        const names = (res.failures ?? []).map((f) => f.guest_name).filter(Boolean).join(", ");
+        notify(`Not sent: ${res.failed_count} (${names}). Open each one to see why.`, "error");
+      }
+      announceChange();
+    } catch (err) {
+      notify(failureText(err, "The routine messages were not approved."), "error");
     } finally {
       setBatchApproving(false);
-      setTimeout(() => setActionNotice(null), 7000);
     }
   };
 
@@ -156,15 +159,11 @@ export default function DraftsQueuePage() {
     setSendingDigest(true);
     try {
       const res = await dispatchDraftsDigestWhatsApp();
-      setActionNotice({
-        message: `Dispatched Founder WhatsApp Digest to ${res.recipient} (${res.pending_count} pending drafts summarized).`,
-        type: "success"
-      });
-    } catch (err: any) {
-      alert(`WhatsApp digest failed: ${err?.message || "Unknown error"}`);
+      notify(`Summary of ${res.pending_count} waiting messages sent to ${res.recipient}.`);
+    } catch (err) {
+      notify(failureText(err, "The WhatsApp summary was not sent."), "error");
     } finally {
       setSendingDigest(false);
-      setTimeout(() => setActionNotice(null), 7000);
     }
   };
 
@@ -172,57 +171,34 @@ export default function DraftsQueuePage() {
     setRunningSweep(true);
     try {
       const res = await triggerPreDepartureMilestoneSweep({ dry_run: false });
-      setActionNotice({
-        message: `Milestone sweep (${res.date}): staged ${res.staged_count} reminder draft(s) (${res.skipped_duplicates} already staged).`,
-        type: res.staged_count > 0 ? "success" : "info",
-      });
-      window.dispatchEvent(new Event("drafts-updated"));
-      await loadData();
-    } catch (err: any) {
-      alert(`Milestone sweep failed: ${err?.message || "Unknown error"}`);
+      notify(`New reminders to review: ${res.staged_count}. Already written before: ${res.skipped_duplicates}.`);
+      announceChange();
+    } catch (err) {
+      notify(failureText(err, "The reminders were not written."), "error");
     } finally {
       setRunningSweep(false);
-      setTimeout(() => setActionNotice(null), 7000);
     }
   };
 
+  // The review window shows what went wrong itself, so a failure goes back to it with the edited text still there.
   const handleModalApprove = async (newContent: string, forceOverride?: boolean) => {
     if (!selectedDraft) return;
     try {
       const res = await approveDraftAction(selectedDraft.id, newContent, undefined, forceOverride);
       setSelectedDraft(null);
-      setActionNotice({
-        message: `Approved & Dispatched Draft #${selectedDraft.id}: ${res.dispatch_result?.action_taken || "Executed"}`,
-        type: "success"
-      });
-      window.dispatchEvent(new Event("drafts-updated"));
-      await loadData();
-    } catch (err: any) {
-      if (err?.status === 409) {
-        throw err;
-      }
-      alert(`Approval failed: ${err?.message || "Unknown error"}`);
-    } finally {
-      setTimeout(() => setActionNotice(null), 6000);
+      reportApproved(selectedDraft, res.dispatch_result);
+    } catch (err) {
+      announceChange();
+      throw err;
     }
   };
 
   const handleModalDiscard = async () => {
     if (!selectedDraft) return;
-    try {
-      await discardDraftAction(selectedDraft.id);
-      setSelectedDraft(null);
-      setActionNotice({
-        message: `Draft #${selectedDraft.id} discarded.`,
-        type: "info"
-      });
-      window.dispatchEvent(new Event("drafts-updated"));
-      await loadData();
-    } catch (err: any) {
-      alert(`Discard failed: ${err?.message || "Unknown error"}`);
-    } finally {
-      setTimeout(() => setActionNotice(null), 5000);
-    }
+    await discardDraftAction(selectedDraft.id);
+    setSelectedDraft(null);
+    notify(`The message for ${selectedDraft.guest_name} was discarded.`);
+    announceChange();
   };
 
   const getChannelIcon = (badge?: string) => {
@@ -239,26 +215,14 @@ export default function DraftsQueuePage() {
     }
   };
 
-  const getTypeLabel = (type: string) => {
-    if (type === "post_retreat_integration") return "Post-Retreat Follow-Up";
-    if (type === "guest_email_confirmation") return "Pre-Arrival Welcome Guide";
-    if (type === "priority_circle_welcome") return "Priority Circle Invitation";
-    if (type === "pre_departure_chaser") return "Pre-Departure Milestone Reminder";
-    if (type === "waitlist_promotion_invite") return "Waitlist 48h Hold Offer";
-    if (type === "roommate_pair_confirmation") return "Roommate Pairing Confirmation";
-    if (type === "bulk_cohort_update") return "Cohort Group Update";
-    if (type === "whatsapp_reply") return "WhatsApp Concierge Reply";
-    return type.split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
-  };
-
   const filterTabs = [
-    { id: "all", label: "All Pending Tasks", count: stats.total_pending },
-    { id: "travel", label: "Flight & Chauffeur", count: stats.by_category.travel || 0 },
-    { id: "intake", label: "Intakes & Itineraries", count: stats.by_category.intake || 0 },
-    { id: "email", label: "Concierge & Post-Retreat", count: stats.by_category.email || 0 },
-    { id: "sms", label: "Twilio SMS", count: stats.by_category.sms || 0 },
-    { id: "clinical", label: "Elevated Safety Flags", count: stats.by_category.clinical || 0 },
-    { id: "manifest", label: "Manifest Audits", count: stats.by_category.manifest || 0 },
+    { id: "all", label: "All", count: stats.total_pending },
+    { id: "travel", label: "Flights and pickups", count: stats.by_category.travel || 0 },
+    { id: "intake", label: "Inquiries and holds", count: stats.by_category.intake || 0 },
+    { id: "email", label: "Emails", count: stats.by_category.email || 0 },
+    { id: "sms", label: "Texts and WhatsApp", count: stats.by_category.sms || 0 },
+    { id: "clinical", label: "Health", count: stats.by_category.clinical || 0 },
+    { id: "manifest", label: "List checks", count: stats.by_category.manifest || 0 },
   ];
 
 
@@ -269,13 +233,13 @@ export default function DraftsQueuePage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-2">
-            <h1 className="text-3xl font-serif text-[#2D3E35] tracking-tight">Founder Action Review Queue</h1>
+            <h1 className="text-3xl font-serif text-[#2D3E35] tracking-tight">Messages to review</h1>
             <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-medium">
-              100% Founder Approval Guaranteed
+              Nothing is sent without your approval
             </span>
           </div>
           <p className="text-sm text-[#5C6B5E] mt-1">
-            All automated guest inquiries, flight updates, partner notices, and concierge messages wait here for your review and 1-click approval before being sent.
+            Guest letters, flight updates and staff notices wait here until you approve them.
           </p>
         </div>
 
@@ -284,42 +248,42 @@ export default function DraftsQueuePage() {
             onClick={handleBatchApproveRoutine}
             disabled={batchApproving || stats.total_pending === 0}
             className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#2D3E35] hover:bg-[#1E2B24] rounded-xl transition-colors shadow-sm disabled:opacity-50"
-            title="Approve routine email replies and welcome confirmations at once"
+            title="Approve email replies, confirmations and welcome letters at once"
           >
             {batchApproving ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
             )}
-            <span>Approve Routine</span>
+            <span>Approve routine messages</span>
           </button>
 
           <button 
             onClick={handleRunMilestoneSweep}
             disabled={runningSweep}
             className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-medium text-[#2D3E35] bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-xl transition-colors shadow-sm disabled:opacity-50"
-            title="Scan active cohorts for T-60 / T-30 / T-14 / T-7 missing items and stage drafts"
+            title="Write reminders for guests whose retreat starts in 60, 30, 14 or 7 days and who still owe something"
           >
             {runningSweep ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-700" />
             ) : (
               <Clock className="w-3.5 h-3.5 text-amber-700" />
             )}
-            <span>Milestone Sweep</span>
+            <span>Write due reminders</span>
           </button>
 
           <button 
             onClick={handleSendWhatsAppDigest}
             disabled={sendingDigest}
             className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-xl transition-colors shadow-sm disabled:opacity-50"
-            title="Send interactive WhatsApp summary card to founder"
+            title="Send a summary of what is waiting to the founders' WhatsApp"
           >
             {sendingDigest ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
             ) : (
               <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
             )}
-            <span>WhatsApp Digest</span>
+            <span>WhatsApp summary</span>
           </button>
 
           <button 
@@ -336,51 +300,50 @@ export default function DraftsQueuePage() {
       {/* Stats Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-white rounded-2xl p-4 border border-[#E5DDD0] shadow-sm">
-          <p className="text-xs text-[#5C6B5E] font-medium uppercase tracking-wider">Pending Founder Review</p>
+          <p className="text-xs text-[#5C6B5E] font-medium uppercase tracking-wider">Waiting for review</p>
           <p className="text-2xl font-serif font-bold text-[#2D3E35] mt-1">{stats.total_pending}</p>
           <div className="flex items-center space-x-1 text-[11px] text-amber-700 mt-1">
             <Clock className="w-3 h-3" />
-            <span>{stats.total_failed ? `${stats.total_failed} could not be sent` : "Awaiting authorization"}</span>
+            <span>{stats.total_failed ? `${stats.total_failed} could not be sent` : "Waiting for you"}</span>
           </div>
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-[#E5DDD0] shadow-sm">
-          <p className="text-xs text-[#5C6B5E] font-medium uppercase tracking-wider">Approved & Dispatched</p>
+          <p className="text-xs text-[#5C6B5E] font-medium uppercase tracking-wider">Approved</p>
           <p className="text-2xl font-serif font-bold text-emerald-800 mt-1">{stats.total_approved}</p>
           <div className="flex items-center space-x-1 text-[11px] text-emerald-700 mt-1">
             <Check className="w-3 h-3" />
-            <span>Delivered &amp; Sent</span>
+            <span>All time</span>
           </div>
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-[#E5DDD0] shadow-sm">
-          <p className="text-xs text-[#5C6B5E] font-medium uppercase tracking-wider">Flight & Chauffeur Alerts</p>
+          <p className="text-xs text-[#5C6B5E] font-medium uppercase tracking-wider">Flights and pickups</p>
           <p className="text-2xl font-serif font-bold text-sky-800 mt-1">{stats.by_category.travel || 0}</p>
           <div className="flex items-center space-x-1 text-[11px] text-sky-700 mt-1">
             <Plane className="w-3 h-3" />
-            <span>Grand Travel & Cirium</span>
+            <span>For the air desk</span>
           </div>
         </div>
 
         <div className="bg-white rounded-2xl p-4 border border-[#E5DDD0] shadow-sm">
-          <p className="text-xs text-[#5C6B5E] font-medium uppercase tracking-wider">Sanctuary CRM Intakes & Holds</p>
+          <p className="text-xs text-[#5C6B5E] font-medium uppercase tracking-wider">Inquiries and holds</p>
           <p className="text-2xl font-serif font-bold text-indigo-800 mt-1">{stats.by_category.intake || 0}</p>
           <div className="flex items-center space-x-1 text-[11px] text-indigo-700 mt-1">
             <ShieldCheck className="w-3 h-3" />
-            <span>Native tags sync</span>
+            <span>Go into the CRM when approved</span>
           </div>
         </div>
       </div>
 
-      {/* 3-Step Automation Ease Banner for Non-Technical Staff */}
       <div className="bg-[#FAF7F2] border border-[#E5DDD0] rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-start gap-3 flex-1">
           <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">
             1
           </div>
           <div>
-            <p className="text-xs font-bold text-[#2D3E35]">AI Prepares the Draft</p>
-            <p className="text-[11px] text-[#5C6B5E]">Messages, airport driver schedules, and invoices are drafted automatically as inquiries arrive.</p>
+            <p className="text-xs font-bold text-[#2D3E35]">Kai writes a draft</p>
+            <p className="text-[11px] text-[#5C6B5E]">Letters, reminders and flight notes are written when they are due or when you ask for them.</p>
           </div>
         </div>
 
@@ -391,8 +354,8 @@ export default function DraftsQueuePage() {
             2
           </div>
           <div>
-            <p className="text-xs font-bold text-[#2D3E35]">You Review &amp; Edit</p>
-            <p className="text-[11px] text-[#5C6B5E]">Click any draft to read or tweak the wording in plain English before sending.</p>
+            <p className="text-xs font-bold text-[#2D3E35]">You read and edit it</p>
+            <p className="text-[11px] text-[#5C6B5E]">Open a message to read it or change its wording.</p>
           </div>
         </div>
 
@@ -403,38 +366,22 @@ export default function DraftsQueuePage() {
             3
           </div>
           <div>
-            <p className="text-xs font-bold text-[#2D3E35]">1-Click Send</p>
-            <p className="text-[11px] text-[#5C6B5E]">Click Approve when ready. Nothing is ever sent to a guest without your say-so.</p>
+            <p className="text-xs font-bold text-[#2D3E35]">You approve it</p>
+            <p className="text-[11px] text-[#5C6B5E]">It is sent when you press Approve, and not before.</p>
           </div>
         </div>
       </div>
-
-      {/* Action Notification Banner */}
-      {actionNotice && (
-        <div className={`p-4 rounded-xl border flex items-center justify-between text-sm animate-in fade-in duration-200 ${
-          actionNotice.type === "success" 
-            ? "bg-emerald-50 text-emerald-900 border-emerald-200" 
-            : "bg-amber-50 text-amber-900 border-amber-200"
-        }`}>
-          <div className="flex items-center space-x-2">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-            <span className="font-medium">{actionNotice.message}</span>
-          </div>
-          <button 
-            onClick={() => setActionNotice(null)}
-            className="text-xs font-semibold underline hover:opacity-75"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {/* Category Tabs */}
       <div className="flex items-center space-x-1 border-b border-[#E5DDD0] overflow-x-auto pb-1 scrollbar-none">
         {filterTabs.map(tab => (
           <button
             key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => {
+              if (tab.id === activeTab) return;
+              setLoading(true);
+              setActiveTab(tab.id);
+            }}
             className={`flex items-center space-x-2 px-4 py-2.5 rounded-t-xl text-xs font-medium whitespace-nowrap transition-colors ${
               activeTab === tab.id
                 ? "bg-white text-[#2D3E35] border-t-2 border-t-[#C07D63] border-x border-[#E5DDD0] shadow-sm font-semibold"
@@ -457,16 +404,23 @@ export default function DraftsQueuePage() {
       {loading ? (
         <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-[#E5DDD0]">
           <div className="w-8 h-8 rounded-full border-3 border-[#C07D63] border-t-transparent animate-spin" />
-          <p className="text-xs text-[#5C6B5E] mt-3">Loading action drafts queue...</p>
+          <p className="text-xs text-[#5C6B5E] mt-3">Loading messages…</p>
+        </div>
+      ) : loadError ? (
+        <div role="alert" className="bg-rose-50 rounded-2xl border border-rose-200 p-8 text-center text-sm text-rose-900 space-y-3">
+          <p>{loadError}</p>
+          <button type="button" onClick={handleRefresh} className="font-semibold underline cursor-pointer">
+            Try again
+          </button>
         </div>
       ) : drafts.length === 0 ? (
         <div className="bg-white rounded-2xl border border-[#E5DDD0] p-16 text-center shadow-sm">
           <div className="w-14 h-14 bg-emerald-50 rounded-full flex items-center justify-center mx-auto mb-4 border border-emerald-100">
             <CheckCircle2 className="w-7 h-7 text-emerald-600" />
           </div>
-          <h3 className="text-xl font-serif text-[#2D3E35] mb-2">All Caught Up! 🎉</h3>
+          <h3 className="text-xl font-serif text-[#2D3E35] mb-2">All caught up</h3>
           <p className="text-sm text-[#5C6B5E] max-w-md mx-auto">
-            Every draft message in this category has been reviewed and approved. New drafts will appear here automatically when guests message or flight updates arrive.
+            Nothing here is waiting for you.
           </p>
         </div>
       ) : (
@@ -490,10 +444,10 @@ export default function DraftsQueuePage() {
                   <div className="space-y-1 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-semibold text-[#2D3E35]">
-                        {getTypeLabel(draft.type)}
+                        {draftTypeLabel(draft.type)}
                       </span>
                       <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
-                        {draft.channel_target || "Founder Dispatch Queue"}
+                        {draft.channel_target || "Staff"}
                       </span>
                       {draft.status === "dispatch_failed" && (
                         <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
@@ -506,12 +460,12 @@ export default function DraftsQueuePage() {
                         </span>
                       )}
                       <span className="text-[11px] text-[#738475]">
-                        • {new Date(draft.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        • {formatMoment(draft.created_at)}
                       </span>
                     </div>
 
                     <h4 className="text-base font-serif font-bold text-[#2D3E35]">
-                      Guest / Recipient: <span className="text-[#C07D63]">{draft.guest_name}</span>
+                      For: <span className="text-[#C07D63]">{draft.guest_name}</span>
                     </h4>
 
                     <p className="text-xs text-[#5C6B5E] line-clamp-2 leading-relaxed bg-[#FAF7F2]/60 p-2.5 rounded-lg border border-[#E5DDD0]/50 font-sans">
@@ -526,9 +480,10 @@ export default function DraftsQueuePage() {
                 {/* Right: Actions */}
                 <div className="flex items-center space-x-2 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-[#E5DDD0]/60 justify-end">
                   <button
-                    onClick={(e) => handleQuickDiscard(e, draft.id)}
+                    onClick={(e) => handleQuickDiscard(e, draft)}
                     className="p-2 text-[#738475] hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors text-xs font-medium"
-                    title="Discard Draft"
+                    title="Discard this message"
+                    aria-label="Discard this message"
                   >
                     <XCircle className="w-5 h-5" />
                   </button>
@@ -541,12 +496,12 @@ export default function DraftsQueuePage() {
                     {isExecuting ? (
                       <>
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>Dispatching...</span>
+                        <span>Sending…</span>
                       </>
                     ) : (
                       <>
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>{draft.status === "dispatch_failed" ? "Try again" : "1-Click Dispatch"}</span>
+                        <span>{draft.status === "dispatch_failed" ? "Try again" : "Approve and send"}</span>
                       </>
                     )}
                   </button>

@@ -186,7 +186,9 @@ function TripForm({ onClose, onSuccess, clients, cohorts, tripToEdit, preselecte
     if (found.dates && (!tripToEdit || !dates.trim())) setDates(found.dates);
     if (found.roomTier && (!tripToEdit || !roomTier.trim())) setRoomTier(found.roomTier);
     if (found.total && (!tripToEdit || !(total > 0))) setTotalText(found.total);
-    if (found.flightNumber || found.airline) {
+    // A saved booking keeps the flight it has. The pasted one is only used when there is none.
+    const keepFlight = tripToEdit && hasFlight && (airline.trim() || flightNumber.trim());
+    if ((found.flightNumber || found.airline) && !keepFlight) {
       setHasFlight(true);
       if (found.airline) setAirline(found.airline);
       if (found.flightNumber) setFlightNumber(found.flightNumber);

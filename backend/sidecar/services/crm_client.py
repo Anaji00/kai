@@ -11,6 +11,17 @@ from backend.sidecar.services.guest_safety import kitchen_notes
 logger = logging.getLogger("kai_crm_client")
 
 
+def _arrival_airport(db: Session, slug: Optional[str]) -> str:
+    """The retreat's airport, also for the short names older inquiries use, such as "nosara". Empty when unknown."""
+    from backend.database import RETREAT_AIRPORTS
+    from backend.sidecar.services.cohort_capacity import find_cohort
+
+    cohort = find_cohort(db, slug)
+    if cohort and cohort.gateway_airport:
+        return cohort.gateway_airport
+    return next((code for known, code in RETREAT_AIRPORTS.items() if slug and known.startswith(slug.lower())), "")
+
+
 class KaiTravelCRMClient:
     """
     KAI Native Travel CRM Client (Replacing 3rd-party SaaS) & Native Database Engine.
@@ -126,15 +137,15 @@ class KaiTravelCRMClient:
         flight_block = None
         activities = list(thesis.get("itinerary_draft") or [])
         if flight_request and flight_request.get("departure_airport"):
-            dep_code = flight_request.get("departure_airport", "MIA").upper()
-            arr_code = "PVR" if "puerto" in (sanctuary_slug or "") else "LIR"
+            dep_code = flight_request["departure_airport"].upper()
+            arr_code = _arrival_airport(db, sanctuary_slug)
             flight_block = {
                 "type": "FLIGHT",
                 "airline": flight_request.get("preferred_airline") or "",
                 "flight_number": flight_request.get("flight_number") or "",
                 "departure_airport": dep_code,
                 "arrival_airport": arr_code,
-                "cabin_class": flight_request.get("cabin_class", "Business"),
+                "cabin_class": flight_request.get("cabin_class") or "not chosen yet",
                 "smart_tracking": "PENDING_TICKET_NUMBER",
                 "live_status": "AWAITING_FLIGHT_DETAILS",
                 "meet_and_greet": "Chilled adaptogenic welcome at arrivals"

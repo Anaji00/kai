@@ -6,8 +6,6 @@ import {
   Search,
   RefreshCw,
   CreditCard,
-  AlertTriangle,
-  CheckCircle2,
   Compass,
   Layers,
   ShieldCheck,
@@ -22,7 +20,6 @@ import {
   fetchCrmTrips,
   fetchCrmClientDetail,
   fetchCrmTripDetail,
-  automateCrmTripOutreach,
   fetchCrmCohorts,
   fetchDuplicateClients,
   fetchCrmAuditLog,
@@ -45,6 +42,7 @@ import type { EditableTrip } from "@/components/portal/crm/TripBuilderModal";
 import {
   careNotes,
   flightLabel,
+  formatMoment,
   holdsPlace,
   isCancelledTrip,
   isQuotedTrip,
@@ -53,6 +51,8 @@ import {
   realEmail,
   usd,
 } from "@/lib/crm-display";
+import { failureText } from "@/lib/api-error";
+import { notify, notifyFromTab } from "@/lib/portal-dialog";
 import { CRM_COMMAND_EVENT, onFormFill, takePendingCrmCommand } from "@/lib/portal-form-bus";
 
 const ClientFormModal = dynamic(() => import("@/components/portal/crm/ClientFormModal"), { ssr: false });
@@ -63,8 +63,6 @@ type RosterLens = "ALL" | "ALERTS" | "BALANCE_DUE" | "MISSING_FLIGHT" | "PENDING
 
 const CRM_TABS: readonly string[] = ["today", "attendees", "cohorts", "billing"];
 const ROSTER_LENSES: readonly string[] = ["ALL", "ALERTS", "BALANCE_DUE", "MISSING_FLIGHT", "PENDING_CLEARANCE"];
-
-const failureText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
 const openPasteConfirmation = () => window.dispatchEvent(new CustomEvent("kai:vax:open"));
 
@@ -97,7 +95,9 @@ export default function NativeTravelCRMPage() {
   // Counts finished loads, so views that fetch their own data know when to reload.
   const [dataRevision, setDataRevision] = useState(0);
   const [duplicatePairs, setDuplicatePairs] = useState<DuplicateClientPair[]>([]);
-  const [auditEvents, setAuditEvents] = useState<CRMAuditEventItem[]>([]);
+  /** Null until the history has loaded once. */
+  const [auditEvents, setAuditEvents] = useState<CRMAuditEventItem[] | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
   const [showDuplicatesPanel, setShowDuplicatesPanel] = useState(false);
   const [showAuditPanel, setShowAuditPanel] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -124,11 +124,27 @@ export default function NativeTravelCRMPage() {
   // Operational Lens State
   const [spreadsheetLens, setSpreadsheetLens] = useState<RosterLens>("ALL");
 
-  // Automation state
-  const [automatingTripId, setAutomatingTripId] = useState<string | null>(null);
-  const [automationFeedback, setAutomationFeedback] = useState<string | null>(null);
+  // The newest request of each kind. An answer to an older one is dropped, so it can't replace what staff asked for last.
+  const loadRequest = useRef(0);
+  const guestRequest = useRef(0);
+  const tripRequest = useRef(0);
+
+  const closeGuest = useCallback(() => {
+    guestRequest.current += 1; // a guest still loading must not reopen the drawer
+    setLoadingClientDetail(false);
+    setSelectedClientDetail(null);
+  }, []);
+
+  /** An empty booking form, or one for `clientId`. */
+  const openNewBooking = useCallback((clientId?: string) => {
+    tripRequest.current += 1;
+    setPreselectedClientId(clientId);
+    setTripToEdit(null);
+    setTripModalOpen(true);
+  }, []);
 
   const loadData = useCallback(async (silent = false) => {
+    const request = ++loadRequest.current;
     if (!silent && !dataLoadedRef.current) {
       setLoading(true);
     } else {
@@ -140,18 +156,22 @@ export default function NativeTravelCRMPage() {
         fetchCrmTrips(),
         fetchCrmCohorts(),
       ]);
+      if (request !== loadRequest.current) return;
       setClients(clientsData);
       setTrips(tripsData);
       setCohorts(cohortsData);
       setSyncError(null);
       dataLoadedRef.current = true;
     } catch (err) {
+      if (request !== loadRequest.current) return;
       console.error("Failed to load native CRM data:", err);
-      setSyncError(err instanceof Error ? err.message : "Database connection error");
+      setSyncError(failureText(err, "Database connection error"));
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
-      setDataRevision((n) => n + 1);
+      if (request === loadRequest.current) {
+        setLoading(false);
+        setIsRefreshing(false);
+        setDataRevision((n) => n + 1);
+      }
     }
   }, []);
 
@@ -169,6 +189,15 @@ export default function NativeTravelCRMPage() {
     fetchDuplicateClients()
       .then((res) => setDuplicatePairs(res.pairs || []))
       .catch(() => null);
+  }, []);
+
+  const loadAuditLog = useCallback(async () => {
+    setAuditError(null);
+    try {
+      setAuditEvents(await fetchCrmAuditLog(60));
+    } catch (err) {
+      setAuditError(failureText(err, "The staff history could not be loaded."));
+    }
   }, []);
 
   useEffect(() => {
@@ -194,17 +223,16 @@ export default function NativeTravelCRMPage() {
         }
       } else if (proposal.form_type === "trip_builder") {
         setActiveTab("attendees");
-        setTripToEdit(null);
-        setTripModalOpen(true);
+        openNewBooking();
       } else if (proposal.form_type === "crm_mutation") {
-        setAutomationFeedback(proposal.summary || "CRM record updated by KAI Assistant.");
+        notify(proposal.summary || "The assistant updated the CRM.");
       }
     });
     return () => {
       window.removeEventListener("crm-updated", handleCrmUpdated);
       unsubFormFill();
     };
-  }, [loadData]);
+  }, [loadData, openNewBooking]);
 
   // Listen to Universal Copilot UI Commands (tab switches, modal launches, filter lenses, guest drawers)
   useEffect(() => {
@@ -228,21 +256,20 @@ export default function NativeTravelCRMPage() {
         setClientToEdit(null);
         setClientModalOpen(true);
       } else if (cmd.open_modal === "new_trip") {
-        setTripToEdit(null);
-        setTripModalOpen(true);
+        openNewBooking();
       } else if (cmd.open_modal === "new_cohort") {
         setActiveTab("cohorts");
       } else if (cmd.open_modal === "duplicates") {
         setShowDuplicatesPanel(true);
       } else if (cmd.open_modal === "audit_log") {
         setShowAuditPanel(true);
-        fetchCrmAuditLog(60).then(setAuditEvents).catch(() => null);
+        void loadAuditLog();
       }
       if (cmd.open_guest_id && typeof cmd.open_guest_id === "string") {
         handleOpenClientDetail(cmd.open_guest_id);
       }
       if (cmd.title) {
-        setAutomationFeedback(`KAI Assistant: ${cmd.title}`);
+        notify(`KAI Assistant: ${cmd.title}`);
       }
     };
     window.addEventListener(CRM_COMMAND_EVENT, handleCrmCommand);
@@ -255,36 +282,27 @@ export default function NativeTravelCRMPage() {
       clearTimeout(timer);
       window.removeEventListener(CRM_COMMAND_EVENT, handleCrmCommand);
     };
-  }, []);
-
-  // A failure stays until it is dismissed: four seconds is easy to miss.
-  useEffect(() => {
-    if (automationFeedback && !automationFeedback.startsWith("Notice:")) {
-      const timer = setTimeout(() => {
-        setAutomationFeedback(null);
-      }, 4000);
-      return () => clearTimeout(timer);
-    }
-  }, [automationFeedback]);
+  }, [loadAuditLog, openNewBooking]);
 
   // Each modal closes itself on Escape. The guest drawer closes only when nothing is open on top of it.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !clientModalOpen && !tripModalOpen) setSelectedClientDetail(null);
+      if (e.key === "Escape" && !clientModalOpen && !tripModalOpen) closeGuest();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [clientModalOpen, tripModalOpen]);
+  }, [clientModalOpen, tripModalOpen, closeGuest]);
 
   const handleOpenClientDetail = async (clientId: string) => {
+    const request = ++guestRequest.current;
     setLoadingClientDetail(true);
     try {
       const detail = await fetchCrmClientDetail(clientId);
-      setSelectedClientDetail(detail);
+      if (request === guestRequest.current) setSelectedClientDetail(detail);
     } catch (err) {
-      setAutomationFeedback(`Notice: ${failureText(err, "Could not open this guest")}`);
+      if (request === guestRequest.current) notify(failureText(err, "Could not open this guest"), "error");
     } finally {
-      setLoadingClientDetail(false);
+      if (request === guestRequest.current) setLoadingClientDetail(false);
     }
   };
 
@@ -300,12 +318,14 @@ export default function NativeTravelCRMPage() {
 
   // The list rows carry no itinerary, so the editor always opens on the full booking.
   const handleOpenTripDetail = async (tripId: string) => {
+    const request = ++tripRequest.current;
     try {
       const detail = await fetchCrmTripDetail(tripId);
+      if (request !== tripRequest.current) return;
       setTripToEdit(detail.trip);
       setTripModalOpen(true);
     } catch (err) {
-      setAutomationFeedback(`Notice: ${failureText(err, "Could not open this booking")}`);
+      if (request === tripRequest.current) notify(failureText(err, "Could not open this booking"), "error");
     }
   };
 
@@ -320,34 +340,12 @@ export default function NativeTravelCRMPage() {
     if (matched) {
       await handleOpenClientDetail(matched.id);
     } else {
-      setAutomationFeedback(
+      notify(
         matches.length > 1
-          ? `Notice: ${matches.length} guests are called ${companionName}. Open the right one from the guest list.`
-          : `Notice: ${companionName} has no guest record yet.`
+          ? `${matches.length} guests are called ${companionName}. Open the right one from the guest list.`
+          : `${companionName} has no guest record yet.`,
+        "error"
       );
-    }
-  };
-
-  const handleAutomate = async (
-    tripId: string,
-    actionType: "draft_welcome" | "draft_packing_guide" | "draft_flight_coordination" | "draft_post_retreat_arc",
-    label: string
-  ) => {
-    setAutomatingTripId(tripId);
-    setAutomationFeedback(null);
-    try {
-      const res = await automateCrmTripOutreach(tripId, actionType);
-      setAutomationFeedback(
-        `Automated "${label}" (Draft #${res.draft_id} staged in Action Review Queue for advisor approval).`
-      );
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("drafts-updated"));
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Automation failed";
-      setAutomationFeedback(`Notice: ${msg}`);
-    } finally {
-      setAutomatingTripId(null);
     }
   };
 
@@ -400,9 +398,7 @@ export default function NativeTravelCRMPage() {
           <button
             type="button"
             onClick={() => {
-              setTripToEdit(null);
-              setPreselectedClientId(undefined);
-              setTripModalOpen(true);
+              openNewBooking();
             }}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-[#2D3E35] text-[#FAF7F2] hover:bg-[#1f2c25] rounded-lg transition-colors cursor-pointer shadow-2xs"
           >
@@ -434,13 +430,9 @@ export default function NativeTravelCRMPage() {
 
           <button
             type="button"
-            onClick={async () => {
-              const next = !showAuditPanel;
-              setShowAuditPanel(next);
-              if (next) {
-                const logs = await fetchCrmAuditLog(40).catch(() => []);
-                setAuditEvents(logs);
-              }
+            onClick={() => {
+              setShowAuditPanel(!showAuditPanel);
+              if (!showAuditPanel) void loadAuditLog();
             }}
             className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
               showAuditPanel
@@ -518,23 +510,22 @@ export default function NativeTravelCRMPage() {
           pairs={duplicatePairs}
           onClose={() => setShowDuplicatesPanel(false)}
           onInspectGuest={handleOpenClientDetail}
-          onNotify={setAutomationFeedback}
-          onMerged={(message) => {
-            setAutomationFeedback(message);
+          onNotify={notifyFromTab}
+          onMerged={async (message) => {
+            notify(message);
+            await Promise.all([loadData(true), loadDuplicates()]);
             if (duplicatePairs.length === 1) setShowDuplicatesPanel(false);
-            loadData(true);
-            loadDuplicates();
           }}
         />
       )}
 
-      {/* Staff Audit Trail Panel (Who Changed What & When) */}
+      {/* Staff history */}
       {showAuditPanel && (
         <div className="rounded-xl border border-[#E5DDD0] bg-white p-4 shadow-xs space-y-3 text-xs animate-in fade-in">
           <div className="flex items-center justify-between border-b border-[#E5DDD0] pb-2">
             <div className="font-serif font-bold text-sm text-[#2D3E35] flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-emerald-700" />
-              <span>Staff Audit Trail (Who Changed What &amp; When)</span>
+              <span>Staff history: who changed what, and when</span>
             </div>
             <button
               type="button"
@@ -544,7 +535,16 @@ export default function NativeTravelCRMPage() {
               Close
             </button>
           </div>
-          {auditEvents.length === 0 ? (
+          {auditError ? (
+            <p role="alert" className="text-rose-700 font-medium">
+              {auditError}{" "}
+              <button type="button" onClick={() => void loadAuditLog()} className="underline cursor-pointer">
+                Try again
+              </button>
+            </p>
+          ) : auditEvents === null ? (
+            <p className="text-[#5C6B5E]">Loading…</p>
+          ) : auditEvents.length === 0 ? (
             <p className="text-[#5C6B5E]">No staff audit events recorded yet.</p>
           ) : (
             <div className="max-h-64 overflow-y-auto divide-y divide-[#E5DDD0]/60">
@@ -560,7 +560,7 @@ export default function NativeTravelCRMPage() {
                     </span>
                   </div>
                   <span className="text-[10px] font-mono text-[#5C6B5E]">
-                    {ev.created_at ? new Date(ev.created_at).toLocaleString() : ""}
+                    {formatMoment(ev.created_at)}
                   </span>
                 </div>
               ))}
@@ -713,7 +713,7 @@ export default function NativeTravelCRMPage() {
           trips={trips}
           onInspectGuest={handleOpenClientDetail}
           onInspectTrip={handleOpenTripDetail}
-          onNotify={setAutomationFeedback}
+          onNotify={notifyFromTab}
         />
       )}
 
@@ -728,7 +728,6 @@ export default function NativeTravelCRMPage() {
           initialSearch={initialRosterSearch}
           onRefreshData={loadData}
           onInspectGuest={(clientId) => handleOpenClientDetail(clientId)}
-          onInspectTrip={(tripId) => handleOpenTripDetail(tripId)}
         />
       )}
 
@@ -739,7 +738,7 @@ export default function NativeTravelCRMPage() {
           cohorts={cohorts}
           onRefresh={loadData}
           onCohortsChanged={() => loadData(true)}
-          onNotify={(msg) => setAutomationFeedback(msg)}
+          onNotify={notifyFromTab}
           clients={clients}
           onInspectGuest={(clientId) => handleOpenClientDetail(clientId)}
           onInspectTrip={(tripId) => handleOpenTripDetail(tripId)}
@@ -751,7 +750,7 @@ export default function NativeTravelCRMPage() {
         <BillingFolioTab
           trips={trips}
           onRefresh={loadData}
-          onNotify={(msg) => setAutomationFeedback(msg)}
+          onNotify={notifyFromTab}
           clients={clients}
           onInspectGuest={(clientId) => handleOpenClientDetail(clientId)}
           onInspectTrip={(tripId) => handleOpenTripDetail(tripId)}
@@ -859,19 +858,14 @@ export default function NativeTravelCRMPage() {
       {/* 360-Degree Guest Dossier & Compliance Slide-Over Drawer */}
       {selectedClientDetail && (
         <GuestDetailDrawer
+          key={selectedClientDetail.client.id}
           detail={selectedClientDetail}
-          onClose={() => setSelectedClientDetail(null)}
+          onClose={closeGuest}
           onEditClient={(clientToEdit) => {
             setClientToEdit(clientToEdit);
             setClientModalOpen(true);
           }}
-          onNewProposal={(clientId) => {
-            setPreselectedClientId(clientId);
-            setTripToEdit(null);
-            setTripModalOpen(true);
-          }}
-          onAutomateTrip={(tripId, actionType, label) => handleAutomate(tripId, actionType as any, label)}
-          automatingTripId={automatingTripId}
+          onNewProposal={openNewBooking}
           onInspectCompanion={handleInspectCompanion}
           onRefreshData={refreshAll}
           onInspectTrip={(tripId) => handleOpenTripDetail(tripId)}
@@ -883,7 +877,7 @@ export default function NativeTravelCRMPage() {
         isOpen={clientModalOpen}
         onClose={() => setClientModalOpen(false)}
         onSuccess={(msg) => {
-          setAutomationFeedback(msg);
+          notify(msg);
           refreshAll();
         }}
         clientToEdit={clientToEdit}
@@ -894,7 +888,7 @@ export default function NativeTravelCRMPage() {
         isOpen={tripModalOpen}
         onClose={() => setTripModalOpen(false)}
         onSuccess={(msg) => {
-          setAutomationFeedback(msg);
+          notify(msg);
           refreshAll();
         }}
         clients={clients}
@@ -902,26 +896,6 @@ export default function NativeTravelCRMPage() {
         tripToEdit={tripToEdit}
         preselectedClientId={preselectedClientId}
       />
-
-      {/* Floating Auto-Dismissing Toast Notification */}
-      {automationFeedback && (
-        <div className="fixed bottom-5 right-5 left-5 sm:left-auto sm:max-w-md z-50 bg-[#2D3E35] text-[#FAF7F2] px-4 py-3 rounded-xl shadow-xl border border-[#3E5246] text-xs flex items-center space-x-3 animate-in fade-in slide-in-from-bottom-2">
-          {automationFeedback.startsWith("Notice:") ? (
-            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          )}
-          <span role="status" className="font-medium">{automationFeedback.replace(/^Notice: /, "")}</span>
-          <button
-            type="button"
-            onClick={() => setAutomationFeedback(null)}
-            className="text-stone-400 hover:text-white ml-2 cursor-pointer p-0.5 rounded transition-colors"
-            aria-label="Dismiss Notification"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
     </div>
   );
 }

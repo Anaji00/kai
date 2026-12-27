@@ -1,3 +1,4 @@
+import { apiFailure } from "@/lib/api-error";
 import { apiOrigin } from "@/lib/backend-origin";
 import { authFetch } from "@/lib/auth-fetch";
 
@@ -43,10 +44,7 @@ export async function verifyGuestDocument(
       body: JSON.stringify({ verification_status: verificationStatus, notes }),
     }
   );
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Failed to verify document.");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to verify document.");
   return res.json();
 }
 
@@ -71,9 +69,6 @@ export async function uploadGuestSelfServiceDocument(
     body: formData,
   });
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Failed to upload document.");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to upload document.");
   return res.json();
 }

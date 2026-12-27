@@ -23,7 +23,7 @@ from backend.sidecar.models import (
     GroundTransferRecord,
 )
 from backend.services.email_service import (
-    has_live_email_transport,
+    approved_email_is_sent,
     send_email_with_smtp_fallback,
 )
 from backend.sidecar.services.crm_client import KaiTravelCRMClient, crm_client
@@ -31,7 +31,7 @@ from backend.sidecar.services.guest_links import is_placeholder_email
 from backend.sidecar.services.crm_ledger import take_lock
 from backend.sidecar.services.guest_profile import trim_activity_log
 from backend.sidecar.services.messaging import authorize_and_dispatch_sms
-from backend.sidecar.services.whatsapp_dispatcher import build_drafts_digest_card
+from backend.sidecar.services.whatsapp_dispatcher import approved_whatsapp_is_sent, build_drafts_digest_card
 from backend.config import settings
 
 logger = logging.getLogger("kai_action_drafts")
@@ -106,49 +106,49 @@ class ActionDraftDiscardRequest(BaseModel):
 def get_channel_metadata(draft_type: str) -> Dict[str, str]:
     if draft_type in ("flight_delay_chauffeur_update", "flight_coordination"):
         return {
-            "channel_target": "Grand Travel Air Desk & VIP Chauffeur",
+            "channel_target": "Air desk (email)",
             "channel_badge": "travel",
             "icon": "plane"
         }
     elif draft_type in ("booking_hold", "guest_intake", "crm_booking_review", "crm_sync_review"):
         return {
-            "channel_target": "Sanctuary CRM Sync & Itinerary",
+            "channel_target": "Guest record",
             "channel_badge": "intake",
             "icon": "calendar"
         }
     elif draft_type in ("sms_alert", "campaign_broadcast"):
         return {
-            "channel_target": "Twilio Carrier SMS",
+            "channel_target": "Text message",
             "channel_badge": "sms",
             "icon": "message-square"
         }
     elif draft_type in EMAIL_DRAFT_TYPES and draft_type not in COMPANION_INVITE_TYPES:
         return {
-            "channel_target": "Resend / SMTP Concierge Desk",
+            "channel_target": "Email",
             "channel_badge": "email",
             "icon": "mail"
         }
     elif draft_type == "whatsapp_reply":
         return {
-            "channel_target": "WhatsApp Concierge Cloud API",
+            "channel_target": "WhatsApp",
             "channel_badge": "sms",
             "icon": "message-square"
         }
     elif draft_type == "clinical_document_review":
         return {
-            "channel_target": "Clinical Triage & Safety Registry",
+            "channel_target": "Health record",
             "channel_badge": "clinical",
             "icon": "shield"
         }
     elif draft_type == "manifest_discrepancy":
         return {
-            "channel_target": "Manifest Audit & Reconciliation",
+            "channel_target": "Guest list",
             "channel_badge": "manifest",
             "icon": "file-diff"
         }
     elif draft_type == "guest_reflection":
         return {
-            "channel_target": "Destination Journal Publication",
+            "channel_target": "Reviews on the website",
             "channel_badge": "journal",
             "icon": "star"
         }
@@ -160,28 +160,35 @@ def get_channel_metadata(draft_type: str) -> Dict[str, str]:
         }
     elif draft_type in ("clinical_dietary_refinement", "dietary_chef_update"):
         return {
-            "channel_target": "Executive Chef & Nutritional Profile",
+            "channel_target": "Diet on the guest record",
             "channel_badge": "clinical",
             "icon": "utensils"
         }
     elif draft_type == "concierge_guest_ping":
         return {
-            "channel_target": "VIP Concierge Direct Action",
+            "channel_target": "Staff",
             "channel_badge": "concierge",
             "icon": "bell"
         }
     elif draft_type == "partner_outreach":
         return {
-            "channel_target": "B2B Strategic Partner Pipeline",
+            "channel_target": "Partner",
             "channel_badge": "partner",
             "icon": "handshake"
         }
     else:
         return {
-            "channel_target": "Concierge Automation Queue",
+            "channel_target": "Staff",
             "channel_badge": "general",
             "icon": "check-circle"
         }
+
+
+def _written_recipient(draft: ActionDraft) -> Optional[str]:
+    """The address or number stored on the message. None when it is looked up on approval, or goes to a desk instead."""
+    if draft.type == "whatsapp_reply":
+        return draft.recipient_phone
+    return draft.recipient_email if draft.type in EMAIL_DRAFT_TYPES else None
 
 
 def _name_is(column, name: Optional[str]):
@@ -322,11 +329,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
             if matched_client and matched_client.phone:
                 recipient_phone = matched_client.phone.strip()
 
-        is_live_wa = bool(
-            settings.ENABLE_LIVE_WHATSAPP_DISPATCH
-            and settings.WHATSAPP_CLOUD_API_KEY
-            and settings.WHATSAPP_PHONE_NUMBER_ID
-        )
+        is_live_wa = approved_whatsapp_is_sent()
         message_id = None
         provider_label = "WhatsApp Simulated"
         if is_live_wa:
@@ -415,10 +418,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
 
         draft.recipient_email = recipient_email
         message_id = None
-        is_live_email = bool(
-            has_live_email_transport()
-            and (settings.ENABLE_LIVE_EMAIL_DISPATCH or settings.ENVIRONMENT == "production")
-        )
+        is_live_email = approved_email_is_sent()
         provider_used = "simulated"
         fallback_used = False
 
@@ -525,11 +525,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
             _name_is(FlightConciergeRequest.guest_name, draft.guest_name)
         ).first()
         # The desk hears first: the statuses below must not say "confirmed" when the message failed.
-        is_live_email = bool(
-            has_live_email_transport()
-            and settings.FLIGHT_CONCIERGE_EMAIL
-            and (settings.ENABLE_LIVE_EMAIL_DISPATCH or settings.ENVIRONMENT == "production")
-        )
+        is_live_email = bool(settings.FLIGHT_CONCIERGE_EMAIL) and approved_email_is_sent()
         if is_live_email:
             email_res = send_email_with_smtp_fallback(
                 to_emails=[settings.FLIGHT_CONCIERGE_EMAIL],
@@ -905,6 +901,7 @@ def get_action_drafts(
             "status": d.status,
             "created_at": d.created_at.isoformat(),
             "channel_target": meta["channel_target"],
+            "recipient": _written_recipient(d),
             "channel_badge": meta["channel_badge"],
             "icon": meta["icon"],
             "target_entity_type": d.target_entity_type,

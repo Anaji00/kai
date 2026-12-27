@@ -276,7 +276,7 @@ function ClientForm({
                   type="text"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="e.g. Victoria Sterling"
+                  placeholder="First and last name"
                   className="w-full px-3 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2D3E35]"
                   required
                 />
@@ -291,7 +291,7 @@ function ClientForm({
                   value={email}
                   disabled={isEditing}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="e.g. victoria.sterling@example.com"
+                  placeholder="name@email.com"
                   className="w-full px-3 py-2 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] disabled:opacity-60 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#2D3E35]"
                   required
                 />
@@ -524,7 +524,7 @@ function ClientForm({
                     type="text"
                     value={emgName}
                     onChange={(e) => setEmgName(e.target.value)}
-                    placeholder="e.g. Julian Sterling"
+                    placeholder="First and last name"
                     className="w-full px-3 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none"
                   />
                 </div>

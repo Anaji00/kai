@@ -3,7 +3,8 @@ from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from sqlalchemy.orm import Session
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
-from typing import List, Dict, Any, Optional
+from dataclasses import replace
+from typing import List, Dict, Any, Literal, Optional
 from datetime import date, datetime, timedelta, timezone
 import logging
 import secrets
@@ -11,6 +12,7 @@ import uuid
 import math
 import re
 
+from backend.config import settings
 from backend.database import get_db
 from backend.dependencies.auth import get_current_admin
 from backend.sidecar.models import CRMClient, CRMTrip, StagingIntake, GuestSomaticPulse, DestinationReview
@@ -62,6 +64,17 @@ from backend.sidecar.services.guest_profile import (
 )
 from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
 from backend.sidecar.services.task_templates import move_with_trip
+from backend.sidecar.services.trip_messages import (
+    DRAFT_TYPES,
+    GUEST,
+    SIGN_OFF,
+    compose_trip_message,
+    draft_fields,
+    guest_email,
+    whatsapp_number,
+)
+from backend.sidecar.services.whatsapp_dispatcher import approved_whatsapp_is_sent
+from backend.services.email_service import approved_email_is_sent
 from backend.sidecar.services.guest_safety import (
     CONFIRM_ALLERGY,
     MEDICAL_CLEARANCE_STATUSES,
@@ -648,7 +661,7 @@ class CRMTripCreateRequest(BaseModel):
     client_email: Optional[str] = None
     sanctuary_slug: str = "puerto-vallarta-2027"
     title: Optional[str] = None
-    dates: str = "Oct 10–15, 2027"
+    dates: Optional[str] = None  # the retreat's own dates when left out
     room_tier: str = "Oceanfront King Suite"
     total_investment: float = Field(..., ge=0.01, le=MAX_AMOUNT)
     deposit_amount: Optional[float] = None
@@ -844,6 +857,7 @@ def _create_trip(payload: CRMTripCreateRequest, db: Session, admin: AdminPrincip
         }
     ]
 
+    cohort = find_cohort(db, payload.sanctuary_slug)
     trip_title = payload.title or f"KAI Sanctuary — {payload.sanctuary_slug.replace('-', ' ').title()}"
     trip = CRMTrip(
         id=str(uuid.uuid4()),
@@ -853,7 +867,7 @@ def _create_trip(payload: CRMTripCreateRequest, db: Session, admin: AdminPrincip
         client_email=client.email,
         sanctuary_slug=payload.sanctuary_slug,
         title=trip_title,
-        dates=payload.dates,
+        dates=payload.dates or (cohort.dates if cohort else None) or "Dates to be confirmed",
         room_tier=payload.room_tier,
         status="WAITLIST" if payload.waitlist else "PROPOSED_ITINERARY",
         total_investment=payload.total_investment,
@@ -1159,109 +1173,88 @@ def get_crm_trip_detail(trip_id: str, db: Session = Depends(get_db)):
     }
 
 
+class TripMessageRequest(BaseModel):
+    """What staff typed in the preview. Without it the standard letter is used as it is."""
+    channel: Literal["email", "whatsapp"] = "email"
+    subject: Optional[str] = Field(None, max_length=200)
+    body: Optional[str] = Field(None, max_length=20000)
+
+    @field_validator("subject")
+    @classmethod
+    def one_line(cls, value: Optional[str]) -> Optional[str]:
+        return " ".join(value.split()) or None if value else None
+
+    @field_validator("body")
+    @classmethod
+    def not_blank(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None and not value.strip():
+            raise ValueError("The message is empty")
+        return value.strip() if value else None
+
+
+def _trip_message(db: Session, trip_id: str, action_type: str):
+    if action_type not in DRAFT_TYPES:
+        raise HTTPException(status_code=422, detail=f"Unknown message: {action_type}. Choose one of {', '.join(DRAFT_TYPES)}")
+    trip = db.query(CRMTrip).filter(or_(CRMTrip.id == trip_id, CRMTrip.crm_trip_id == trip_id)).first()
+    if not trip:
+        raise HTTPException(status_code=404, detail="This booking no longer exists.")
+    client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
+    return trip, client, compose_trip_message(action_type, trip)
+
+
+@router.get("/trips/{trip_id}/message-preview")
+def preview_trip_message(trip_id: str, action_type: str = Query(...), db: Session = Depends(get_db)):
+    """The message as it would be written, and where it can be sent. Saves nothing."""
+    trip, client, message = _trip_message(db, trip_id, action_type)
+    for_guest = message.audience == GUEST
+    return {
+        "audience": message.audience,
+        "subject": message.subject,
+        "body": message.body,
+        "email": guest_email(trip) if for_guest else settings.FLIGHT_CONCIERGE_EMAIL or None,
+        "phone": whatsapp_number(client) if for_guest else None,
+        "email_is_live": approved_email_is_sent(),
+        "whatsapp_is_live": approved_whatsapp_is_sent(),
+    }
+
+
 @router.post("/trips/{trip_id}/automate")
 def automate_trip_outreach(
     trip_id: str,
-    action_type: str = Query(..., description="draft_welcome, draft_packing_guide, draft_flight_coordination, draft_post_retreat_arc"),
-    operator_name: str = Query("Kareena Islam"),
+    payload: Optional[TripMessageRequest] = None,
+    action_type: str = Query(..., description=", ".join(DRAFT_TYPES)),
     db: Session = Depends(get_db),
     admin: AdminPrincipal = Depends(get_current_admin),
 ):
-    """
-    Automates advisor task drafting directly from the native database.
-    Stages an ActionDraft ready for Kareena and Armaan to review and approve in 1 click.
-    """
-    operator_name = _operator(admin, operator_name)
-    trip = db.query(CRMTrip).filter(
-        or_(CRMTrip.id == trip_id, CRMTrip.crm_trip_id == trip_id)
-    ).first()
+    """Puts a message about a booking in the review queue. Nothing is sent until someone approves it."""
+    trip, client, message = _trip_message(db, trip_id, action_type)
+    request = payload or TripMessageRequest()
+    message = replace(message, subject=request.subject or message.subject, body=request.body or message.body)
+    if request.channel == "whatsapp":
+        if message.audience != GUEST:
+            raise HTTPException(status_code=422, detail="This message goes to the air desk, by email only.")
+        if not whatsapp_number(client):
+            raise HTTPException(status_code=422, detail=f"{trip.client_name} has no usable phone number on file.")
 
-    if not trip:
-        raise HTTPException(status_code=404, detail="Trip record not found in native CRM")
-
-    client = db.query(CRMClient).filter(CRMClient.id == trip.client_id).first()
-    guest_name = trip.client_name
-    recipient_email = trip.client_email
-
-    allowed_actions = {
-        "draft_welcome",
-        "draft_packing_guide",
-        "draft_flight_coordination",
-        "draft_post_retreat_arc",
-    }
-    if action_type not in allowed_actions:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Unknown automation action: {action_type}. Allowed: {sorted(list(allowed_actions))}"
-        )
-
-    if action_type == "draft_welcome":
-        content = (
-            f"Pre-Arrival Sanctuary Dossier for {guest_name}\n"
-            f"Sanctuary: {trip.title} ({trip.dates})\n"
-            f"Suite Tier: {trip.room_tier}\n"
-            f"Deposit Status: {trip.deposit_status}\n\n"
-            f"Dear {guest_name},\n"
-            f"We are looking forward to welcoming you to {trip.title}. "
-            f"Your suite has been placed and our culinary team has received your dietary notes. "
-            f"Kareena and Armaan will meet you upon arrival."
-        )
-        draft_type = "guest_email_confirmation"
-
-    elif action_type == "draft_packing_guide":
-        content = (
-            f"14-Day Destination & Packing Briefing for {guest_name}\n"
-            f"Sanctuary: {trip.title} ({trip.dates})\n"
-            f"Destination: {trip.sanctuary_slug.replace('-', ' ').title()}\n\n"
-            f"Dear {guest_name},\n"
-            f"As we approach our sanctuary dates, here is your curated packing checklist tailored to the microclimate: "
-            f"2–3 breathable yoga sets, light evening wrap for sound baths, and valid passport. "
-            f"Looking forward to sharing this sacred renewal with you."
-        )
-        draft_type = "packing_dossier"
-
-    elif action_type == "draft_flight_coordination":
-        flight = trip.smart_flight or {}
-        content = (
-            f"Grand Travel Flight & VIP Chauffeur Alignment for {guest_name}\n"
-            f"Departure Airport: {flight.get('departure_airport', 'TBD')} | Cabin: {flight.get('cabin_class', 'Business')}\n"
-            f"Airline: {flight.get('airline', 'Preferred Partner')}\n"
-            f"Sanctuary: {trip.title}\n\n"
-            f"Flight desk: Verify lie-flat status and confirm private tarmac SUV pickup."
-        )
-        draft_type = "flight_delay_chauffeur_update"
-
-    else:
-        content = (
-            f"30-Day Post-Retreat Somatic Integration Arc for {guest_name}\n"
-            f"Sanctuary: {trip.title}\n\n"
-            f"Checking in on your parasympathetic calm, 4-7-8 breathwork rhythm, and sleep quality 30 days after your sanctuary experience."
-        )
-        draft_type = "post_retreat_integration"
-
-    new_draft = ActionDraft(
-        type=draft_type,
-        guest_name=guest_name,
-        recipient_email=recipient_email,
-        content=content,
+    draft = ActionDraft(
+        guest_name=trip.client_name,
         status="pending_review",
         target_entity_type="crm_trips",
         target_entity_id=trip.id,
+        **draft_fields(message, trip, client, request.channel),
     )
-    db.add(new_draft)
-    _audit(db, admin, "STAGE_TRIP_OUTREACH", "crm_trips", trip.id, {"action_type": action_type})
+    db.add(draft)
+    _audit(db, admin, "STAGE_TRIP_OUTREACH", "crm_trips", trip.id, {"action_type": action_type, "channel": request.channel})
     db.commit()
-    db.refresh(new_draft)
-
-    logger.info(f"Staged native CRM automated outreach action '{action_type}' [Draft #{new_draft.id}]")
-
+    db.refresh(draft)
     return {
         "success": True,
-        "message": f"Successfully automated {action_type} draft for {guest_name}.",
-        "draft_id": new_draft.id,
-        "draft_type": draft_type,
-        "recipient_email": recipient_email,
-        "status": "pending_review",
+        "message": f"The message for {trip.client_name} is waiting for approval.",
+        "draft_id": draft.id,
+        "draft_type": draft.type,
+        "content": draft.content,
+        "recipient_email": draft.recipient_email,
+        "status": draft.status,
     }
 
 
@@ -4151,7 +4144,17 @@ class BodyworkSessionBookingRequest(BaseModel):
     session_date: str = "Date to be confirmed"
     requested_time_slot: str = "14:00"
     duration_minutes: int = Field(75, ge=15, le=240)
-    notes: Optional[str] = "Chronic neck stiffness and shallow breathing"
+    notes: Optional[str] = None
+
+
+def _session_time(session_date: str, minutes: int) -> str:
+    """How a letter names a session, such as "April 1, 2027 at 2:00 PM"."""
+    try:
+        day = date.fromisoformat(session_date)
+        session_date = f"{day:%B} {day.day}, {day.year}"
+    except ValueError:
+        pass  # typed as words
+    return f"{session_date} at {minutes // 60 % 12 or 12}:{minutes % 60:02d} {'AM' if minutes < 720 else 'PM'}"
 
 
 @router.post("/cohorts/{sanctuary_slug}/schedule-bodywork-session")
@@ -4169,6 +4172,7 @@ def schedule_bodywork_session(
     """
     norm_slug = sanctuary_slug.strip().lower()
     clean_email = payload.client_email.strip().lower()
+    practitioner = re.sub(r"\s*\([^)]*\)$", "", payload.practitioner_name)
 
     def _parse_hhmm(slot_str: str) -> int:
         m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", slot_str or "")
@@ -4234,16 +4238,14 @@ def schedule_bodywork_session(
                 candidate_start = blocking[1] + 15
             adjacent_slot = _format_hhmm(candidate_start) if candidate_start + payload.duration_minutes <= 24 * 60 else None
             offer = (
-                f"NEXT FREE TIME THAT DAY: {adjacent_slot} on {payload.session_date}\n"
-                f"Please confirm if {adjacent_slot} aligns with your afternoon rhythm."
-                if adjacent_slot else f"There is no other time left on {payload.session_date}. Would another day suit you?"
+                f"The next free time is {_session_time(payload.session_date, candidate_start)}. Would that suit you?"
+                if adjacent_slot else "There is no later time free that day. Would another day suit you?"
             )
             content = (
-                f"KAI SANCTUARY - BODYWORK SCHEDULE ADJUSTMENT & ADJACENT AVAILABILITY\n"
-                f"Guest: {payload.client_name} | Practitioner: {payload.practitioner_name}\n"
-                f"Service: {payload.practitioner_service}\n"
-                f"Requested Slot: {payload.requested_time_slot} on {payload.session_date} (Currently Reserved)\n\n"
-                f"{offer}"
+                f"Dear {payload.client_name},\n\n"
+                f"The time we had in mind for your {payload.practitioner_service} with {practitioner}, "
+                f"{_session_time(payload.session_date, req_start)}, is already taken.\n\n"
+                f"{offer} Just reply to this message.\n\n{SIGN_OFF}"
             )
 
             draft = ActionDraft(
@@ -4289,14 +4291,11 @@ def schedule_bodywork_session(
         trip.suggested_plan = plan
 
         content = (
-            f"KAI SANCTUARY - 1:1 MASTER BODYWORK CONFIRMATION\n"
-            f"Guest: {payload.client_name} ({clean_email})\n"
-            f"Practitioner: {payload.practitioner_name}\n"
-            f"Session: {payload.practitioner_service}\n"
-            f"Scheduled: {payload.session_date} @ {payload.requested_time_slot} ({payload.duration_minutes} Minutes)\n\n"
-            f"PRE-SESSION PREPARATION:\n"
-            f"Hydrate with electrolyte botanical water 30 minutes prior. "
-            f"Wear comfortable organic linen or loose yoga attire. Session staged in Private Healing Pavilion 2."
+            f"Dear {payload.client_name},\n\n"
+            f"Your {payload.practitioner_service} with {practitioner} is booked for "
+            f"{_session_time(payload.session_date, req_start)} ({payload.duration_minutes} minutes).\n\n"
+            "If the time does not suit you, or if there is anything your practitioner should know beforehand, "
+            f"just reply to this message.\n\n{SIGN_OFF}"
         )
 
         draft = ActionDraft(

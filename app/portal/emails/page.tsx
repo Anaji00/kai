@@ -9,12 +9,15 @@ import {
   Send,
   ShieldCheck,
 } from "lucide-react";
+import { notify } from "@/lib/portal-dialog";
+import { failureText } from "@/lib/api-error";
 import {
   fetchStagedEmails,
   ingestEmail,
   approveEmailAction,
   StagedEmail,
 } from "@/lib/sidecar-api";
+import { formatMoment } from "@/lib/crm-display";
 
 export default function EmailsTriagePage() {
   const [emails, setEmails] = useState<StagedEmail[]>([]);
@@ -69,10 +72,10 @@ export default function EmailsTriagePage() {
     try {
       await ingestEmail(sender, subject, rawBody);
       await loadEmails();
-      alert("Inbound email parsed by AI agent and staged with status PENDING_APPROVAL!");
+      notify("The email was read and is waiting for your review.");
     } catch (e) {
       console.error(e);
-      alert("Failed to ingest email");
+      notify(failureText(e, "The email was not read."), "error");
     } finally {
       setIngesting(false);
     }
@@ -85,7 +88,7 @@ export default function EmailsTriagePage() {
       setEmails((prev) => prev.map((em) => (em.id === emailId ? updated : em)));
     } catch (e) {
       console.error(e);
-      alert("Failed to approve action");
+      notify(failureText(e, "The reply was not approved."), "error");
     } finally {
       setApprovingId(null);
     }
@@ -226,7 +229,7 @@ export default function EmailsTriagePage() {
                       </span>
                     </div>
                     <div className="text-xs text-[#5C6B5E]">
-                      From: <span className="font-medium text-[#2D3E35]">{email.sender}</span> &middot; Received: {new Date(email.created_at).toLocaleString()}
+                      From: <span className="font-medium text-[#2D3E35]">{email.sender}</span> &middot; Received: {formatMoment(email.created_at)}
                     </div>
                   </div>
 

@@ -1,3 +1,4 @@
+import { apiFailure } from "@/lib/api-error";
 import { apiOrigin } from "@/lib/backend-origin";
 import { authFetch } from "@/lib/auth-fetch";
 
@@ -45,9 +46,6 @@ export async function triggerPreDepartureMilestoneSweep(options?: {
     body: JSON.stringify(options || { dry_run: false }),
   });
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Failed to run milestone sweep.");
-  }
+  if (!res.ok) throw await apiFailure(res, "Failed to run milestone sweep.");
   return res.json();
 }

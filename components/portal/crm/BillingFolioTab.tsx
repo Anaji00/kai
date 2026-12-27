@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Globe,
   Users,
@@ -10,6 +10,8 @@ import {
   Printer,
   AlertTriangle,
 } from "lucide-react";
+import { failureText } from "@/lib/api-error";
+import { askForText, askToConfirm } from "@/lib/portal-dialog";
 import { printBillingFolio, printPaymentDisputeRecord } from "@/lib/print-export";
 import {
   ADVISOR_SPLIT_PCT,
@@ -19,6 +21,7 @@ import {
   holdsPlace,
   isCancelledTrip,
   isQuotedTrip,
+  isWaitlistedTrip,
   officeToday,
   tripStatusLabel,
   usd,
@@ -31,11 +34,11 @@ import {
   settleMultiGuestSplitFolio,
   cancelCrmTripWithPolicy,
   fetchCrmCommissions,
-  createCrmCommission,
   updateCrmCommission,
   fetchLiveFxRates,
   fetchCrmTripDetail,
 } from "@/lib/sidecar-api";
+import CommissionForm from "./CommissionForm";
 
 export interface BillingFolioTabProps {
   trips: CRMTripItem[];
@@ -54,8 +57,6 @@ const DEFAULT_FX_RATES: Record<string, number> = {
   CAD: 0.735,
   MXN: 0.052,
 };
-
-const failureText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
 
 const roundCents = (amount: number) => Math.round(amount * 100) / 100;
 const expectedCommission = (total: number) => roundCents((total * EXPECTED_COMMISSION_PCT) / 100);
@@ -165,36 +166,38 @@ export function BillingFolioTab({
     outstanding_commission: 0,
   });
   const [showAddCommission, setShowAddCommission] = useState(false);
-  const [commClientName, setCommClientName] = useState("");
-  const [commVaxNo, setCommVaxNo] = useState("");
-  const [commSupplier, setCommSupplier] = useState("ALGV / VAX VacationAccess");
-  const [commGross, setCommGross] = useState<number>(0);
-  const [commRate, setCommRate] = useState<number>(EXPECTED_COMMISSION_PCT);
-  const [commHost, setCommHost] = useState("Kareena Islam");
-  const [commSplit, setCommSplit] = useState<number>(ADVISOR_SPLIT_PCT);
-  const [commDepositDue, setCommDepositDue] = useState("");
-  const [commRoomingDue, setCommRoomingDue] = useState("");
-  const [commFinalDue, setCommFinalDue] = useState("");
 
-  const loadCommissions = React.useCallback(async () => {
+  // Kept in a ref, so a parent that passes a new function on every render doesn't make this tab load again.
+  const notifyRef = useRef(onNotify);
+  useEffect(() => {
+    notifyRef.current = onNotify;
+  }, [onNotify]);
+
+  const loadCommissions = useCallback(async (isCurrent: () => boolean = () => true) => {
     try {
       const res = await fetchCrmCommissions();
+      if (!isCurrent()) return;
       setCommissionEntries(res.entries || []);
       if (res.summary) setCommissionSummary(res.summary);
     } catch (err) {
-      onNotify(`Notice: ${failureText(err, "Could not load the commission list")}`);
+      if (isCurrent()) notifyRef.current(`Notice: ${failureText(err, "Could not load the commission list")}`);
     }
-  }, [onNotify]);
+  }, []);
 
-  React.useEffect(() => {
-    loadCommissions();
+  useEffect(() => {
+    let open = true;
+    void loadCommissions(() => open);
     fetchLiveFxRates(false)
       .then((fx) => {
+        if (!open) return;
         if (fx?.rates) setFxRates(fx.rates);
         if (fx?.source) setFxSource(fx.source);
         if (fx?.updated_at) setFxUpdatedAt(fx.updated_at);
       })
       .catch(() => null);
+    return () => {
+      open = false;
+    };
   }, [loadCommissions]);
 
   const activeTrip = trips.find((t) => t.id === selectedTripId);
@@ -237,6 +240,13 @@ export function BillingFolioTab({
     }
   };
 
+  /** After a payment the form offers what is left, which is always in dollars. */
+  const offerRemaining = (remaining: number) => {
+    setCurrency("USD");
+    setManualFxOverride("");
+    setFxAmount(remaining);
+  };
+
   const notifyDraftUpdate = (msg: string) => {
     onNotify(msg);
     if (typeof window !== "undefined") {
@@ -268,13 +278,14 @@ export function BillingFolioTab({
       );
       setLastPaymentResult(res);
       setTxRef("");
-      setFxAmount(res.remaining_balance);
+      offerRemaining(res.remaining_balance);
+      const received = currency === "USD" ? "" : ` (${currency} ${fxAmount.toLocaleString()} at ${currentFxRate})`;
       notifyDraftUpdate(
-        `Recorded ${currency} ${fxAmount.toLocaleString()} ($${res.amount_recorded.toLocaleString()} USD @ ${currentFxRate}) for ${activeTrip.client_name}. Remaining balance: $${res.remaining_balance.toLocaleString()} USD (Draft #${res.draft_id}).`
+        `Recorded ${usd(res.amount_recorded)}${received} for ${activeTrip.client_name}. ${usd(res.remaining_balance)} stays due. The receipt email is waiting for approval.`
       );
       onRefresh();
     } catch (err: unknown) {
-      onNotify(`Notice: ${err instanceof Error ? err.message : "Failed to record payment"}`);
+      onNotify(`Notice: ${failureText(err, "The payment was not recorded")}`);
     } finally {
       setBusy(null);
     }
@@ -282,24 +293,27 @@ export function BillingFolioTab({
 
   const handleQuickSettleBalance = async () => {
     if (!activeTrip || remainingBal <= 0) return;
-    const reference = window.prompt(
-      `Record ${usd(remainingBal)} received from ${activeTrip.client_name}, paying ${activeTrip.title} in full.\n\nEnter the VAX or wire reference:`
-    );
-    if (!reference?.trim()) return;
+    const reference = await askForText({
+      title: `Record ${usd(remainingBal)} from ${activeTrip.client_name}?`,
+      body: `This pays ${activeTrip.title} in full.`,
+      confirmLabel: "Record payment",
+      input: { label: "VAX or wire reference" },
+    });
+    if (!reference) return;
     setBusy("quick_settle");
     try {
       const res = await recordCrmTripSplitPayment(
         activeTrip.id,
         remainingBal,
         paymentMethod,
-        reference.trim(),
+        reference,
         "Final balance",
         "USD",
         1.0,
         remainingBal
       );
       setLastPaymentResult(res);
-      setFxAmount(0);
+      offerRemaining(0);
       notifyDraftUpdate(`Recorded ${usd(res.amount_recorded)} for ${activeTrip.client_name}. The booking is paid in full.`);
       onRefresh();
     } catch (err: unknown) {
@@ -346,7 +360,7 @@ export function BillingFolioTab({
       );
       onRefresh();
     } catch (err: unknown) {
-      onNotify(`Notice: ${err instanceof Error ? err.message : "Failed to record card authorization"}`);
+      onNotify(`Notice: ${failureText(err, "The card deposit was not recorded")}`);
     } finally {
       setBusy(null);
     }
@@ -432,9 +446,11 @@ export function BillingFolioTab({
     }
     const pctA = Math.min(99, Math.max(1, Math.round(splitPctA)));
     const pctB = 100 - pctA;
-    const confirmed = window.confirm(
-      `Split ${usd(splitTotalUsd)} for ${splitRoom}?\n\n${guestA.full_name}: ${pctA}%\n${guestB.full_name}: ${pctB}%\n\nTheir bookings' prices change to these shares. No payment is recorded.`
-    );
+    const confirmed = await askToConfirm({
+      title: `Split ${usd(splitTotalUsd)} for ${splitRoom || "this booking"}?`,
+      body: `${guestA.full_name}: ${pctA}%\n${guestB.full_name}: ${pctB}%\n\nThe prices of their bookings change to these shares. No payment is recorded.`,
+      confirmLabel: "Split the bill",
+    });
     if (!confirmed) return;
     setBusy("splitfolio");
     try {
@@ -462,11 +478,11 @@ export function BillingFolioTab({
       });
       setSplitResult(res);
       notifyDraftUpdate(
-        `Split Shared Suite ($${res.running_total_allocated.toLocaleString()} USD across ${guestA.full_name} & ${guestB.full_name}).`
+        `Split ${usd(res.running_total_allocated)} between ${guestA.full_name} and ${guestB.full_name}.`
       );
       onRefresh();
     } catch (err: unknown) {
-      onNotify(`Notice: ${err instanceof Error ? err.message : "Failed split folio settlement"}`);
+      onNotify(`Notice: ${failureText(err, "The bill was not split")}`);
     } finally {
       setBusy(null);
     }
@@ -483,11 +499,14 @@ export function BillingFolioTab({
       onNotify("Notice: Enter how many days are left before the retreat starts.");
       return;
     }
-    const confirmed = window.confirm(
-      `Cancel ${activeTrip.client_name}'s booking for ${activeTrip.title}?\n\n` +
+    const confirmed = await askToConfirm({
+      title: `Cancel ${activeTrip.client_name}'s booking for ${activeTrip.title}?`,
+      body:
         `Paid so far: ${usd(paidAmt)}\nDays before the retreat: ${daysPrior}\nMedical certificate: ${medicalCert ? "yes" : "no"}\n\n` +
-        "This cancels the booking now, gives up their place and stages the refund letter."
-    );
+        "This cancels the booking now, gives up their place and writes the refund letter for approval.",
+      confirmLabel: "Cancel the booking",
+      danger: true,
+    });
     if (!confirmed) return;
     setBusy("cancel");
     try {
@@ -499,19 +518,23 @@ export function BillingFolioTab({
       );
       setCancelResult(res);
       notifyDraftUpdate(
-        `Processed Cancellation Tier [${res.policy_tier}]: Refund $${res.cash_refund.toLocaleString()}, Credit $${res.concierge_credit.toLocaleString()}, Forfeiture $${res.forfeiture_penalty.toLocaleString()} (Draft #${res.draft_id}).`
+`${activeTrip.client_name}'s booking is cancelled. Refund ${usd(res.cash_refund)}, credit ${usd(res.concierge_credit)}, kept ${usd(res.forfeiture_penalty)}. The letter is waiting for approval.`
       );
       onRefresh();
     } catch (err: unknown) {
-      onNotify(`Notice: ${err instanceof Error ? err.message : "Failed cancellation policy"}`);
+      onNotify(`Notice: ${failureText(err, "The booking was not cancelled")}`);
     } finally {
       setBusy(null);
     }
   };
 
-  // A quote is not income yet, so it stays out of the money totals.
+  // Quotes, waitlisted guests and bookings on hold are not income yet, so they stay out of the money totals.
   const bookedTrips = trips.filter(
-    (t) => !isCancelledTrip(t.status) && t.status !== "MEDICAL_FREEZE" && (!isQuotedTrip(t.status) || Number(t.paid_amount || 0) > 0)
+    (t) =>
+      !isCancelledTrip(t.status) &&
+      !isWaitlistedTrip(t.status) &&
+      !["MEDICAL_FREEZE", "FORCE_MAJEURE_POSTPONED"].includes(t.status) &&
+      (!isQuotedTrip(t.status) || Number(t.paid_amount || 0) > 0)
   );
 
   return (
@@ -841,7 +864,7 @@ export function BillingFolioTab({
                       <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-[#5C6B5E]">
                         <span>
                           {fxSource === "LIVE_OPEN_ER_API" ? "Live FX" : "Ref FX"}
-                          {fxUpdatedAt ? ` · ${new Date(fxUpdatedAt).toLocaleDateString()}` : ""}
+                          {fxUpdatedAt ? ` · ${formatDay(fxUpdatedAt)}` : ""}
                         </span>
                         {currency !== "USD" && (
                           <input
@@ -1095,16 +1118,10 @@ export function BillingFolioTab({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  if (activeTrip && !commClientName) {
-                    setCommClientName(activeTrip.client_name);
-                    setCommGross(activeTrip.total_investment);
-                  }
-                  setShowAddCommission((prev) => !prev);
-                }}
+                onClick={() => setShowAddCommission((prev) => !prev)}
                 className="px-3 py-1.5 rounded-lg bg-[#2D3E35] hover:bg-[#1f2c25] text-white font-semibold cursor-pointer"
               >
-                {showAddCommission ? "Close" : "+ Log Commission"}
+                {showAddCommission ? "Close" : "+ Add commission"}
               </button>
             </div>
           </div>
@@ -1127,148 +1144,22 @@ export function BillingFolioTab({
             );
           })()}
 
-          {/* Persisted Grand Travel & Cruise VAX Commission & Supplier Cutoff Ledger */}
           {showAddCommission && (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!commClientName.trim()) return;
-                if (!(commGross > 0)) {
-                  onNotify("Notice: Enter the booking amount the commission is based on.");
-                  return;
-                }
-                // Only link the open booking when the entry is for that guest.
-                const commissionTrip = activeTrip?.client_name === commClientName.trim() ? activeTrip : undefined;
-                setBusy("add_commission");
-                try {
-                  await createCrmCommission({
-                    trip_id: commissionTrip?.id,
-                    sanctuary_slug: commissionTrip?.sanctuary_slug || "not-linked",
-                    client_name: commClientName.trim(),
-                    vax_reservation_number: commVaxNo.trim() || undefined,
-                    supplier_name: commSupplier.trim(),
-                    gross_booking_amount: Number(commGross) || 0,
-                    commission_rate_pct: Number(commRate),
-                    host_advisor: commHost,
-                    advisor_split_pct: Number(commSplit),
-                    supplier_deposit_due: commDepositDue || undefined,
-                    rooming_list_due: commRoomingDue || undefined,
-                    final_supplier_payment_due: commFinalDue || undefined,
-                  });
-                  onNotify(`Logged commission entry for ${commClientName.trim()} (${commVaxNo || "VAX"}).`);
-                  setCommClientName("");
-                  setCommVaxNo("");
-                  setShowAddCommission(false);
-                  await loadCommissions();
-                } catch (err) {
-                  onNotify(`Notice: ${err instanceof Error ? err.message : "Could not save commission entry"}`);
-                } finally {
-                  setBusy(null);
-                }
+            <CommissionForm
+              booking={activeTrip}
+              onNotify={onNotify}
+              onSaved={async () => {
+                setShowAddCommission(false);
+                await loadCommissions();
               }}
-              className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] space-y-3"
-            >
-              <div className="font-bold text-[#2D3E35]">Log VAX / Supplier Commission &amp; Cutoff Dates</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                <input
-                  type="text"
-                  required
-                  value={commClientName}
-                  onChange={(e) => setCommClientName(e.target.value)}
-                  placeholder="Guest Name *"
-                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
-                />
-                <input
-                  type="text"
-                  value={commVaxNo}
-                  onChange={(e) => setCommVaxNo(e.target.value)}
-                  placeholder="VAX Res # (e.g. VAX-84920174)"
-                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white font-mono"
-                />
-                <input
-                  type="text"
-                  value={commSupplier}
-                  onChange={(e) => setCommSupplier(e.target.value)}
-                  placeholder="Supplier (ALGV / Marival)"
-                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
-                />
-                <select
-                  value={commHost}
-                  onChange={(e) => setCommHost(e.target.value)}
-                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
-                >
-                  <option value="Kareena Islam">Advisor: Kareena Islam</option>
-                  <option value="Armaan Islam">Advisor: Armaan Islam</option>
-                  <option value="Shared 50/50">Shared 50/50</option>
-                </select>
-                <input
-                  type="number"
-                  value={commGross}
-                  onChange={(e) => setCommGross(Number(e.target.value))}
-                  placeholder="Gross Booking ($)"
-                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white font-mono"
-                />
-                <div className="grid grid-cols-2 gap-1.5">
-                  <input
-                    type="number"
-                    step="0.5"
-                    value={commRate}
-                    onChange={(e) => setCommRate(Number(e.target.value))}
-                    title="Commission %"
-                    placeholder="Comm %"
-                    className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-white font-mono"
-                  />
-                  <input
-                    type="number"
-                    step="5"
-                    value={commSplit}
-                    onChange={(e) => setCommSplit(Number(e.target.value))}
-                    title="Advisor Split %"
-                    placeholder="Split %"
-                    className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-white font-mono"
-                  />
-                </div>
-                <input
-                  type="date"
-                  value={commDepositDue}
-                  onChange={(e) => setCommDepositDue(e.target.value)}
-                  title="Supplier Deposit Cutoff"
-                  className="px-2.5 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
-                />
-                <div className="grid grid-cols-2 gap-1.5">
-                  <input
-                    type="date"
-                    value={commRoomingDue}
-                    onChange={(e) => setCommRoomingDue(e.target.value)}
-                    title="Rooming List Due"
-                    className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
-                  />
-                  <input
-                    type="date"
-                    value={commFinalDue}
-                    onChange={(e) => setCommFinalDue(e.target.value)}
-                    title="Final Supplier Payment Due"
-                    className="px-2 py-1.5 rounded-lg border border-[#E5DDD0] bg-white"
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="submit"
-                  disabled={busy === "add_commission"}
-                  className="px-4 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white font-bold cursor-pointer"
-                >
-                  Save to Commission Ledger
-                </button>
-              </div>
-            </form>
+            />
           )}
 
           {commissionEntries.length > 0 && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-serif font-bold text-[#2D3E35]">
-                  Tracked Supplier &amp; VAX Commission Ledger ({commissionSummary.count})
+                  Commissions ({commissionSummary.count})
                 </div>
                 <div className="flex flex-wrap gap-3 font-mono text-[11px]">
                   <span>Expected: <strong>${commissionSummary.total_expected.toLocaleString()}</strong></span>
@@ -1282,10 +1173,10 @@ export function BillingFolioTab({
                     <tr className="bg-[#FAF7F2] text-[#5C6B5E] border-b border-[#E5DDD0] text-[10px]">
                       <th className="py-2 px-3">Guest &amp; VAX #</th>
                       <th className="py-2 px-3">Advisor</th>
-                      <th className="py-2 px-3">Supplier Cutoffs</th>
+                      <th className="py-2 px-3">Resort deadlines</th>
                       <th className="py-2 px-3 text-right">Expected</th>
                       <th className="py-2 px-3 text-right">Received</th>
-                      <th className="py-2 px-3 text-center">Status Transition</th>
+                      <th className="py-2 px-3 text-center">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E5DDD0]/60">

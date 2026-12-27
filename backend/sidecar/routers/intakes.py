@@ -213,7 +213,7 @@ def stage_intake_from_voice_memo(
     intake = StagingIntake(
         client_name=extracted["client_name"],
         email=extracted["email"],
-        phone=extracted.get("phone", "+1 (312) 555-0199"),
+        phone=extracted.get("phone"),
         sanctuary_slug=extracted["sanctuary_slug"],
         room_tier=extracted["room_tier"],
         wellness_profile=extracted["wellness_profile"],
@@ -245,7 +245,7 @@ def stage_intake_from_voice_memo(
         content=(
             f"Automated Voice-to-Record Flight & Transfer Task for {extracted['client_name']}\n"
             f"Sanctuary: {extracted['sanctuary_slug']}\n"
-            f"Departure Airport: {extracted['flight_request'].get('departure_airport', 'IAH')}\n"
+            f"Departure Airport: {extracted['flight_request'].get('departure_airport') or 'not given'}\n"
             f"Room Suite: {extracted['room_tier']}"
         ),
         status="pending_review"
