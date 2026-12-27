@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from "react";
 import {
-  Sparkles,
   MapPin,
   Building2,
   CheckCircle2,
@@ -15,19 +14,38 @@ import { notify } from "@/lib/portal-dialog";
 import { failureText } from "@/lib/api-error";
 import {
   fetchStagedLeads,
-  triggerLeadDiscovery,
+  addStudio,
   approveStagedLead,
   updateStagedLead,
   StagedLead,
 } from "@/lib/sidecar-api";
 
+const EMPTY_STUDIO = { business_name: "", location: "", contact_name: "", email: "", phone: "", website: "", category: "studio" };
+
+const STUDIO_FIELDS: Array<{ key: Exclude<keyof typeof EMPTY_STUDIO, "category">; label: string; type: string }> = [
+  { key: "business_name", label: "Name", type: "text" },
+  { key: "location", label: "City", type: "text" },
+  { key: "contact_name", label: "Contact person", type: "text" },
+  { key: "email", label: "Email", type: "email" },
+  { key: "phone", label: "Phone", type: "tel" },
+  { key: "website", label: "Website", type: "text" },
+];
+
+const STUDIO_TYPES = [
+  { id: "studio", label: "Yoga or pilates studio" },
+  { id: "practitioner", label: "Teacher or practitioner" },
+  { id: "clinic", label: "Health clinic" },
+  { id: "corporate", label: "Business group" },
+];
+
+const INPUT =
+  "mt-1 w-full text-xs font-normal bg-[#FAF7F2] border border-[#E5DDD0] rounded-lg p-2.5 text-[#2D3E35] focus:outline-none focus:border-[#2D3E35]";
+
 export default function LeadsQueuePage() {
   const [leads, setLeads] = useState<StagedLead[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
-  const [selectedCity, setSelectedCity] = useState<string>("Houston");
-  const [selectedCategory, setSelectedCategory] = useState<string>("reformer_pilates");
-
-  const [discovering, setDiscovering] = useState(false);
+  const [draft, setDraft] = useState(EMPTY_STUDIO);
+  const [adding, setAdding] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [editingLeadId, setEditingLeadId] = useState<string | null>(null);
   const [editedThesis, setEditedThesis] = useState<string>("");
@@ -65,16 +83,20 @@ export default function LeadsQueuePage() {
     };
   }, [statusFilter]);
 
-  const handleTriggerDiscovery = async () => {
-    setDiscovering(true);
+  const handleAdd = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setAdding(true);
     try {
-      await triggerLeadDiscovery(selectedCity, selectedCategory, 4);
-      await loadLeads();
+      const filled = Object.fromEntries(Object.entries(draft).filter(([, value]) => value.trim()));
+      const added = await addStudio({ ...filled, business_name: draft.business_name });
+      setDraft(EMPTY_STUDIO);
+      if (statusFilter === "APPROVED") setStatusFilter("ALL");
+      else setLeads((prev) => [added, ...prev]);
+      notify(`${added.business_name} was added.`);
     } catch (e) {
-      console.error(e);
-      notify(failureText(e, "The search for studios did not run."), "error");
+      notify(failureText(e, "The studio was not added. Your text is still in the form."), "error");
     } finally {
-      setDiscovering(false);
+      setAdding(false);
     }
   };
 
@@ -102,22 +124,6 @@ export default function LeadsQueuePage() {
     }
   };
 
-  const feederCities = [
-    { city: "Houston", state: "TX", label: "Houston (River Oaks / Montrose)" },
-    { city: "Austin", state: "TX", label: "Austin (South Congress / Clarksville)" },
-    { city: "Dallas", state: "TX", label: "Dallas (Preston Hollow / Highland Park)" },
-    { city: "New York", state: "NY", label: "New York (SoHo / Tribeca)" },
-    { city: "Chicago", state: "IL", label: "Chicago (Gold Coast / Lincoln Park)" },
-    { city: "Los Angeles", state: "CA", label: "Los Angeles (Brentwood / Santa Monica)" },
-  ];
-
-  const modalities = [
-    { id: "reformer_pilates", label: "Pilates and movement" },
-    { id: "practitioner", label: "Sound and breathwork" },
-    { id: "clinic", label: "Health clinics" },
-    { id: "corporate", label: "Business groups" },
-  ];
-
   return (
     <div className="space-y-8">
       {/* Header & Worker Trigger */}
@@ -141,67 +147,42 @@ export default function LeadsQueuePage() {
         </button>
       </div>
 
-      {/* Discovery Worker Control Box */}
-      <div className="bg-white rounded-xl border border-[#E5DDD0] p-5 shadow-sm space-y-4">
-        <div className="flex items-center justify-between border-b border-[#E5DDD0]/70 pb-3">
-          <div className="flex items-center space-x-2">
-            <Sparkles className="w-4 h-4 text-[#C07D63]" />
-            <span className="font-serif text-base font-bold text-[#2D3E35]">
-              Find studios
-            </span>
-          </div>
-          <span className="text-[11px] font-medium text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-            Waiting for you
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-[#5C6B5E] mb-1">
-              City
+      <form onSubmit={handleAdd} className="bg-white rounded-xl border border-[#E5DDD0] p-5 shadow-sm space-y-4">
+        <h2 className="font-serif text-base font-bold text-[#2D3E35]">Add a studio</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {STUDIO_FIELDS.map(({ key, label, type }) => (
+            <label key={key} className="block text-xs font-semibold text-[#5C6B5E]">
+              {label}
+              <input
+                type={type}
+                required={key === "business_name"}
+                value={draft[key]}
+                onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+                className={INPUT}
+              />
             </label>
-            <select
-              value={selectedCity}
-              onChange={(e) => setSelectedCity(e.target.value)}
-              className="w-full text-xs bg-[#FAF7F2] border border-[#E5DDD0] rounded-lg p-2.5 text-[#2D3E35] focus:outline-none"
-            >
-              {feederCities.map((fc) => (
-                <option key={fc.city} value={fc.city}>
-                  {fc.label}
+          ))}
+          <label className="block text-xs font-semibold text-[#5C6B5E]">
+            Type
+            <select value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })} className={INPUT}>
+              {STUDIO_TYPES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
                 </option>
               ))}
             </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-[#5C6B5E] mb-1">
-              Type of studio
-            </label>
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="w-full text-xs bg-[#FAF7F2] border border-[#E5DDD0] rounded-lg p-2.5 text-[#2D3E35] focus:outline-none"
-            >
-              {modalities.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
+          </label>
           <div className="flex items-end">
             <button
-              onClick={handleTriggerDiscovery}
-              disabled={discovering}
-              className="w-full inline-flex items-center justify-center space-x-2 px-4 py-2.5 text-xs font-bold text-white bg-[#2D3E35] hover:bg-[#1F2C25] rounded-lg transition-all shadow-sm"
+              type="submit"
+              disabled={adding || !draft.business_name.trim()}
+              className="w-full px-4 py-2.5 text-xs font-bold text-white bg-[#2D3E35] hover:bg-[#1F2C25] disabled:opacity-50 rounded-lg shadow-sm"
             >
-              <Sparkles className={`w-3.5 h-3.5 text-[#C07D63] ${discovering ? "animate-spin" : ""}`} />
-              <span>{discovering ? "Searching…" : "Search"}</span>
+              {adding ? "Adding…" : "Add studio"}
             </button>
           </div>
         </div>
-      </div>
+      </form>
 
       {/* Filter Tabs */}
       <div className="flex items-center space-x-2">
@@ -229,7 +210,7 @@ export default function LeadsQueuePage() {
           <Building2 className="w-8 h-8 text-[#5C6B5E] mx-auto mb-2 opacity-60" />
           <div className="text-sm font-semibold text-[#2D3E35]">No studios yet</div>
           <p className="text-xs text-[#5C6B5E] mt-1">
-            Search for a city above.
+            Add the first one above.
           </p>
         </div>
       ) : (
@@ -257,11 +238,11 @@ export default function LeadsQueuePage() {
                     <div className="flex items-center space-x-2 text-xs text-[#5C6B5E] mt-0.5">
                       <span className="flex items-center space-x-1">
                         <MapPin className="w-3 h-3 text-[#C07D63]" />
-                        <span>{lead.location || "Metropolitan"}</span>
+                        <span>{lead.location || "No city yet"}</span>
                       </span>
                       <span>&middot;</span>
-                      <span className="capitalize font-medium text-[#2D3E35]">
-                        {(lead.category || "studio").replace(/_/g, " ")}
+                      <span className="font-medium text-[#2D3E35]">
+                        {STUDIO_TYPES.find((t) => t.id === lead.category)?.label ?? (lead.category || "studio").replace(/_/g, " ")}
                       </span>
                     </div>
                   </div>
@@ -288,7 +269,7 @@ export default function LeadsQueuePage() {
                 </div>
 
                 {/* Contact metadata */}
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#5C6B5E] bg-[#FAF7F2] p-2.5 rounded-lg border border-[#E5DDD0]">
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#5C6B5E] bg-[#FAF7F2] p-2.5 rounded-lg border border-[#E5DDD0] empty:hidden">
                   {lead.contact_name && (
                     <span>
                       <strong className="text-[#2D3E35]">Contact:</strong> {lead.contact_name}
@@ -323,9 +304,9 @@ export default function LeadsQueuePage() {
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-[#5C6B5E] uppercase tracking-wider">
-                      Tailored Partnership Plan &amp; Talking Points:
+                      Notes
                     </span>
-                    {!isEditing && isPending && (
+                    {!isEditing && (
                       <button
                         onClick={() => {
                           setEditingLeadId(lead.id);
@@ -334,7 +315,7 @@ export default function LeadsQueuePage() {
                         className="inline-flex items-center space-x-1 text-xs text-[#5C6B5E] hover:text-[#2D3E35]"
                       >
                         <Edit3 className="w-3 h-3" />
-                        <span>Edit Partnership Plan</span>
+                        <span>Edit notes</span>
                       </button>
                     )}
                   </div>
@@ -364,7 +345,7 @@ export default function LeadsQueuePage() {
                     </div>
                   ) : (
                     <p className="text-xs text-[#2D3E35] bg-[#FAF7F2]/60 p-3 rounded-lg border border-[#E5DDD0] leading-relaxed">
-                      {lead.outreach_thesis || "No partnership plan formulated."}
+                      {lead.outreach_thesis || "No notes yet."}
                     </p>
                   )}
                 </div>
@@ -372,7 +353,7 @@ export default function LeadsQueuePage() {
                 {/* Footer Action */}
                 <div className="pt-2 border-t border-[#E5DDD0]/70 flex items-center justify-between">
                   <span className="text-[11px] text-[#5C6B5E]">
-                    {isApproved && lead.reviewed_by ? `Approved by ${lead.reviewed_by}` : "Needs your approval"}
+                    {isPending ? "Needs your approval" : isApproved && lead.reviewed_by ? `Approved by ${lead.reviewed_by}` : ""}
                   </span>
 
                   {isPending ? (

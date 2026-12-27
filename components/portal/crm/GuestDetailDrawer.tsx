@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { failureText } from "@/lib/api-error";
 import { askToConfirm, notify } from "@/lib/portal-dialog";
+import AskBox from "@/components/portal/AskBox";
 import GuestMessageComposer from "./GuestMessageComposer";
 import TaskTemplatePicker from "./TaskTemplatePicker";
 import {
@@ -506,6 +507,12 @@ export function GuestDetailDrawer({
           )}
           {activeDrawerTab === "overview" && (
             <div className="space-y-3.5">
+              <AskBox
+                label={`Tell Kai about ${client.full_name.split(" ")[0]}`}
+                placeholder="For example: Called, flight is AA1234, landing at 2:15pm"
+                examples={["What is still needed?", "Send the packing list", "Write an email about what is missing"]}
+                guest={{ id: client.id, name: client.full_name }}
+              />
               {history && (
                 <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {[

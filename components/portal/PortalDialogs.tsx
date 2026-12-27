@@ -2,9 +2,11 @@
 
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, CheckCircle2, X } from "lucide-react";
+import { failureText } from "@/lib/api-error";
 import {
   NO_DIALOGS,
   dismissNotice,
+  notify,
   readDialogs,
   subscribeToDialogs,
   type Notice,
@@ -12,15 +14,27 @@ import {
 } from "@/lib/portal-dialog";
 
 const SUCCESS_SHOWN_MS = 6000;
+// Long enough to read the message, see the mistake and press Undo.
+const WITH_ACTION_SHOWN_MS = 15000;
 
 function NoticeCard({ notice }: { notice: Notice }) {
   const isError = notice.tone === "error";
   useEffect(() => {
     // A failure stays until it is dismissed: a few seconds is easy to miss.
     if (isError) return;
-    const timer = setTimeout(() => dismissNotice(notice.id), SUCCESS_SHOWN_MS);
+    const timer = setTimeout(() => dismissNotice(notice.id), notice.action ? WITH_ACTION_SHOWN_MS : SUCCESS_SHOWN_MS);
     return () => clearTimeout(timer);
-  }, [notice.id, isError]);
+  }, [notice.id, notice.action, isError]);
+
+  const runAction = async () => {
+    dismissNotice(notice.id);
+    try {
+      const result = await notice.action?.run();
+      if (result) notify(result);
+    } catch (err) {
+      notify(failureText(err, "That did not work"), "error");
+    }
+  };
 
   return (
     <div
@@ -35,6 +49,11 @@ function NoticeCard({ notice }: { notice: Notice }) {
         <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
       )}
       <span className="flex-1 min-w-0 font-medium leading-relaxed whitespace-pre-line break-words">{notice.message}</span>
+      {notice.action && (
+        <button type="button" onClick={runAction} className="shrink-0 px-2 py-0.5 rounded-md font-bold underline hover:bg-[#F2ECE4] cursor-pointer">
+          {notice.action.label}
+        </button>
+      )}
       <button
         type="button"
         onClick={() => dismissNotice(notice.id)}

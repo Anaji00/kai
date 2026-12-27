@@ -101,7 +101,7 @@ def test_a_spoken_weekday_becomes_the_due_date_and_leaves_the_title(admin_client
     make_trip(admin_client, name=name)
     step = ask(admin_client, f"Add a task to call {name} Friday")["form_fill_proposal"]
     fields = step["steps"][0]["fields"] if step.get("steps") else step["fields"]
-    assert fields["title"] == f"call {name}"
+    assert fields["title"] == f"Call {name}"
     assert parse_date(fields["due_date"]).weekday() == 4
 
 

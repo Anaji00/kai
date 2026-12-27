@@ -6,13 +6,12 @@ from typing import List, Optional
 from backend.database import get_db
 from backend.sidecar.models import StagedLead
 from backend.sidecar.schemas import (
+    StagedLeadCreate,
     StagedLeadResponse,
     StagedLeadUpdate,
-    LeadDiscoveryTrigger,
     LeadApproveRequest,
     EmailSendRequest
 )
-from backend.sidecar.services.lead_gen import discover_and_stage_leads
 
 router = APIRouter(prefix="/leads", tags=["Sanctuary Sidecar: B2B Studio Lead Generation"])
 
@@ -35,35 +34,35 @@ def list_staged_leads(
     location: Optional[str] = Query(None),
     db: Session = Depends(get_db)
 ):
-    """
-    List discovered B2B wellness partner targets staged for operator review.
-    MANDATORY GOVERNANCE: ZERO DIRECT AUTONOMOUS WRITES OR CAMPAIGNS.
-    """
-    query = db.query(StagedLead)
+    """Studios that could send guests. The invented ones that came with the software have the status SAMPLE and are left out."""
+    query = db.query(StagedLead).filter(StagedLead.status != "SAMPLE")
     if status:
         query = query.filter(StagedLead.status == status)
     if location:
         query = query.filter(StagedLead.location.ilike(f"%{location}%"))
-    
+
     return query.order_by(StagedLead.created_at.desc()).all()
 
 
-@router.post("/discover", response_model=List[StagedLeadResponse])
-def trigger_lead_discovery(
-    payload: LeadDiscoveryTrigger,
-    db: Session = Depends(get_db)
-):
-    """
-    Run studio discovery worker for high-net-worth wellness hubs (Houston, Austin, Dallas, NYC, Chicago, LA).
-    Stages prospective partners with custom collaboration plans.
-    """
-    leads = discover_and_stage_leads(
-        db=db,
-        city=payload.city,
-        category=payload.category,
-        limit=payload.limit
-    )
-    return leads
+@router.post("", response_model=StagedLeadResponse, status_code=201)
+def add_lead(payload: StagedLeadCreate, db: Session = Depends(get_db)):
+    """Adds a studio typed in by staff."""
+    fields = {key: _clean_lead_text(value) or None for key, value in payload.model_dump().items()}
+    if not fields["business_name"]:
+        raise HTTPException(status_code=422, detail="Type the studio's name.")
+    website = fields["website"]
+    if website and not re.match(r"https?://", website, re.I):
+        if ":" in website.split("/")[0]:
+            raise HTTPException(status_code=422, detail="The website must start with https://.")
+        fields["website"] = f"https://{website}"
+    for key, limit in (("business_name", 128), ("contact_name", 128), ("location", 128), ("phone", 32), ("website", 256)):
+        if fields[key] and len(fields[key]) > limit:
+            raise HTTPException(status_code=422, detail=f"The {key.replace('_', ' ')} is too long (at most {limit} characters).")
+    lead = StagedLead(**fields, status="APPROVED")  # typed in by staff, so there is nothing to review
+    db.add(lead)
+    db.commit()
+    db.refresh(lead)
+    return lead
 
 
 @router.patch("/{lead_id}", response_model=StagedLeadResponse)

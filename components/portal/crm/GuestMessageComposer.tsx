@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { MessageSquare, Send, X } from "lucide-react";
 import { ApiError, failureText } from "@/lib/api-error";
 import { whatsAppLink } from "@/lib/crm-display";
+import RewriteButtons from "@/components/portal/RewriteButtons";
 import {
   type TripMessageAction,
   type TripMessagePreview,
@@ -160,6 +161,7 @@ export default function GuestMessageComposer({ tripId, guestName, action, title,
             <input type="text" aria-label="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} className={`${FIELD} font-semibold`} />
           )}
           <textarea aria-label="Message" rows={12} value={body} onChange={(e) => setBody(e.target.value)} className={`${FIELD} leading-relaxed`} />
+          {forGuest && <RewriteButtons text={body} onChange={setBody} />}
         </>
       )}
 

@@ -674,7 +674,6 @@ class ClinicalCopilotAgent:
         from backend.sidecar.services.copilot_toolkit import (
             UNIVERSAL_TOOLKIT,
             execute_action_chain,
-            execute_universal_action,
         )
 
         if isinstance(proposal.get("steps"), list) and proposal["steps"]:
@@ -683,7 +682,8 @@ class ClinicalCopilotAgent:
         candidate_action = str(proposal.get("action_type") or proposal.get("form_type") or "").strip().lower()
         if UNIVERSAL_TOOLKIT.has(candidate_action):
             fields = {**(proposal.get("payload") or {}), **(proposal.get("fields") or {})}
-            return execute_universal_action(candidate_action, fields, db=db, admin=admin)
+            chain = execute_action_chain([{"tool_name": candidate_action, "fields": fields}], db=db, admin=admin)
+            return {**chain["step_results"][0], "undo_id": chain.get("undo_id")}
         return run_record_action(proposal, db, admin)
 
     @staticmethod
@@ -912,6 +912,7 @@ class ClinicalCopilotAgent:
         stream: bool = False,
         auto_run_low_risk: bool = False,
         admin: Optional[Any] = None,
+        inline: bool = False,
     ) -> Dict[str, Any]:
         """
         Dispatches incoming messages through the Groq-hosted LLM or Tier 3 Deterministic Engine.
@@ -980,10 +981,18 @@ class ClinicalCopilotAgent:
         # 3b. Abstract Universal Toolkit Router (Voice-normalized, multi-step, 3-tier safety)
         if db is not None:
             from backend.sidecar.services.copilot_toolkit import plan_universal_actions
+            from backend.sidecar.services.plain_language import read_plainly
             merged_guest_ctx = dict(guest_context or {})
             if active_context.get("active_guest_name") and not merged_guest_ctx.get("active_guest_name"):
                 merged_guest_ctx["active_guest_name"] = active_context["active_guest_name"]
-            universal_plan = plan_universal_actions(
+            universal_plan = read_plainly(
+                message,
+                db=db,
+                guest_context=merged_guest_ctx or None,
+                sanctuary_slug=sanctuary_slug,
+                auto_run_low_risk=auto_run_low_risk,
+                admin=admin,
+            ) or plan_universal_actions(
                 message=re.sub(r"^\s*/chase\b", "Chase missing items", message, flags=re.IGNORECASE),
                 db=db,
                 guest_context=merged_guest_ctx or None,
@@ -1019,7 +1028,7 @@ class ClinicalCopilotAgent:
                     "safety_screened": safety_screened,
                     "tool_calls": tool_calls,
                     "citations": citations,
-                    "suggested_followups": [],
+                    "suggested_followups": universal_plan.get("followups") or [],
                     "form_fill_proposal": universal_plan.get("form_fill_proposal"),
                     "sanctuary_slug": target_sanctuary,
                     "model_used": "KAI-Universal-Toolkit-v1",
@@ -1045,6 +1054,25 @@ class ClinicalCopilotAgent:
                 "citations": [],
                 "suggested_followups": [],
                 "form_fill_proposal": proposal,
+                "sanctuary_slug": target_sanctuary,
+                "model_used": "KAI-Universal-Toolkit-v1",
+            }
+
+        # 3d. A small box on a page keeps what it did not understand as a note, or says so. No long reply is made up.
+        kept = None
+        if inline and db is not None:
+            from backend.sidecar.services.plain_notes import keep_as_note
+            kept = keep_as_note(message, db, merged_guest_ctx or None, admin)
+        if kept and (kept["form_fill_proposal"] or not settings.GROQ_API_KEY):
+            return {
+                "response_text": iter([kept["response_text"]]) if stream else kept["response_text"],
+                "mode": mode,
+                "safety_level": safety_level,
+                "safety_screened": safety_screened,
+                "tool_calls": tool_calls,
+                "citations": [],
+                "suggested_followups": kept.get("followups") or [],
+                "form_fill_proposal": kept["form_fill_proposal"],
                 "sanctuary_slug": target_sanctuary,
                 "model_used": "KAI-Universal-Toolkit-v1",
             }
@@ -1473,7 +1501,7 @@ class ClinicalCopilotAgent:
         if any(kw in msg_lower for kw in ["partner", "lead", "referral", "studio", "functional medicine", "outreach"]):
             if db:
                 from backend.sidecar.models import StagedLead
-                leads = db.query(StagedLead).all()
+                leads = db.query(StagedLead).filter(StagedLead.status != "SAMPLE").all()
                 if leads:
                     tool_calls.append({
                         "tool": "search_partner_leads",

@@ -39,7 +39,7 @@ from backend.sidecar.services.crm_ledger import (
     compute_trip_paid,
 )
 from backend.sidecar.services.guest_links import is_placeholder_email
-from backend.sidecar.services.guest_profile import office_today, parse_trip_window, passport_status, PASSPORT_OK_STATUSES
+from backend.sidecar.services.guest_profile import office_today, parse_date, parse_trip_window, passport_status, refresh_passport_validity, PASSPORT_OK_STATUSES
 from backend.sidecar.services.guest_safety import RED_ALERT, allergy_level, discloses_nothing, triage_flags
 from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
 from backend.sidecar.services.task_templates import move_with_trip
@@ -916,6 +916,8 @@ def _handle_upsert_client(fields: Dict[str, Any], db: Session, admin: AdminPrinc
         db.add(client)
         if not email:
             notes.append("No email was given, so add one before writing to them.")
+        if _strip_html(fields.get("notes")):
+            client.notes = _strip_html(fields["notes"])
     else:
         if email and email != (client.email or "").lower():
             taken = db.query(CRMClient).filter(func.lower(CRMClient.email) == email, CRMClient.id != client.id).first()
@@ -957,6 +959,22 @@ def _handle_upsert_client(fields: Dict[str, Any], db: Session, admin: AdminPrinc
             trips = db.query(CRMTrip).filter(CRMTrip.client_id == client.id).all()
             if client.passport_valid_6mo and passport_status(client, trips) not in PASSPORT_OK_STATUSES:
                 notes.append("Their passport still counts as unconfirmed until a valid expiry date is on file.")
+        if fields.get("passport_expiry"):
+            expiry = parse_date(fields["passport_expiry"])
+            if not expiry:
+                db.rollback()
+                return _failure(f"'{fields['passport_expiry']}' is not a date. Write the passport's expiry date like 2031-05-02.")
+            client.passport_expiry = expiry.isoformat()
+            trips = db.query(CRMTrip).filter(CRMTrip.client_id == client.id).all()
+            refresh_passport_validity(client, trips)
+            if passport_status(client, trips) not in PASSPORT_OK_STATUSES:
+                notes.append("That passport does not cover their trip: it must be valid for six months after they arrive.")
+        companion = _strip_html(fields.get("companion_name"))
+        if companion and companion.lower() != (client.companion_name or "").lower():
+            if client.companion_id:
+                db.rollback()
+                return _failure(f"{client.full_name} is already linked to {client.companion_name}. Change that on their profile first.")
+            client.companion_name = companion
         if fields.get("alumni_cohorts") is not None:
             client.alumni_cohorts = list(dict.fromkeys([*_stored_list(client.alumni_cohorts), *_as_list(fields["alumni_cohorts"])]))
         if fields.get("tags") is not None:
@@ -1091,8 +1109,8 @@ def _handle_log_activity(fields: Dict[str, Any], db: Session, admin: AdminPrinci
         "success": True,
         "entity_type": "crm_clients",
         "record_id": res["activity"]["id"],
-        "title": f"Logged {act_type} — {client.full_name}",
-        "summary": f"Logged **{act_type}** for **{client.full_name}**: {text}",
+        "title": f"Note saved: {client.full_name}",
+        "summary": f"Saved a note about **{client.full_name}**: {text}",
         "changes": {"client_name": client.full_name, "activity_type": act_type, "summary": text},
     }
 
@@ -2008,7 +2026,7 @@ def _handle_create_task(fields: Dict[str, Any], db: Session, admin: AdminPrincip
         "success": True,
         "entity_type": "crm_advisor_tasks",
         "record_id": t["id"],
-        "title": f"Task Created — {t['title']}",
+        "title": f"Task added: {t['title']}",
         "summary": f"Added task **{t['title']}** assigned to **{t['assigned_to']}**{due_note}.",
         "changes": t,
     }
@@ -2194,10 +2212,32 @@ def _handle_stage_communication(fields: Dict[str, Any], db: Session, admin: Admi
         "entity_type": "action_drafts",
         "record_id": str(draft.id),
         "title": f"{channel.title()} draft ready: {guest_name}",
-        "summary": f"A {channel} draft for **{guest_name}** is waiting under To approve. Nothing was sent.",
+        "summary": f"{'An email' if channel == 'email' else 'A WhatsApp'} draft for **{guest_name}** is waiting under To approve. Nothing was sent.",
         "target_url": "/portal/drafts",
         "changes": {"draft_id": draft.id, "guest_name": guest_name, "channel": channel, "status": "pending_review"},
     }
+
+
+def _handle_trip_letter(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
+    """One of the standard letters about a booking, put under To approve."""
+    from backend.sidecar.routers.crm import automate_trip_outreach
+
+    client, trip = _find_client_and_trip(fields, db)
+    if not client or not trip:
+        return _failure("That guest has no booking yet, so there is no letter to write.")
+    res = automate_trip_outreach(trip.id, None, action_type=str(fields.get("letter") or ""), db=db, admin=admin)
+    return {
+        "success": True, "entity_type": "action_drafts", "record_id": str(res["draft_id"]),
+        "title": f"Letter ready: {client.full_name}", "summary": f"{res['message']} Nothing was sent.",
+        "target_url": "/portal/drafts", "changes": {"draft_id": res["draft_id"], "guest_name": client.full_name},
+    }
+
+
+def _handle_undo_change(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
+    from backend.sidecar.services.undo import undo
+
+    title = undo(db, str(fields.get("undo_id") or ""), admin)
+    return {"success": True, "entity_type": "crm", "title": "Undone", "summary": f"Undone: {title}", "changes": {}}
 
 
 def _handle_run_milestone_sweep(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
@@ -2257,6 +2297,7 @@ def _handle_check_comms_health(fields: Dict[str, Any], db: Session, admin: Admin
 
 def _handle_query_guest_summary(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
     from backend.sidecar.routers.crm_enhancements import _compute_trip_paid, compute_trip_readiness
+    from backend.sidecar.services.missing_items import listed, missing_items
 
     client, trip = _find_client_and_trip(fields, db)
     if not client:
@@ -2267,15 +2308,10 @@ def _handle_query_guest_summary(fields: Dict[str, Any], db: Session, admin: Admi
         total = float(trip.total_investment or 0.0)
         balance = max(0.0, round(total - paid, 2))
         readiness = compute_trip_readiness(trip, client)
-        sf = trip.smart_flight if isinstance(trip.smart_flight, dict) else {}
-        flt = sf.get("flight_number") or "Not yet on file"
-        missing = ", ".join(readiness.get("missing_items") or []) or "All gates complete"
-        summary = (
-            f"**{client.full_name}** (`{trip.sanctuary_slug}` · {trip.room_tier} · {trip.status}):\n"
-            f"• **Investment:** ${total:,.2f} | **Paid:** ${paid:,.2f} | **Balance Due:** ${balance:,.2f}\n"
-            f"• **Readiness:** {readiness['readiness_score']}% | **Waiver:** {client.waiver_status} | **Medical:** {client.medical_clearance_status}\n"
-            f"• **Flight:** {flt} | **Missing:** {missing}"
-        )
+        needed = [item.staff for item in missing_items(trip, client, _cohort_row(trip.sanctuary_slug or "", db), office_today()) if item.key != "balance"]
+        owes = f"still owes **${balance:,.2f}**" if balance else "has paid in full"
+        summary = f"**{client.full_name}** {owes} for {trip.title}: ${paid:,.2f} of ${total:,.2f} paid."
+        summary += f"\nStill needed: {listed(needed)}." if needed else "\nNothing else is missing."
         return {
             "success": True,
             "entity_type": "crm_clients",
@@ -2291,7 +2327,7 @@ def _handle_query_guest_summary(fields: Dict[str, Any], db: Session, admin: Admi
         "entity_type": "crm_clients",
         "record_id": client.id,
         "title": f"Guest Summary — {client.full_name}",
-        "summary": f"**{client.full_name}** ({client.email}) — No active retreat trip on file yet. Waiver: {client.waiver_status}, Medical: {client.medical_clearance_status}.",
+        "summary": f"**{client.full_name}** has no booking yet, so nothing is owed.",
         "changes": {"client_name": client.full_name},
     }
 
@@ -2363,6 +2399,8 @@ class UniversalToolkitRegistry:
             ToolDefinition("query_advisor_tasks", "Show tasks", "tasks_audit", ToolTier.TIER_A_READ_NAV, "List open or overdue advisor tasks.", handler=_handle_query_tasks),
             ToolDefinition("inspect_audit_log", "Show change history", "tasks_audit", ToolTier.TIER_A_READ_NAV, "Inspect recent staff AuditEvent mutations.", handler=_handle_inspect_audit_log),
             ToolDefinition("stage_guest_communication", "Stage Guest Draft", "external_comms", ToolTier.TIER_C_EXTERNAL_DRAFT, "Write an email or WhatsApp draft for review. It is not sent.", target_url="/portal/drafts", handler=_handle_stage_communication),
+            ToolDefinition("stage_trip_letter", "Write a standard letter", "external_comms", ToolTier.TIER_C_EXTERNAL_DRAFT, "Write the welcome letter, packing list or after-the-retreat letter for review. It is not sent.", target_url="/portal/drafts", handler=_handle_trip_letter),
+            ToolDefinition("undo_change", "Undo a change", "tasks_audit", ToolTier.TIER_B_CRM_WRITE, "Take back the last change saved through the assistant.", handler=_handle_undo_change),
             ToolDefinition("run_milestone_sweep", "Prepare reminders before departure", "cohorts_waitlist", ToolTier.TIER_C_EXTERNAL_DRAFT, "Prepare reminders 60, 30, 14 and 7 days before each retreat.", target_url="/portal/drafts", handler=_handle_run_milestone_sweep),
             ToolDefinition("check_communications_health", "Check email status", "system_ops", ToolTier.TIER_A_READ_NAV, "Inspect Resend, SMTP fallback, WhatsApp, and milestone cron readiness.", target_url="/portal/drafts", handler=_handle_check_comms_health),
             ToolDefinition("query_guest_summary", "Guest Balance & Readiness Summary", "clients_hygiene", ToolTier.TIER_A_READ_NAV, "Instant Tier A summary of a guest's balance due, paid amount, flight, compliance, and readiness.", handler=_handle_query_guest_summary),
@@ -2598,6 +2636,11 @@ def _retreat_options(clause: str, db: Session) -> List[Dict[str, str]]:
         {"label": c.title, "subtitle": c.dates or "", "reply_text": f"{clause.rstrip(' .?')} for {c.slug}"}
         for c in db.query(SanctuaryCohort).order_by(SanctuaryCohort.id).limit(6)
     ]
+
+
+def name_the_guest(title: str, name: str) -> str:
+    verbs = r"call|email|text|ring|phone|message|ask|write to|check (?:in )?(?:with|on)|follow up with|speak (?:to|with)|talk to"
+    return re.sub(rf"^({verbs})\s+(?:her|him|them)\b", lambda m: f"{m[1]} {name}", title, flags=re.IGNORECASE)
 
 
 def _parse_single_clause(
@@ -3007,6 +3050,10 @@ def _parse_single_clause(
         prio = "HIGH" if ("urgent" in lo or "high" in lo) else "NORMAL"
         task_title = re.sub(r"^(?:add|create|new)\s+(?:a\s+)?(?:advisor\s+)?(?:task|reminder|follow[\-\s]?up)\s*(?:to\s*)?", "", cl, flags=re.IGNORECASE).strip()
         task_title = re.sub(r"\s*\b(?:(?:on|by|before|for)\s+)?\d{4}-\d{2}-\d{2}\b", "", task_title).strip(" ,.") or cl  # it is the due date
+        task_title = re.sub(r"^(?:please\s+)?remind me\s+(?:to|about|that)\s+", "", task_title, flags=re.IGNORECASE)
+        if g["status"] == "matched":  # "Call her" says nothing once it stands in a list
+            task_title = name_the_guest(task_title, g["client"].full_name)
+        task_title = task_title[0].upper() + task_title[1:]
         fields = {"title": task_title[:140], "due_date": due, "assigned_to": host, "priority": prio}
         if g["status"] == "matched":
             fields["client_id"] = g["client"].id
@@ -3318,6 +3365,8 @@ def _parse_single_clause(
                 fields["referred_by"] = ref_m.group(1).strip()
             if "alumni" in lo and slug:
                 fields["alumni_cohorts"] = [slug]
+            if len(fields) == 2:
+                return None  # it names the topic, but nothing to save
             return {"tool_name": "upsert_client", "tier": ToolTier.TIER_B_CRM_WRITE, "low_risk": False, "title": f"Update Profile — {g['client'].full_name}", "fields": fields}
 
     # 17. Update Trip (Assign Host / Flight / Room Tier / Cohort Transfer / Status / Medical Freeze)
@@ -3341,6 +3390,9 @@ def _parse_single_clause(
             if flt_m:
                 fields["flight_airline"] = flt_m.group(1).upper()
                 fields["flight_number"] = f"{flt_m.group(1).upper()} {flt_m.group(2)}"
+                lands = re.search(r"\b(?:land(?:s|ing)?|arriv(?:es|ing))\s+(?:at\s+)?(\d{1,2}(?::\d{2})?\s*[ap]\.?m\b|\d{1,2}:\d{2})", lo)
+                if lands:
+                    fields["arrival_time"] = lands[1]
             for tier in [
                 "Private Cliffside Plunge Villa",
                 "Two-Bedroom Oceanfront Penthouse Villa",
@@ -3386,6 +3438,60 @@ def _parse_single_clause(
 # 6. UNIFIED EXECUTION & PLANNING ENTRY POINTS
 # =============================================================================
 
+_FIELD_LABELS = {
+    "full_name": "Name", "email": "Email", "phone": "Phone", "dietary_requirements": "Food and allergies",
+    "health_notes": "Health notes", "notes": "Private note", "seeking_roommate": "Wants a roommate",
+    "roommate_preferences": "Roommate wishes", "referred_by": "Referred by", "passport_expiry": "Passport expires",
+    "companion_name": "Travels with", "tags": "Tags", "alumni_cohorts": "Past retreats",
+    "waiver_signed": "Waiver", "medical_cleared": "Medical clearance",
+    "room_tier": "Room", "status": "Booking status", "dates": "Dates", "sanctuary_slug": "Retreat",
+    "assigned_host": "Looked after by", "flight_airline": "Airline", "flight_number": "Flight", "arrival_time": "Arrives",
+    "amount": "Amount", "payment_method": "Paid by", "total_investment": "Price", "amount_paid": "Paid so far",
+    "title": "Task", "due_date": "Due", "assigned_to": "For", "activity_type": "Kind", "summary": "Note",
+}
+_ANSWERS = {("waiver_signed", True): "Signed", ("waiver_signed", False): "Not signed",
+            ("medical_cleared", True): "Cleared", ("medical_cleared", False): "Needs review", (None, True): "Yes", (None, False): "No"}
+_KINDS = {"CALL": "Call", "WHATSAPP": "WhatsApp", "EMAIL": "Email", "MEETING": "Meeting", "CLINICAL": "Health note", "NOTE": "Note"}
+
+
+def describe_step(tool_name: str, fields: Dict[str, Any], db: Session) -> List[Dict[str, str]]:
+    """What a step would save, line by line, with the value on file when it replaces one. Staff read this before approving."""
+    client, trip = _find_client_and_trip(fields, db) if fields.get("client_id") or fields.get("trip_id") else (None, None)
+    flight = trip.smart_flight if trip and isinstance(trip.smart_flight, dict) else {}
+    on_file = {
+        **({k: getattr(client, k) for k in ("full_name", "email", "phone", "dietary_requirements", "referred_by", "passport_expiry", "companion_name")} if client and tool_name == "upsert_client" else {}),
+        **({"room_tier": trip.room_tier, "dates": trip.dates, "flight_airline": flight.get("airline"),
+            "flight_number": flight.get("flight_number"), "arrival_time": flight.get("arrival_time")} if trip and tool_name == "update_trip" else {}),
+    }
+    lines = []
+    for name, label in _FIELD_LABELS.items():
+        value = fields.get(name)
+        if value in (None, "", []) or (name == "full_name" and client and value == client.full_name):
+            continue
+        if isinstance(value, bool):
+            text = _ANSWERS.get((name, value)) or _ANSWERS[(None, value)]
+        elif name in ("amount", "total_investment", "amount_paid"):
+            text = f"{float(value):,.2f} {fields.get('currency') or 'USD'}"
+        elif name == "activity_type":
+            text = _KINDS.get(str(value).upper(), str(value))
+        elif name in ("due_date", "passport_expiry") and parse_date(value):
+            day = parse_date(value)
+            text = f"{day:%A}, {day:%B} {day.day}, {day.year}" if name == "due_date" else f"{day:%B} {day.day}, {day.year}"
+        elif isinstance(value, list):
+            text = ", ".join(map(str, value))
+        elif name in ("status", "sanctuary_slug"):
+            text = re.sub(r"[_-]", " ", str(value)).capitalize() if name == "status" else str(value).replace("-", " ").title()
+        else:
+            text = str(value)
+        line = {"label": label, "value": text}
+        before = str(on_file.get(name) or "").strip()
+        if before and before != text and not (name == "email" and is_placeholder_email(before)):
+            kept = name == "dietary_requirements" and (fields.get("append_dietary") or allergy_level(before))
+            line["added_to" if kept else "replaces"] = before
+        lines.append(line)
+    return lines
+
+
 def execute_universal_action(
     tool_name: str,
     fields: Dict[str, Any],
@@ -3423,6 +3529,25 @@ def execute_action_chain(
     db: Session,
     admin: Optional[Any] = None,
 ) -> Dict[str, Any]:
+    """Runs steps in order and stops at the first that fails. When all of it can be taken back, `undo_id` says how."""
+    from backend.sidecar.services.undo import keep, recording
+
+    changes_records = any(
+        (tool := UNIVERSAL_TOOLKIT.get(str(s.get("tool_name") or s.get("action_type") or ""))) and tool.tier == ToolTier.TIER_B_CRM_WRITE
+        and tool.name != "undo_change" for s in steps
+    )
+    if not changes_records:
+        return _run_chain(steps, db, admin)
+    principal = _ensure_admin(admin)
+    with recording(db) as recorder:
+        result = _run_chain(steps, db, principal)
+        db.flush()
+    title = "; ".join(str(r.get("title")) for r in result["step_results"] if r.get("success"))
+    result["undo_id"] = keep(db, recorder, title, principal) if title else None
+    return result
+
+
+def _run_chain(steps: List[Dict[str, Any]], db: Session, admin: Optional[Any]) -> Dict[str, Any]:
     results: List[Dict[str, Any]] = []
     all_ok = True
     summaries: List[str] = []
@@ -3462,81 +3587,39 @@ def execute_action_chain(
     }
 
 
-def plan_universal_actions(
-    message: str,
-    db: Optional[Session],
-    guest_context: Optional[Dict[str, Any]] = None,
-    sanctuary_slug: Optional[str] = None,
-    auto_run_low_risk: bool = False,
+def ask_which(disambiguation: Dict[str, Any], normalized: str) -> Dict[str, Any]:
+    """A question back to the operator, with the answers to choose from."""
+    prompt = disambiguation["prompt"]
+    return {
+        "handled": True,
+        "normalized_message": normalized,
+        "safety_tier": ToolTier.TIER_A_READ_NAV.value,
+        "disambiguation": disambiguation,
+        "response_text": prompt,
+        "form_fill_proposal": {
+            "form_type": "disambiguation",
+            "action_type": "disambiguation",
+            "form_title": "Clarify Before Running",
+            "action_title": "Clarify Before Running",
+            "fields": disambiguation,
+            "summary": prompt,
+            "requires_approval": False,
+            "executed": False,
+            "safety_tier": ToolTier.TIER_A_READ_NAV.value,
+            "disambiguation": disambiguation,
+        },
+    }
+
+
+def present_steps(
+    planned_steps: List[Dict[str, Any]],
+    normalized: str,
+    db: Session,
     admin: Optional[Any] = None,
-    today: Optional[date] = None,
-) -> Optional[Dict[str, Any]]:
-    if db is None or not message or not message.strip():
-        return None
-
-    normalized = normalize_voice_transcript(message, today=today)
-    normalized = re.sub(rf"^\W*(?:please\s+)?{_REMINDER}\s*", "", normalized, flags=re.IGNORECASE) or normalized
-    clauses = _split_compound_clauses(normalized)
-    if not clauses:
-        return None
-
-    shared_slug = resolve_cohort_slug(normalized, db=db, default=sanctuary_slug)
-    shared_guest: Optional[Dict[str, Any]] = None
-    planned_steps: List[Dict[str, Any]] = []
-    not_understood: List[str] = []
-    nothing_to_record: List[str] = []
-
-    for clause in clauses:
-        parsed = _parse_single_clause(clause, db, shared_guest, shared_slug, guest_context)
-        about_facts = parsed and (parsed.get("tool_name") in _FACT_TOOLS or parsed.get("denied_payment") or parsed.get("compliance_question"))
-        facts = _parse_facts(clause, parsed, db, shared_guest, shared_slug, guest_context) if about_facts else None
-        if facts and "steps" in facts:
-            nothing_to_record += facts["nothing_to_record"]
-            not_understood += facts["unread"]
-            parsed_clauses = [(clause, step) for step in facts["steps"]]
-        else:
-            parsed_clauses = [(clause, facts or parsed)]
-        for clause, parsed in parsed_clauses:
-            if not parsed:
-                not_understood.append(clause)
-                continue
-            if "disambiguation" in parsed:
-                return {
-                    "handled": True,
-                    "normalized_message": normalized,
-                    "safety_tier": ToolTier.TIER_A_READ_NAV.value,
-                    "disambiguation": parsed["disambiguation"],
-                    "response_text": parsed["disambiguation"]["prompt"],
-                    "form_fill_proposal": {
-                        "form_type": "disambiguation",
-                        "action_type": "disambiguation",
-                        "form_title": "Clarify Before Running",
-                        "action_title": "Clarify Before Running",
-                        "fields": parsed["disambiguation"],
-                        "summary": parsed["disambiguation"]["prompt"],
-                        "requires_approval": False,
-                        "executed": False,
-                        "safety_tier": ToolTier.TIER_A_READ_NAV.value,
-                        "disambiguation": parsed["disambiguation"],
-                    },
-                }
-
-            f = parsed["fields"]
-            if not shared_guest and f.get("client_id"):
-                cl_obj, tr_obj = _find_client_and_trip({"client_id": f["client_id"]}, db)
-                if cl_obj:
-                    shared_guest = {"client": cl_obj, "trip": tr_obj, "candidates": []}
-            if f.get("sanctuary_slug"):
-                shared_slug = f["sanctuary_slug"]
-            planned_steps.append(parsed)
-
-    if not planned_steps:
-        return None
-
-    # A part of the request that no tool handles is named, so it is not taken as done.
-    skipped = "".join(f"\n\nNo payment to record for: \"{c}\"" for c in nothing_to_record)
-    skipped += "".join(f"\n\nNot done, because I did not understand it: \"{c}\"" for c in not_understood)
-
+    auto_run_low_risk: bool = False,
+    skipped: str = "",
+) -> Dict[str, Any]:
+    """Runs steps that change nothing in the CRM. Everything else comes back described, for the operator to approve."""
     tiers = {s["tier"] for s in planned_steps}
     all_tier_a = tiers == {ToolTier.TIER_A_READ_NAV}
     all_tier_c = tiers == {ToolTier.TIER_C_EXTERNAL_DRAFT}
@@ -3611,6 +3694,7 @@ def plan_universal_actions(
             "tier": s["tier"].value,
             "low_risk": bool(s.get("low_risk")),
             "fields": s["fields"],
+            "details": describe_step(s["tool_name"], s["fields"], db),
         }
         for s in planned_steps
     ]
@@ -3649,7 +3733,7 @@ def plan_universal_actions(
         else serialized_steps[0]["title"]
     )
     summary_text = (
-        f"Ready to apply **{len(serialized_steps)} action(s)**:\n"
+        ("Ready to save:\n" if len(serialized_steps) == 1 else f"Ready to save these {len(serialized_steps)} things:\n")
         + "\n".join(step_lines)
         + "\n\nNothing is saved until you press **Approve**."
     )
@@ -3676,3 +3760,62 @@ def plan_universal_actions(
             "steps": serialized_steps,
         },
     }
+
+
+def plan_universal_actions(
+    message: str,
+    db: Optional[Session],
+    guest_context: Optional[Dict[str, Any]] = None,
+    sanctuary_slug: Optional[str] = None,
+    auto_run_low_risk: bool = False,
+    admin: Optional[Any] = None,
+    today: Optional[date] = None,
+) -> Optional[Dict[str, Any]]:
+    if db is None or not message or not message.strip():
+        return None
+
+    normalized = normalize_voice_transcript(message, today=today)
+    normalized = re.sub(rf"^\W*(?:please\s+)?{_REMINDER}\s*", "", normalized, flags=re.IGNORECASE) or normalized
+    clauses = _split_compound_clauses(normalized)
+    if not clauses:
+        return None
+
+    shared_slug = resolve_cohort_slug(normalized, db=db, default=sanctuary_slug)
+    shared_guest: Optional[Dict[str, Any]] = None
+    planned_steps: List[Dict[str, Any]] = []
+    not_understood: List[str] = []
+    nothing_to_record: List[str] = []
+
+    for clause in clauses:
+        parsed = _parse_single_clause(clause, db, shared_guest, shared_slug, guest_context)
+        about_facts = parsed and (parsed.get("tool_name") in _FACT_TOOLS or parsed.get("denied_payment") or parsed.get("compliance_question"))
+        facts = _parse_facts(clause, parsed, db, shared_guest, shared_slug, guest_context) if about_facts else None
+        if facts and "steps" in facts:
+            nothing_to_record += facts["nothing_to_record"]
+            not_understood += facts["unread"]
+            parsed_clauses = [(clause, step) for step in facts["steps"]]
+        else:
+            parsed_clauses = [(clause, facts or parsed)]
+        for clause, parsed in parsed_clauses:
+            if not parsed:
+                not_understood.append(clause)
+                continue
+            if "disambiguation" in parsed:
+                return ask_which(parsed["disambiguation"], normalized)
+
+            f = parsed["fields"]
+            if not shared_guest and f.get("client_id"):
+                cl_obj, tr_obj = _find_client_and_trip({"client_id": f["client_id"]}, db)
+                if cl_obj:
+                    shared_guest = {"client": cl_obj, "trip": tr_obj, "candidates": []}
+            if f.get("sanctuary_slug"):
+                shared_slug = f["sanctuary_slug"]
+            planned_steps.append(parsed)
+
+    if not planned_steps:
+        return None
+
+    # A part of the request that no tool handles is named, so it is not taken as done.
+    skipped = "".join(f"\n\nNo payment to record for: \"{c}\"" for c in nothing_to_record)
+    skipped += "".join(f"\n\nNot done, because I did not understand it: \"{c}\"" for c in not_understood)
+    return present_steps(planned_steps, normalized, db, admin, auto_run_low_risk, skipped)

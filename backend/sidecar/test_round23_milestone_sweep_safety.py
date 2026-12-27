@@ -82,7 +82,7 @@ def test_milestone_sweep_survives_corrupted_non_dict_smart_flight(db_session):
     res = run_milestone_sweep(db=db_session, today=date(2027, 1, 16))
     assert res["success"] is True
     assert res["staged_count"] == 1
-    assert "Arrival flight number" in res["staged_drafts"][0]["missing_items"][0]
+    assert "flight number" in res["staged_drafts"][0]["missing_items"][0]
 
 
 def test_milestone_sweep_never_chases_paid_in_full_guest_for_balance(db_session):
@@ -95,6 +95,7 @@ def test_milestone_sweep_never_chases_paid_in_full_guest_for_balance(db_session)
     client = CRMClient(
         id=f"cli-ms2-{uuid.uuid4().hex[:6]}",
         full_name="Paid Fully Priya",
+        dietary_requirements="No allergies",
         email="priya@example.com",
         passport_expiry="2032-01-01",
         waiver_status="SIGNED",

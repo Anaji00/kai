@@ -239,7 +239,7 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
       href: "/portal/staff",
       label: "Settings",
       icon: Settings,
-      matches: ["/portal/staff"],
+      matches: ["/portal/staff", "/portal/automations"],
     },
   ];
 
@@ -262,9 +262,10 @@ function AuthenticatedPortalShell({ children }: { children: React.ReactNode }) {
           { href: "/portal/vendors", label: "Vendors & Suppliers", icon: Briefcase },
           { href: "/portal/leads", label: "Partner Studios", icon: Sparkles },
         ]
-      : pathname === "/portal/staff"
+      : pathname === "/portal/staff" || pathname === "/portal/automations"
       ? [
           { href: "/portal/staff", label: "Team & Staff", icon: Users },
+          { href: "/portal/automations", label: "Automations", icon: Sparkles },
           { label: "Public Booking Forms", icon: FileText, onClick: () => setIsFormsOpen(true) },
         ]
       : [];

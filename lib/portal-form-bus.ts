@@ -64,6 +64,8 @@ export interface FormFillProposal {
     tier?: string;
     low_risk?: boolean;
     fields: Record<string, unknown>;
+    /** What the step would save, in words, with the value it replaces or is added to. */
+    details?: Array<{ label: string; value: string; replaces?: string; added_to?: string }>;
   }>;
   disambiguation?: {
     reason?: string;

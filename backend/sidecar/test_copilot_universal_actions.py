@@ -292,7 +292,7 @@ def test_copilot_universal_actions_end_to_end():
             tasks = db.query(CRMAdvisorTask).filter(CRMAdvisorTask.client_id == "cli_elena").all()
             assert el.waiver_status == "SIGNED"
             assert tr.created_by == "Armaan Islam"
-            call = next(t for t in tasks if t.title.lower() == "call her")
+            call = next(t for t in tasks if t.title.lower() == "call elena rostova")
             assert date.fromisoformat(call.due_date).weekday() == 4
 
         # 5. Compliance Medical Clearance Toggle

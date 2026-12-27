@@ -616,11 +616,12 @@ def test_only_agreed_bookings_get_reminders(admin_client, status):
 
 def test_reminders_leave_out_what_is_already_settled(admin_client):
     slug, trip = retreat_with_guest(admin_client, smart_flight={"self_arranged": True})
-    change(CRMClient, trip["client_id"], waiver_status="EXEMPT", medical_clearance_status="CLEARED")
+    change(CRMClient, trip["client_id"], waiver_status="EXEMPT", dietary_requirements="Vegan")
     assert pay(admin_client, trip["id"], 5000).status_code == 200
     sweep(slug)
     [letter] = reminders(trip)
-    assert "• Passport" in letter.content and letter.content.count("•") == 1
+    # The health form is still to review, but that is the nurse's work, so the guest is not asked for it.
+    assert "- Your passport" in letter.content and letter.content.count("\n- ") == 1
 
 
 @pytest.mark.parametrize("text, first, last", [

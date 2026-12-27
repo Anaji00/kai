@@ -4,7 +4,7 @@ import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { failureText } from "@/lib/api-error";
 import { CRM_COMMAND_EVENT } from "@/lib/portal-form-bus";
 import { sameSlug, usd } from "@/lib/crm-display";
-import { type Question, askToConfirm } from "@/lib/portal-dialog";
+import { type Question, askToConfirm, notify } from "@/lib/portal-dialog";
 import {
   type CRMClientItem,
   type CRMCohortItem,
@@ -161,7 +161,7 @@ export default function AttendeeSpreadsheetTab({
   };
 
   /** Saves the one field that changed. Sending the whole row would write display defaults over real data. */
-  const saveRow = async (row: AttendeeRow, changes: Partial<AttendeeRow>, action: () => Promise<unknown>) => {
+  const saveRow = async (row: AttendeeRow, changes: Partial<AttendeeRow>, action: () => Promise<unknown>, undo?: () => Promise<unknown>) => {
     const apply = (values: Partial<AttendeeRow>) =>
       setRows((current) => current.map((r) => (r.id === row.id ? { ...r, ...values } : r)));
     apply(changes);
@@ -172,6 +172,14 @@ export default function AttendeeSpreadsheetTab({
     // Only these fields go back, so another edit made meanwhile stays.
     const before = Object.fromEntries(Object.keys(changes).map((key) => [key, row[key as keyof AttendeeRow]]));
     if (!saved) apply(before);
+    else if (undo) {
+      const takeBack = async () => {
+        await undo();
+        onRefreshData?.();
+        return `${row.name}: the change was undone`;
+      };
+      notify(`Saved ${row.name}`, "success", { label: "Undo", run: takeBack });
+    }
   };
 
   const handleStatusChange = async (row: AttendeeRow, status: BookingStatus) => {
@@ -341,14 +349,24 @@ export default function AttendeeSpreadsheetTab({
           onResetFilters={() => setFilters(NO_FILTERS)}
           onRetreatChange={handleRetreatChange}
           onRoomChange={(row, roomTier) =>
-            void saveRow(row, { roomTier }, () => updateCrmTripItinerary(row.id, { room_tier: roomTier }))
+            void saveRow(
+              row,
+              { roomTier },
+              () => updateCrmTripItinerary(row.id, { room_tier: roomTier }),
+              row.roomTier ? () => updateCrmTripItinerary(row.id, { room_tier: row.roomTier }) : undefined
+            )
           }
           onStatusChange={handleStatusChange}
           onPaidCorrection={handlePaidCorrection}
           onDietChange={(row, diet) => {
             const clientId = row.clientId;
             if (!clientId) return reportProblem(`${row.name} has no guest profile yet, so the diet has nowhere to be saved.`);
-            void saveRow(row, { dietaryNotes: diet }, () => updateCrmClient(clientId, { dietary_requirements: diet }));
+            void saveRow(
+              row,
+              { dietaryNotes: diet },
+              () => updateCrmClient(clientId, { dietary_requirements: diet }),
+              () => updateCrmClient(clientId, { dietary_requirements: row.dietaryNotes })
+            );
           }}
           onPay={setPayingRow}
           onDelete={handleDelete}

@@ -10,6 +10,7 @@ import {
   Printer,
   AlertTriangle,
 } from "lucide-react";
+import AskBox from "@/components/portal/AskBox";
 import { failureText } from "@/lib/api-error";
 import { askForText, askToConfirm } from "@/lib/portal-dialog";
 import { printBillingFolio, printPaymentDisputeRecord } from "@/lib/print-export";
@@ -539,6 +540,13 @@ export function BillingFolioTab({
 
   return (
     <div className="space-y-4">
+      <AskBox
+        label="Tell or ask Kai about payments"
+        placeholder={activeTrip ? "For example: Paid $500 by Zelle today" : "For example: Anna paid $500 by Zelle today"}
+        examples={activeTrip ? ["What is still owed?", "Who still owes money?"] : ["Who still owes money?", "How much money have we collected?"]}
+        guest={activeTrip?.client_id ? { id: activeTrip.client_id, name: activeTrip.client_name } : undefined}
+        key={activeTrip?.id || "all"}
+      />
       {/* Compact Guest Folio Selector + Summary Strip */}
       <div className="bg-white p-4 rounded-xl border border-[#E5DDD0] space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">

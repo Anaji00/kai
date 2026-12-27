@@ -13,10 +13,12 @@ from backend.models import ActionDraft
 from backend.routers.drafts import _edited_sms_body
 from backend.services.retreats_service import get_retreat_by_slug_or_id
 from backend.sidecar.models import (
-    CalendarEvent, CRMClient, CRMTrip, DestinationGuide, DestinationReview, GroundTransferRecord, SmsDispatch, StagingIntake,
+    CalendarEvent, CRMClient, CRMTrip, DestinationGuide, DestinationReview, GroundTransferRecord, SmsDispatch, StagedLead, StagingIntake,
+    VendorSupplierRecord,
 )
 from backend.sidecar.services.clinical_governance_engine import DeterministicClinicalEngine
 from backend.sidecar.services.cohort_capacity import retreat_names
+from backend.sidecar.services.vendor_service import invalidate_vendor_cache
 from backend.sidecar.services.continuity_service import generate_continuity_milestones
 from backend.sidecar.services.copilot_toolkit import resolve_guest_candidates
 from backend.sidecar.services.document_parser_service import MAX_STREAM_OUTPUT_BYTES, parse_document_content
@@ -246,3 +248,45 @@ def test_weather_worked_out_from_averages_is_never_called_a_measurement(monkeypa
     result = asyncio.run(weather_service.fetch_historical_weather_patterns("cozumel", "04-02", "04-06"))
     assert result["historical_years"]
     assert all(year["estimated"] for year in result["historical_years"])
+
+
+def test_invented_suppliers_and_studios_go_and_staff_entries_stay(admin_client):
+    supplier = dict(category="TOUR_EXCURSION", service_description="-")
+    tag = uuid.uuid4().hex[:6]
+    with SessionLocal() as db:
+        studio = StagedLead(business_name=f"Fake studio {tag}", email="elena@riveroaksreformer.com", phone="+1 713-555-0142", status="APPROVED")
+        waiting = ActionDraft(type="partner_outreach", guest_name=f"Fake studio {tag}", status="pending_review", content="Contact: Elena (elena@riveroaksreformer.com)")
+        ours = ActionDraft(type="partner_outreach", guest_name="Real studio", status="pending_review", content="Contact: Ana (ana@realstudio.com)")
+        db.add_all([
+            VendorSupplierRecord(name=f"Fake clinic {tag}", email="clinicaldirector@clinicanosara.cr", phone="+506-2682-0199", **supplier),
+            # Staff put in the real number, so it is theirs now.
+            VendorSupplierRecord(name=f"Corrected {tag}", email="clinicaldirector@clinicanosara.cr", phone="+506 2222 3333", **supplier),
+            studio, waiting, ours,
+        ])
+        db.commit()
+        refresh_seeded_texts(db)
+        assert refresh_seeded_texts(db) == 0
+        assert (waiting.status, ours.status) == ("discarded", "pending_review")
+    invalidate_vendor_cache()
+    assert [v["name"] for v in admin_client.get(f"{SIDECAR}/vendors").json() if tag in v["name"]] == [f"Corrected {tag}"]
+    assert tag not in admin_client.get(f"{SIDECAR}/leads").text
+
+    # A real supplier under the same name starts clean, without the invented phone number.
+    added = admin_client.post(f"{SIDECAR}/vendors", json={"name": f"Fake clinic {tag}", **supplier}).json()
+    assert (added["status"], added["phone"], added["email"]) == ("ACTIVE", None, None)
+
+
+def test_an_empty_supplier_list_stays_empty(admin_client):
+    with SessionLocal() as db:
+        db.query(VendorSupplierRecord).delete()
+        db.commit()
+    invalidate_vendor_cache()
+    assert admin_client.get(f"{SIDECAR}/vendors").json() == []
+
+
+def test_staff_add_a_studio(admin_client):
+    added = admin_client.post(f"{SIDECAR}/leads", json={"business_name": " <b>Heights Yoga</b> ", "website": "heightsyoga.example"})
+    assert added.status_code == 201, added.text
+    assert (added.json()["business_name"], added.json()["website"]) == ("Heights Yoga", "https://heightsyoga.example")
+    for bad in ({"business_name": "  "}, {"business_name": "X", "website": "javascript:alert(1)"}):
+        assert admin_client.post(f"{SIDECAR}/leads", json=bad).status_code == 422

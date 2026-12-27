@@ -366,7 +366,7 @@ def test_full_7stage_guest_lifecycle_with_merge_blob_verify_sweep_and_smtp(extre
         ActionDraft.target_entity_id == trip.id,
     ).first()
     assert chaser is not None
-    assert "[T-14]" in chaser.content
+    assert "14 days away" in chaser.content and "[T-14]" not in chaser.content
 
     # Stage 7: Admin approves chaser -> dispatches via SMTP fallback -> appends to primary.activity_log!
     mock_smtp_server = MagicMock()

@@ -641,3 +641,29 @@ class GuestDocumentBlob(Base):
     file_bytes = Column(LargeBinary, nullable=False)
     created_at = Column(DateTime, default=_utc_now, nullable=False)
 
+
+
+class CRMUndoEntry(Base):
+    """
+    What a change made through the assistant looked like before, so staff can take it back.
+    It holds guest details, so entries are deleted after a day (services/undo.py).
+    """
+    __tablename__ = "crm_undo_entries"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid_str, index=True)
+    operator_id = Column(String(64), nullable=False, index=True)
+    title = Column(String(256), nullable=False)
+    rows = Column(JSON, nullable=False, default=list)
+    undone_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False, index=True)
+
+
+class CRMAutomationSetting(Base):
+    """Whether staff switched one of Kai's automations off, and what it did last time (services/automations.py)."""
+    __tablename__ = "crm_automation_settings"
+
+    key = Column(String(64), primary_key=True)
+    enabled = Column(Boolean, default=True, nullable=False)
+    changed_by = Column(String(128), nullable=True)
+    last_run_at = Column(DateTime, nullable=True)
+    last_result = Column(String(256), nullable=True)

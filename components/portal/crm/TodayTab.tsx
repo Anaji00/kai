@@ -26,6 +26,9 @@ import {
   updateCrmTask,
 } from "@/lib/sidecar-api";
 import { addDays, formatDay, officeToday, passportLabel, relativeDays, usd } from "@/lib/crm-display";
+import { notify } from "@/lib/portal-dialog";
+import AskBox from "@/components/portal/AskBox";
+import StartHere from "./StartHere";
 import TaskTemplatePicker from "./TaskTemplatePicker";
 
 interface TodayTabProps {
@@ -319,7 +322,12 @@ export default function TodayTab({ revision, clients, trips, onInspectGuest, onI
     setBusyTaskId(task.id);
     try {
       await updateCrmTask(task.id, change);
-      onNotify(message);
+      const undo = async () => {
+        await updateCrmTask(task.id, { status: task.status, title: task.title, due_date: task.due_date || null });
+        reload();
+        return `Undone: ${task.title}`;
+      };
+      notify(message, "success", { label: "Undo", run: undo });
       reload();
       return true;
     } catch (err) {
@@ -344,6 +352,10 @@ export default function TodayTab({ revision, clients, trips, onInspectGuest, onI
   if (!data) return errorBanner || <p className="p-6 text-xs text-[#5C6B5E]">Loading today&apos;s list...</p>;
 
   const openTaskCount = TASK_BUCKETS.reduce((sum, bucket) => sum + data.tasks[bucket.id].length, 0);
+  const finishTask = (taskId: string) => {
+    const task = TASK_BUCKETS.flatMap((bucket) => data.tasks[bucket.id]).find((t) => t.id === taskId);
+    if (task) void changeTask(task, { status: "DONE" }, `Done: ${task.title}`);
+  };
   const departureRow = (trip: CRMTodayDeparture, note: string) => (
     <Row
       key={trip.trip_id}
@@ -375,6 +387,14 @@ export default function TodayTab({ revision, clients, trips, onInspectGuest, onI
           </Link>
         )}
       </div>
+
+      <AskBox
+        label="Tell or ask Kai"
+        placeholder="For example: Called Anna, she is vegetarian. Remind me on Friday."
+        examples={["Who still owes money?", "Who is missing a flight?", "How many places are left?", "What can you do?"]}
+      />
+
+      <StartHere steps={data.next_steps} onInspectGuest={onInspectGuest} onFinishTask={finishTask} onChanged={reload} onNotify={onNotify} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
         <section aria-label="Tasks" className="bg-white rounded-xl border border-[#E5DDD0] p-4 space-y-3">

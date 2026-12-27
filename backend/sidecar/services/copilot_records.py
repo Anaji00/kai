@@ -703,7 +703,9 @@ def save_supplier(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
         for k in ("category", "contact_name", "email", "phone", "commission_type", "payment_terms", "preferred_tier", "service_description")
         if fields.get(k)
     }
-    supplier = db.query(VendorSupplierRecord).filter(func.lower(VendorSupplierRecord.name) == name.lower()).first()
+    supplier = db.query(VendorSupplierRecord).filter(
+        func.lower(VendorSupplierRecord.name) == name.lower(), VendorSupplierRecord.status != "SAMPLE"
+    ).first()
     created = supplier is None
     if created:
         supplier = VendorSupplierRecord(

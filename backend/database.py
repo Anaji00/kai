@@ -447,7 +447,8 @@ def _apply_schema(engine):
     except Exception as e:
         logger.warning(f"Retreat airport correction notice: {e}")
 
-    # 4b3. Destinations and suppliers seeded in the old wording, and the invented reviews and transfers that came with them.
+    # 4b3. Destinations and suppliers seeded in the old wording, and the invented reviews, transfers,
+    # suppliers and studios that came with them.
     try:
         from backend.sidecar.services.plain_wording import refresh_seeded_texts
         with SessionLocal() as db:

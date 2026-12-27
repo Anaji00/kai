@@ -74,6 +74,8 @@ EMAIL_DRAFT_TYPES = frozenset({
     "waitlist_promotion_invite",
     "roommate_pair_confirmation",
     "bulk_cohort_update",
+    "inquiry_follow_up",
+    "birthday_letter",
     *GUEST_LETTER_SUBJECTS,
 })
 
@@ -725,18 +727,22 @@ def _booking_block_reason(db: Session, draft: ActionDraft) -> Optional[str]:
     if draft.type in COMPANION_INVITE_TYPES:
         if as_utc(draft.created_at) + timedelta(hours=settings.GUEST_PRIVATE_LINK_EXPIRE_HOURS) < datetime.now(timezone.utc):
             return f"{draft.guest_name}'s private link in this invitation has expired. Create a new invitation"
+    if draft.type == "birthday_letter" and as_utc(draft.created_at) + timedelta(days=3) < datetime.now(timezone.utc):
+        return f"{draft.guest_name}'s birthday has passed"
     if draft.target_entity_type != "crm_trips" or not draft.target_entity_id:
         return None
     if draft.type not in EMAIL_DRAFT_TYPES and draft.type != "whatsapp_reply":
         return None  # a note for staff
     from backend.sidecar.services.crm_ledger import CANCELLED_STATUSES
-    from backend.sidecar.services.milestone_scheduler import reminder_block_reason
+    from backend.sidecar.services.milestone_scheduler import NOT_YET_AGREED_STATUSES, reminder_block_reason
 
     trip = db.query(CRMTrip).filter(or_(CRMTrip.id == draft.target_entity_id, CRMTrip.crm_trip_id == draft.target_entity_id)).first()
     if not trip:
         return f"{draft.guest_name}'s booking has been deleted"
     if (trip.status or "").upper() in CANCELLED_STATUSES and draft.type not in SENT_EVEN_IF_CANCELLED:
         return f"{trip.client_name}'s booking has been cancelled"
+    if draft.type == "inquiry_follow_up" and (trip.status or "").upper() not in NOT_YET_AGREED_STATUSES:
+        return f"{trip.client_name}'s inquiry has moved on since this letter was written"
     written_to, now_at = ((e or "").strip().lower() for e in (draft.recipient_email, trip.client_email))
     same_guest = (draft.guest_name or "").strip().lower() == (trip.client_name or "").strip().lower()
     if same_guest and draft.type != "whatsapp_reply" and written_to and now_at and written_to != now_at:

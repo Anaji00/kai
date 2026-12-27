@@ -53,7 +53,6 @@ from backend.sidecar.models import (
 from backend.sidecar.services.geo_routing_service import compute_custom_route
 from backend.sidecar.services.voice_transcriber import extract_entities_from_transcript
 from backend.sidecar.services.continuity_service import generate_continuity_milestones
-from backend.sidecar.services.lead_gen import discover_and_stage_leads
 
 AUTH_HEADER = admin_headers()
 
@@ -330,14 +329,8 @@ def test_noisy_voice_dictation_consultation_staging():
 
 
 def test_b2b_wellness_studio_syndicate_and_commission():
-    """Validates discovery of B2B partners, collaboration theses, and preferred vendor registry."""
+    """A supplier in the registry can be read back with its terms."""
     with SessionLocal() as db:
-        staged_leads = discover_and_stage_leads(db, city="Houston, TX")
-        assert len(staged_leads) >= 1
-        lead = staged_leads[0]
-        assert lead.status in ["PENDING_APPROVAL", "OUTREACH_STAGED", "APPROVED", "OUTREACH_DISPATCHED"]
-        assert len(lead.outreach_thesis) > 40
-
         partner_supplier = VendorSupplierRecord(
             name="Mayfair Somatic & Reformer Institute",
             category="WELLNESS_STUDIO_PARTNER",

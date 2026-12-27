@@ -87,21 +87,14 @@ def test_suite_1_wellness_lab():
 def test_suite_2_b2b_lead_discovery():
     banner("Aspect 2: B2B Wellness Studio Discovery & Proposal Engine")
     
-    # Trigger lead discovery
-    payload = {
-        "city": "Austin, TX",
-        "category": "somatic_studio",
-        "limit": 3
-    }
-    res_disc = client.post("/api/v1/sidecar/leads/discover", json=payload, headers=AUTH_HEADER)
-    assert res_disc.status_code == 200
-    leads = res_disc.json()
-    assert len(leads) >= 1
-    sample_lead = leads[0]
-
-    # Verify staged proposal thesis
-    assert sample_lead["status"] in ["DISCOVERED", "PENDING_APPROVAL", "APPROVED", "OUTREACH_STAGED"]
-    assert sample_lead["outreach_thesis"] is not None
+    # Staff add a studio
+    res_add = client.post(
+        "/api/v1/sidecar/leads",
+        json={"business_name": "Test Pilates Studio", "location": "Austin, TX", "outreach_thesis": "Could bring a group."},
+        headers=AUTH_HEADER,
+    )
+    assert res_add.status_code == 201
+    sample_lead = res_add.json()
 
     # Update lead status with collaboration agreement
     res_patch = client.patch(
@@ -127,7 +120,7 @@ def test_suite_3_vendor_registry():
     res_list = client.get("/api/v1/sidecar/vendors", headers=AUTH_HEADER)
     assert res_list.status_code == 200
     vendors = res_list.json()
-    assert len(vendors) >= 1
+    assert isinstance(vendors, list)
 
     # 2. Register new high-end vendor
     new_vendor_payload = {

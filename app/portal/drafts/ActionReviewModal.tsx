@@ -18,6 +18,7 @@ import {
 import { ApiError, failureText } from "@/lib/api-error";
 import { formatMoment } from "@/lib/crm-display";
 import { ApiActionDraft, recordClinicalClearance } from "@/lib/sidecar-api";
+import RewriteButtons from "@/components/portal/RewriteButtons";
 import { draftTypeLabel } from "./labels";
 
 export interface StateDriftConflictData {
@@ -307,6 +308,11 @@ export default function ActionReviewModal({ draft, onClose, onApprove, onDiscard
               className="w-full h-48 p-4 bg-white border border-[#E5DDD0] rounded-xl text-[#2D3E35] focus:outline-none focus:ring-2 focus:ring-[#C07D63] font-sans text-sm leading-relaxed resize-none shadow-inner"
               placeholder="Message text"
             />
+            {(draft.channel_badge === "email" || draft.type === "whatsapp_reply") && (
+              <div className="mt-1.5">
+                <RewriteButtons text={content} onChange={setContent} />
+              </div>
+            )}
             <p className="mt-1.5 text-xs text-[#5C6B5E]">
               You can edit anything above before sending. Once approved, this message or update will be sent immediately.
             </p>

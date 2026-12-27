@@ -274,13 +274,13 @@ export default function VendorSuppliersRegistry() {
       {loading ? (
         <div className="py-20 text-center text-[#6b6255] text-sm flex flex-col items-center justify-center gap-3">
           <RefreshCw className="w-6 h-6 animate-spin text-[#829e86]" />
-          <span>Retrieving preferred suppliers from dual cache...</span>
+          <span>Loading suppliers…</span>
         </div>
       ) : filteredVendors.length === 0 ? (
         <div className="bg-white border border-dashed border-[#d6cfc4] rounded-2xl p-12 text-center">
           <Briefcase className="w-10 h-10 text-[#c5a880] mx-auto mb-3 opacity-60" />
-          <h3 className="text-lg font-serif text-[#1e2922]">No suppliers match this filter</h3>
-          <p className="text-xs text-[#6b6255] mt-1">Try another retreat or category, or add a new vendor.</p>
+          <h3 className="text-lg font-serif text-[#1e2922]">{vendors.length === 0 && activeCategory === "ALL" && activeSanctuary === "all" ? "No suppliers yet" : "No suppliers match this filter"}</h3>
+          <p className="text-xs text-[#6b6255] mt-1">Add the drivers, caterers and guides you work with. Ask KAI uses this list to answer questions.</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">

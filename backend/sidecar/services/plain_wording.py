@@ -2,6 +2,9 @@
 The destinations, restaurants, routes and suppliers were seeded in heavy wellness wording, along with reviews and airport
 transfers of people who do not exist. This brings rows that are still exactly as seeded to the plain wording used now.
 Rows staff have edited no longer match and stay as they are.
+
+The suppliers and partner studios that came with the software do not exist either. They are taken off every list as long as
+they still carry both contact details they came with. Suppliers and studios added by staff are never touched.
 """
 import hashlib
 import json
@@ -9,6 +12,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from backend.models import ActionDraft
 from backend.sidecar import models
 
 # Model and column, then the first 16 digits of the old text's SHA-1 with the text that replaces it.
@@ -181,6 +185,35 @@ INVENTED_REVIEWS = {
 INVENTED_TRANSFERS = {("Julian Sterling", "DL 1928"), ("Sarah Jenkins", "AA 1244")}
 
 
+# Suppliers and studios that came with the software or its sample data: email and phone.
+INVENTED_SUPPLIERS = {
+    ("airdesk@grandtravel.com", "+1-800-555-0188"),
+    ("transfers@nosaraprivate.cr", "+506-8888-0192"),
+    ("kitchen@harmonynosara.com", "+506-8777-0144"),
+    ("sacredsound@ubudalchemy.id", "+62-361-9988-02"),
+    ("farmacia@ravelloherbal.it", "+39-089-857-011"),
+    ("clinicaldirector@clinicanosara.cr", "+506-2682-0199"),
+    ("tulum@cenotebiological.mx", "+52-984-888-0233"),
+    ("dispatch@guanacaste-chauffeur.cr", "+506 2682-0199"),
+    ("booking@amalfi-limousine-ncc.it", "+39 081 555-0911"),
+    ("airdesk@grandtravelcruise.com", "+1 (800) 555-GRND"),
+    ("kitchen@nosara-hearth-organic.cr", "+506 2682-0455"),
+    ("aria@pacificalchemy-sound.com", "+506 8899-0122"),
+    ("urgencias@nosaramedical.cr", "+506 2682-1212"),
+}
+INVENTED_STUDIOS = {
+    ("elena@riveroaksreformer.com", "+1 713-555-0142"),
+    ("marcus@ateliersoundaustin.com", "+1 512-555-0188"),
+    ("drcole@prestonhollowlongevity.com", "+1 214-555-0199"),
+    ("chloe@sohomovement.com", "+1 212-555-0164"),
+    ("julian@goldcoastrestorative.com", "+1 312-555-0173"),
+    ("sarah@brentwoodhealthcircle.com", "+1 310-555-0155"),
+    ("dr.vance@riveroakslongevity.com", "+1 (713) 555-0918"),
+    ("julian@soco-sound-atx.com", "+1 (512) 555-0322"),
+    ("elena@tribeca-neurology.com", "+1 (212) 555-0844"),
+}
+
+
 def _mark(value: Any) -> str:
     written = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     return hashlib.sha1(written.encode()).hexdigest()[:16]
@@ -203,6 +236,19 @@ def refresh_seeded_texts(db: Session) -> int:
     for transfer in db.query(models.GroundTransferRecord).filter(models.GroundTransferRecord.status != "SAMPLE"):
         if (transfer.guest_name, transfer.flight_number) in INVENTED_TRANSFERS:
             transfer.status = "SAMPLE"
+            changed += 1
+    for model, invented in ((models.VendorSupplierRecord, INVENTED_SUPPLIERS), (models.StagedLead, INVENTED_STUDIOS)):
+        for contact in db.query(model).filter(model.status != "SAMPLE"):
+            if (contact.email, contact.phone) in invented:
+                contact.status = "SAMPLE"
+                changed += 1
+    # Messages to those studios that are still waiting, so nobody approves one.
+    waiting = db.query(ActionDraft).filter(
+        ActionDraft.type == "partner_outreach", ActionDraft.status.in_(("pending_review", "dispatch_failed"))
+    )
+    for draft in waiting:
+        if any(f"({email})" in (draft.content or "") for email, _ in INVENTED_STUDIOS):
+            draft.status = "discarded"
             changed += 1
     db.commit()
     return changed

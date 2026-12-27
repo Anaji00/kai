@@ -4,10 +4,17 @@
  */
 export type NoticeTone = "success" | "error";
 
+/** One thing to press on a message, such as Undo. It resolves to what to say next, or nothing. */
+export interface NoticeAction {
+  label: string;
+  run: () => Promise<string | void>;
+}
+
 export interface Notice {
   id: number;
   message: string;
   tone: NoticeTone;
+  action?: NoticeAction;
 }
 
 export interface Question {
@@ -56,9 +63,9 @@ export function subscribeToDialogs(listener: () => void): () => void {
 }
 
 /** Shows a short message. An error stays until it is dismissed. */
-export function notify(message: string, tone: NoticeTone = "success") {
+export function notify(message: string, tone: NoticeTone = "success", action?: NoticeAction) {
   const others = state.notices.filter((notice) => notice.message !== message);
-  update({ notices: [...others, { id: ++lastId, message, tone }].slice(-MAX_NOTICES) });
+  update({ notices: [...others, { id: ++lastId, message, tone, action }].slice(-MAX_NOTICES) });
 }
 
 /** For the CRM tabs, which mark a problem by starting the message with "Notice:". */

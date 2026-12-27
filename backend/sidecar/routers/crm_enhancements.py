@@ -60,6 +60,7 @@ from backend.sidecar.services.guest_links import guest_portal_link, is_placehold
 from backend.sidecar.services.guest_safety import CLINICAL_HOLD_STATUSES, allergy_level, discloses_nothing
 from backend.sidecar.services.guest_profile import (
     PASSPORT_OK_STATUSES,
+    days_until,
     office_today,
     passport_status,
     refresh_passport_validity,
@@ -72,7 +73,9 @@ from backend.sidecar.services.milestone_scheduler import (
     letter_dates,
     takes_reminders,
 )
-from backend.sidecar.services import task_templates
+from backend.sidecar.services.missing_items import missing_items, missing_items_letter, trip_window
+from backend.sidecar.services.trip_messages import SIGN_OFF
+from backend.sidecar.services import automations, task_templates
 from backend.sidecar.models import (
     CRMAdvisorTask,
     CRMClient,
@@ -495,30 +498,22 @@ def stage_cohort_chaser_batch(
         for trip in target_trips:
             client = clients_by_id.get(trip.client_id)
             readiness = compute_trip_readiness(trip, client)
-            missing = readiness["missing_items"]
+            items = [item for item in missing_items(trip, client, cohort, office_today()) if item.guest]
             if filter_kws:
-                missing = [m for m in missing if any(kw in m.lower() for kw in filter_kws)]
-            if not missing:
+                items = [i for i in items if any(kw in f"{i.key} {i.staff} {i.guest}".lower() for kw in filter_kws)]
+            # What only staff can settle, such as medical clearance, is no reason to write to the guest.
+            if not items:
                 skipped_ready.append(trip.client_name)
                 continue
             if existing_reminder(earlier, trip, milestone, cohort.dates if cohort else None):
                 skipped_pending.append(trip.client_name)
                 continue
 
-            bullets = "\n".join(f"  • {item}" for item in missing)
-            extra = f"\n\nAdvisor Note: {payload.custom_note.strip()}" if payload.custom_note else ""
-            portal_link = guest_portal_link(trip)
-            content = (
-                f"[{milestone} PRE-DEPARTURE CHECKLIST — {trip.title}]\n"
-                f"Hi {_safe_first_name(trip.client_name)},\n\n"
-                f"We are getting close to welcoming you to {trip.title} ({trip.dates})! "
-                f"Your pre-departure readiness is currently at {readiness['readiness_score']}%. "
-                f"To make your arrival seamless, we just need the following item(s):\n"
-                f"{bullets}\n\n"
-                f"You can submit your flight details, passport expiry, dietary notes, and e-sign your waiver "
-                f"directly in your KAI Guest Companion: {portal_link}{extra}\n\n"
-                f"Warmly,\nKareena & Armaan Islam • KAI Wellness Retreats & Grand Travel & Cruise"
-            )
+            letter = missing_items_letter(trip, items, days_until(trip_window(trip, cohort)[0], office_today()))
+            body = letter.body
+            if payload.custom_note and payload.custom_note.strip():
+                body = body.replace(f"\n\n{SIGN_OFF}", f"\n\n{payload.custom_note.strip()}\n\n{SIGN_OFF}")
+            content = f"Subject: {letter.subject}\n\n{body}"
 
             draft = ActionDraft(
                 type="pre_departure_chaser",
@@ -538,7 +533,7 @@ def stage_cohort_chaser_batch(
                 "trip_id": trip.id,
                 "guest_name": trip.client_name,
                 "readiness_score": readiness["readiness_score"],
-                "missing_items": missing,
+                "missing_items": [item.guest for item in items],
             })
 
         _safe_audit(
@@ -1841,6 +1836,7 @@ def run_automated_milestone_sweep(
     Runs the T-60 / T-30 / T-14 / T-7 pre-departure milestone sweep across all active cohorts.
     Authenticates via EITHER an authenticated admin operator session OR `Authorization: Bearer <CRON_SECRET>`.
     Idempotently stages missing-item reminder drafts into ActionDraft (status='pending_review').
+    The scheduled call then runs the other automations that are switched on (services/automations.py).
     """
     from datetime import date as date_cls
     from backend.sidecar.services.milestone_scheduler import run_milestone_sweep
@@ -1871,13 +1867,23 @@ def run_automated_milestone_sweep(
         except ValueError:
             raise HTTPException(status_code=422, detail="reference_date must be YYYY-MM-DD.")
 
-    return run_milestone_sweep(
-        db=db,
-        operator=operator,
-        today=ref_date,
-        dry_run=body.dry_run,
-        target_slug=body.target_slug,
-    )
+    # The daily run honours the switches on the Automations page. A person who presses the button means it.
+    daily_run = admin is None and not body.dry_run and not body.target_slug
+    if daily_run and not automations.is_on(db, "reminders"):
+        result = {"success": True, "dry_run": False, "matched_cohorts": [], "staged_count": 0, "skipped_duplicates": 0, "staged_drafts": []}
+    else:
+        result = run_milestone_sweep(
+            db=db,
+            operator=operator,
+            today=ref_date,
+            dry_run=body.dry_run,
+            target_slug=body.target_slug,
+        )
+        if daily_run:
+            automations.note_run(db, "reminders", automations.reminders_result(result["staged_count"]))
+    if daily_run:
+        result["automations"] = automations.run_automations(db, operator, ref_date, skip=("reminders",))
+    return result
 
 
 # ──── 9. Secure Admin Document Download & Verification ────

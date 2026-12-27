@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 from backend.models import ActionDraft, SanctuaryCohort
 from backend.services.auth_service import AdminPrincipal, record_audit
 from backend.sidecar.models import CRMClient, CRMTrip
-from backend.sidecar.services.guest_links import guest_portal_link
 
 logger = logging.getLogger("kai_milestone_scheduler")
 
@@ -196,6 +195,10 @@ def reminder_block_reason(db: Session, draft: ActionDraft, trip: CRMTrip) -> Opt
     if _written_for(draft)[1] == "retreat":
         cohort = next((c for c in db.query(SanctuaryCohort) if _slug_matches(trip.sanctuary_slug, c.slug)), None)
         current = cohort.dates if cohort else trip.dates
+    if (_milestone_of(draft) or "").startswith("BALANCE"):
+        from backend.sidecar.services.crm_ledger import balance_due
+        if balance_due(trip) <= 0:
+            return f"{trip.client_name} has paid since this letter was written"
     if not reminder_is_for(draft, current):
         return f"The dates have changed to {current} since this reminder was written"
     return None
@@ -207,33 +210,6 @@ def _slug_matches(trip_slug: Optional[str], cohort_slug: str) -> bool:
     if not t or not c:
         return False
     return t == c
-
-
-def _extract_missing_items(trip: CRMTrip, client: Optional[CRMClient], today: date, starts_on: Optional[date]) -> List[str]:
-    from backend.sidecar.services.crm_ledger import balance_due
-    from backend.sidecar.services.guest_profile import PASSPORT_OK_STATUSES, passport_status
-
-    missing: List[str] = []
-    sf = trip.smart_flight if isinstance(trip.smart_flight, dict) else {}
-    if not sf.get("flight_number") and not sf.get("self_arranged"):
-        missing.append("Arrival flight number & landing time")
-
-    if client:
-        if (client.waiver_status or "PENDING").upper() not in ("SIGNED", "EXEMPT"):
-            missing.append("Signed retreat liability & wellness e-waiver")
-        if (client.medical_clearance_status or "PENDING_REVIEW").upper() != "CLEARED":
-            missing.append("RN medical & dietary clearance confirmation")
-        passport = passport_status(client, [trip], today, starts_on)
-        if passport == "MISSING":
-            missing.append("Passport expiry date")
-        elif passport not in PASSPORT_OK_STATUSES:
-            missing.append("Passport valid for 6 months after arrival")
-
-    owed = balance_due(trip)
-    if owed > 0:
-        missing.append(f"Remaining balance (${owed:,.2f} {trip.currency or 'USD'})")
-
-    return missing
 
 
 def run_milestone_sweep(
@@ -264,6 +240,7 @@ def _sweep(
     stages missing-item chaser ActionDrafts for operator review in /portal/drafts.
     """
     from backend.sidecar.services.guest_profile import office_today
+    from backend.sidecar.services.missing_items import missing_items, missing_items_letter
 
     ref_date = today or office_today()
     cohorts = db.query(SanctuaryCohort).all()
@@ -313,11 +290,11 @@ def _sweep(
         cohort_staged = 0
         for trip in cohort_trips:
             client = clients_by_id.get(trip.client_id) or clients_by_email.get((trip.client_email or "").lower())
-            missing = _extract_missing_items(trip, client, ref_date, start_dt)
+            items = [item for item in missing_items(trip, client, cohort, ref_date) if item.guest]
+            missing = [item.guest for item in items]
             if not missing:
                 continue
 
-            marker = f"[{milestone}]"
             if existing_reminder(existing_chasers, trip, milestone, cohort.dates):
                 skipped_duplicates += 1
                 continue
@@ -326,17 +303,7 @@ def _sweep(
             raw_recipient_email = (trip.client_email or "").strip() or ((client.email or "").strip() if client else "")
             recipient_email = raw_recipient_email.lower() if raw_recipient_email else None
 
-            bullet_lines = "\n".join(f"• {item}" for item in missing)
-            draft_body = (
-                f"{marker} Pre-Departure Readiness Reminder — {cohort.title} ({cohort.dates})\n\n"
-                f"Dear {guest_display_name},\n\n"
-                f"We are just {days_until} days away from welcoming you to {cohort.title}!\n"
-                f"To make your arrival and private airport transfer seamless, please complete the following remaining items:\n"
-                f"{bullet_lines}\n\n"
-                f"You can submit your flight details, sign your e-waiver, and upload your travel documents directly in your KAI Guest Companion ({guest_portal_link(trip)}), or simply reply to this email.\n\n"
-                f"Warmly,\n"
-                f"Kareena Islam & Armaan | KAI Wellness Retreats & Grand Travel & Cruise"
-            )
+            letter = missing_items_letter(trip, items, days_until)
 
             entry = {
                 "cohort_slug": cohort.slug,
@@ -355,7 +322,7 @@ def _sweep(
                     recipient_email=recipient_email,
                     target_entity_type="crm_trips",
                     target_entity_id=str(trip.id),
-                    content=draft_body,
+                    content=f"Subject: {letter.subject}\n\n{letter.body}",
                     staged_patch_json=letter_dates(cohort.dates, "retreat", milestone),
                     status="pending_review",
                 )

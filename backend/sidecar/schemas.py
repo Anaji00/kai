@@ -162,12 +162,6 @@ class LeadApproveRequest(BaseModel):
     custom_outreach: Optional[str] = None
 
 
-class LeadDiscoveryTrigger(BaseModel):
-    city: str = "Houston"
-    category: str = "reformer_pilates"
-    limit: int = 5
-
-
 # -----------------------------------------------------------------------------
 # SMS Notification System & Campaigns
 # -----------------------------------------------------------------------------
@@ -332,6 +326,7 @@ class CopilotChatRequest(BaseModel):
     current_page: Optional[str] = None
     conversation_history: Optional[List[Dict[str, str]]] = None
     auto_run_low_risk: bool = False
+    inline: bool = False  # from a small box on a page, which offers to keep what it did not understand as a note
 
 
 class FormFillProposal(BaseModel):

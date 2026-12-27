@@ -293,6 +293,18 @@ export default function NativeTravelCRMPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [clientModalOpen, tripModalOpen, closeGuest]);
 
+  // A change saved through Kai shows in the open guest at once.
+  const openGuestId = selectedClientDetail?.client.id;
+  useEffect(() => {
+    if (!openGuestId) return;
+    const refreshGuest = async () => {
+      const fresh = await fetchCrmClientDetail(openGuestId).catch(() => null);
+      if (fresh) setSelectedClientDetail((current) => (current?.client.id === openGuestId ? fresh : current));
+    };
+    window.addEventListener("crm-updated", refreshGuest);
+    return () => window.removeEventListener("crm-updated", refreshGuest);
+  }, [openGuestId]);
+
   const handleOpenClientDetail = async (clientId: string) => {
     const request = ++guestRequest.current;
     setLoadingClientDetail(true);

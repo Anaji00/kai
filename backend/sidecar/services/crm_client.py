@@ -303,7 +303,9 @@ class KaiTravelCRMClient:
             "clinical_relevance": clinical_relevance,
             "status": "ACTIVE",
         }
-        record = db.query(VendorSupplierRecord).filter(VendorSupplierRecord.name == name).order_by(VendorSupplierRecord.created_at).first()
+        record = db.query(VendorSupplierRecord).filter(
+            VendorSupplierRecord.name == name, VendorSupplierRecord.status != "SAMPLE"
+        ).order_by(VendorSupplierRecord.created_at).first()
         if record is None:
             record = VendorSupplierRecord(name=name, **values)
             db.add(record)

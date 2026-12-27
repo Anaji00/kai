@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { BedDouble, Calendar, Clock, Printer, Users, Utensils } from "lucide-react";
+import AskBox from "@/components/portal/AskBox";
 import { failureText } from "@/lib/api-error";
 import { askToConfirm } from "@/lib/portal-dialog";
 import { printCohortManifest } from "@/lib/print-export";
@@ -234,6 +235,12 @@ export default function CohortWorkspace({
 
   return (
     <>
+      <AskBox
+        label="Ask Kai about this retreat"
+        placeholder="For example: Who has not signed the waiver?"
+        examples={["Who is missing a flight?", "Who has allergies?", "Who still owes money?", "How many places are left?"]}
+        retreatSlug={retreat.slug}
+      />
       {/* 2. Master Cohort Command & Manifest Header */}
       <div className="bg-white p-5 rounded-xl border border-[#E5DDD0] shadow-xs space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#E5DDD0] pb-4">

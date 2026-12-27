@@ -30,8 +30,8 @@ from backend.sidecar.models import (
 )
 from datetime import datetime, timezone
 import uuid
-from pydantic import BaseModel
-from typing import List, Dict, Any
+from pydantic import BaseModel, Field
+from typing import List, Dict, Any, Literal
 
 from backend.config import settings
 from backend.dependencies.auth import get_current_admin
@@ -40,6 +40,8 @@ from backend.sidecar.services.copilot_toolkit import (
     UNIVERSAL_TOOLKIT,
     normalize_voice_transcript,
 )
+from backend.sidecar.services.rewriting import FactsChanged, rewrite
+from backend.sidecar.services.undo import undo
 
 logger = logging.getLogger("kai_copilot_router")
 
@@ -99,6 +101,7 @@ def chat_with_copilot(
             conversation_history=req.conversation_history,
             db=db,
             auto_run_low_risk=req.auto_run_low_risk,
+            inline=req.inline,
             admin=admin,
         )
         elapsed_ms = int((time.time() - t0) * 1000)
@@ -171,6 +174,7 @@ def chat_with_copilot_stream(
                 db=db,
                 stream=True,
                 auto_run_low_risk=req.auto_run_low_risk,
+                inline=req.inline,
                 admin=admin,
             )
 
@@ -1208,6 +1212,43 @@ def execute_copilot_crm_action(
         raise HTTPException(status_code=500, detail="That change failed, so nothing was saved. Please try again.")
 
 
+@router.get("/status")
+def copilot_status():
+    """Whether the AI service is connected. Without it, everyday notes, questions and actions still work."""
+    return {"ai_connected": bool(settings.GROQ_API_KEY)}
+
+
+class RewriteRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=8000)
+    style: Literal["warmer", "shorter", "simpler"]
+
+
+@router.post("/rewrite")
+def rewrite_message(req: RewriteRequest):
+    """Rewords a message for the person editing it. Nothing is saved or sent."""
+    try:
+        return {"text": rewrite(req.text, req.style)}
+    except FactsChanged as slipped:
+        raise HTTPException(status_code=422, detail=f"{slipped} Try again, or change it by hand.")
+    except LLMServiceError as err:
+        logger.warning(f"Rewrite unavailable: {err.message}")
+        raise HTTPException(status_code=503, detail="The AI service did not answer, so your text was kept.")
+
+
+@router.post("/undo/{undo_id}")
+def undo_copilot_change(
+    undo_id: str,
+    db: Session = Depends(get_db),
+    admin: AdminPrincipal = Depends(get_current_admin),
+):
+    """Takes back a change this person saved through the assistant in the last 24 hours, if nobody has changed it since."""
+    try:
+        return {"success": True, "title": undo(db, undo_id, admin)}
+    except HTTPException:
+        db.rollback()
+        raise
+
+
 @router.get("/crm-snapshot")
 def get_copilot_crm_snapshot(
     sanctuary_slug: Optional[str] = None,
@@ -1242,7 +1283,7 @@ def get_copilot_crm_snapshot(
             clients_by_id[extra_c.id] = extra_c
 
     cohorts = db.query(SanctuaryCohort).order_by(SanctuaryCohort.id.asc()).limit(15).all()
-    vendors = db.query(VendorSupplierRecord).limit(20).all()
+    vendors = db.query(VendorSupplierRecord).filter(VendorSupplierRecord.status == "ACTIVE").limit(20).all()
     pending_drafts = db.query(ActionDraft).filter(ActionDraft.status.in_(["PENDING", "pending_review"])).count()
     intakes_count = db.query(StagingIntake).count()
 

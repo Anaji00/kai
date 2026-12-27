@@ -19,7 +19,11 @@ import {
   chatWithCopilotStream,
   executeCopilotCrmAction,
   transcribeCopilotVoice,
+  undoCrmChange,
 } from "@/lib/sidecar-api";
+import ProposedChanges, { needsApproval } from "./ProposedChanges";
+import ReplyText from "./ReplyText";
+import { notify } from "@/lib/portal-dialog";
 import { dispatchCrmCommand, FormFillProposal } from "@/lib/portal-form-bus";
 
 export type CopilotMode =
@@ -60,38 +64,7 @@ interface MessageItem {
   retryPrompt?: string;
 }
 
-function renderFormattedText(text: string): React.ReactNode {
-  const lines = text.split("\n");
-  return lines.map((line, i) => {
-    const trimmed = line.trim();
-    if (!trimmed) return <div key={i} className="h-2" />;
-    const parts = line.split(/(\*\*[^*]+\*\*)/g).map((seg, j) => {
-      if (seg.startsWith("**") && seg.endsWith("**")) {
-        return (
-          <strong key={j} className="font-semibold text-[#2D3E35]">
-            {seg.slice(2, -2)}
-          </strong>
-        );
-      }
-      return seg;
-    });
-    if (trimmed.startsWith("- ") || trimmed.startsWith("• ")) {
-      return (
-        <div key={i} className="flex gap-2 pl-1">
-          <span className="text-[#C07D63] shrink-0">&bull;</span>
-          <span>{parts.map((p, idx) => (typeof p === "string" && idx === 0 ? p.replace(/^[-•]\s*/, "") : p))}</span>
-        </div>
-      );
-    }
-    return <p key={i}>{parts}</p>;
-  });
-}
-
 const plain = (text: string) => text.replace(/[*\s]+/g, " ").trim();
-
-/** Only a change that has not run yet gets an Approve button. Approving one that already ran would apply it twice. */
-const needsApproval = (proposal: FormFillProposal) =>
-  !proposal.executed && proposal.requires_approval !== false && proposal.form_type !== "disambiguation";
 
 export default function ClinicalCopilotDrawer({
   isOpen,
@@ -271,6 +244,10 @@ export default function ClinicalCopilotDrawer({
       setMessages((prev) =>
         prev.map((m) => (m.id === msg.id ? { ...m, proposalApplied: true, proposalResult: res.summary } : m))
       );
+      const undoId = res.undo_id;
+      if (undoId) {
+        notify("Saved.", "success", { label: "Undo", run: () => undoCrmChange(undoId).then(() => "Undone. Everything is as it was before.") });
+      }
     } catch (err) {
       setMessages((prev) => [
         ...prev,
@@ -444,7 +421,7 @@ export default function ClinicalCopilotDrawer({
 
                   {m.text ? (
                     <div className="space-y-1">
-                      {m.sender === "user" ? m.text : renderFormattedText(m.text)}
+                      {m.sender === "user" ? m.text : <ReplyText text={m.text} />}
                     </div>
                   ) : (
                     <div className="flex items-center gap-2 text-[#5C6B5E]">
@@ -488,12 +465,13 @@ export default function ClinicalCopilotDrawer({
                         {m.form_fill_proposal.form_title || "Suggested CRM Update"}
                       </div>
                       {m.form_fill_proposal.summary && !plain(m.text).includes(plain(m.form_fill_proposal.summary)) && (
-                        <div className="text-[11px] text-[#5C6B5E]">{renderFormattedText(m.form_fill_proposal.summary)}</div>
+                        <div className="text-[11px] text-[#5C6B5E]"><ReplyText text={m.form_fill_proposal.summary} /></div>
                       )}
+                      {!!m.form_fill_proposal.steps?.length && !m.proposalApplied && <ProposedChanges steps={m.form_fill_proposal.steps} />}
                       {m.proposalApplied ? (
                         <div role="status" className="flex items-start gap-1.5 text-[11px] text-emerald-800">
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                          <div>{renderFormattedText(m.proposalResult || "Saved to the CRM.")}</div>
+                          <div><ReplyText text={m.proposalResult || "Saved to the CRM."} /></div>
                         </div>
                       ) : (
                         <button

@@ -24,6 +24,7 @@ from backend.sidecar.services.guest_profile import (
     passport_status,
 )
 from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES, NOT_YET_AGREED_STATUSES
+from backend.sidecar.services.next_steps import next_steps
 from backend.sidecar.services.task_templates import CHECKLIST_TITLES, final_payment_date
 
 router = APIRouter(prefix="/crm", tags=["KAI Sanctuary Travel CRM"])
@@ -168,15 +169,18 @@ def get_crm_today(db: Session = Depends(get_db)) -> Dict[str, Any]:
     def by_day(row: Dict[str, Any]) -> Any:
         return row["days_until"], row["client_name"] or ""
 
+    tasks = _task_buckets(db, today)
+    drafts_waiting = db.query(ActionDraft).filter(ActionDraft.status == "pending_review").count()
     return {
         "date": today.isoformat(),
         "timezone": OFFICE_TIMEZONE,
-        "tasks": _task_buckets(db, today),
+        "next_steps": next_steps(db, trips, clients, cohort_of, payments, tasks, drafts_waiting, today),
+        "tasks": tasks,
         "payments": sorted(payments, key=by_day),
         "arrivals": sorted(arrivals, key=by_day),
         "on_retreat": sorted(on_retreat, key=by_day),
         "missing_flights": sorted(missing_flights, key=by_day),
         "passports": sorted(passports.values(), key=by_day),
         "birthdays": sorted(birthdays, key=by_day),
-        "drafts_awaiting_review": db.query(ActionDraft).filter(ActionDraft.status == "pending_review").count(),
+        "drafts_awaiting_review": drafts_waiting,
     }

@@ -224,7 +224,7 @@ def test_moved_dates_get_one_new_reminder(admin_client, retreat, kept_dates):
     trip = book(admin_client, retreat)
     sweep(retreat, date(2031, 1, 9))
     if not kept_dates:  # staged by the version before this one
-        change(ActionDraft, reminders(trip)[0], staged_patch_json=None)
+        change(ActionDraft, reminders(trip)[0], staged_patch_json=None, content=f"[T-60] Pre-Departure Readiness Reminder for Test Retreat ({MARCH})")
     sweep(retreat, date(2031, 1, 10))
     assert len(reminders(trip)) == 1
     set_retreat(retreat, dates=OCTOBER)

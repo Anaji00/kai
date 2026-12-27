@@ -81,18 +81,11 @@ def test_cohort_telemetry():
 
 
 def test_b2b_lead_generation():
-    # 1. Discover wellness feeder leads
-    res = client.post(
-        "/api/v1/sidecar/leads/discover",
-        json={"city": "Houston", "category": "reformer_pilates", "limit": 3}
-    )
-    assert res.status_code == 200
-    leads = res.json()
-    assert leads[0]["status"] in ["PENDING_APPROVAL", "APPROVED", "OUTREACH_STAGED"]
-    # The lead may already exist from seeded data (different thesis wording), so only require a thesis.
-    assert leads[0]["outreach_thesis"].strip()
-    lead_id = leads[0]["id"]
-    print(f"[PASS] Lead discovery worker staged {len(leads)} B2B leads (Status: {leads[0]['status']})")
+    # 1. Staff add a studio
+    res = client.post("/api/v1/sidecar/leads", json={"business_name": "Test Pilates Studio", "location": "Houston, TX"})
+    assert res.status_code == 201
+    assert res.json()["status"] == "APPROVED"
+    lead_id = res.json()["id"]
 
     # 2. 1-Click Approve lead
     res_app = client.post(

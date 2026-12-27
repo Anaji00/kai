@@ -299,17 +299,16 @@ export async function fetchStagedLeads(status?: string, location?: string): Prom
   }
 }
 
-export async function triggerLeadDiscovery(
-  city: string = "Houston",
-  category: string = "reformer_pilates",
-  limit: number = 5
-): Promise<StagedLead[]> {
-  const res = await authFetch(`${getBaseUrl()}/leads/discover`, {
+export type NewStudio = Pick<StagedLead, "business_name"> &
+  Partial<Pick<StagedLead, "category" | "contact_name" | "email" | "phone" | "location" | "website" | "outreach_thesis">>;
+
+export async function addStudio(studio: NewStudio): Promise<StagedLead> {
+  const res = await authFetch(`${getBaseUrl()}/leads`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ city, category, limit })
+    body: JSON.stringify(studio),
   });
-  if (!res.ok) throw await apiFailure(res, "Failed to trigger lead discovery worker");
+  if (!res.ok) throw await apiFailure(res, "The studio was not added");
   return await res.json();
 }
 
@@ -683,6 +682,27 @@ export async function chatWithCopilot(
   }
 }
 
+/** For a small box on a page. The guest and the retreat on screen are understood without being named. */
+export async function askKai(
+  message: string,
+  { guest, retreatSlug }: { guest?: { id: string; name: string }; retreatSlug?: string } = {}
+): Promise<CopilotChatResponse> {
+  const res = await authFetch(`${getBaseUrl()}/copilot/chat`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({
+      message,
+      mode: "omniscient",
+      guest_context: guest && { client_id: guest.id, active_guest_name: guest.name },
+      sanctuary_slug: retreatSlug,
+      current_page: window.location.pathname,
+      inline: true,
+    }),
+  });
+  if (!res.ok) throw await apiFailure(res, `Kai could not answer (${res.status})`);
+  return await res.json();
+}
+
 export async function chatWithCopilotStream(
   message: string,
   mode: string = "wellness_safety",
@@ -782,6 +802,8 @@ export interface CopilotExecuteActionResult {
   summary?: string;
   changes?: Record<string, unknown>;
   error?: string;
+  /** Set when the whole change can be taken back with undoCrmChange. */
+  undo_id?: string | null;
 }
 
 /** Saves a change the assistant suggested. Throws when the CRM refuses it, so a refusal never looks saved. */
@@ -806,6 +828,41 @@ export async function executeCopilotCrmAction(payload: {
     window.dispatchEvent(new CustomEvent("intakes-updated", { detail: data }));
   }
   return data;
+}
+
+/** Takes back a whole change saved through the assistant, or throws with the reason it could not. */
+export async function undoCrmChange(undoId: string): Promise<void> {
+  const res = await authFetch(`${getBaseUrl()}/copilot/undo/${encodeURIComponent(undoId)}`, { method: "POST", headers: getAuthHeaders() });
+  if (!res.ok) throw await apiFailure(res, "That could not be undone.");
+  window.dispatchEvent(new Event("crm-updated"));
+}
+
+export type RewriteStyle = "warmer" | "shorter" | "simpler";
+
+let aiConnected: Promise<boolean> | null = null;
+
+/** Asked once per visit. A failed check counts as not connected and is tried again next time. */
+export function isAiConnected(): Promise<boolean> {
+  aiConnected ??= authFetch(`${getBaseUrl()}/copilot/status`)
+    .then(async (res) => {
+      if (!res.ok) throw new Error("no status");
+      return Boolean((await res.json()).ai_connected);
+    })
+    .catch(() => {
+      aiConnected = null;
+      return false;
+    });
+  return aiConnected;
+}
+
+export async function rewriteMessage(text: string, style: RewriteStyle): Promise<string> {
+  const res = await authFetch(`${getBaseUrl()}/copilot/rewrite`, {
+    method: "POST",
+    headers: getAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ text, style }),
+  });
+  if (!res.ok) throw await apiFailure(res, "The text was not changed.");
+  return (await res.json()).text;
 }
 
 export async function transcribeCopilotVoice(
@@ -3766,7 +3823,22 @@ export interface CRMTodayPassport extends CRMTodayTrip {
 
 export type CRMTaskBucket = "overdue" | "today" | "soon" | "later";
 
+/** One line under "Start here". `kind` decides what its button does. */
+export interface CRMNextStep {
+  kind: "approve" | "inquiry" | "open_guest" | "ask" | "task";
+  title: string;
+  why: string;
+  urgent: boolean;
+  client_id?: string | null;
+  client_name?: string | null;
+  trip_id?: string;
+  task_id?: string;
+  sanctuary_slug?: string;
+  ask_for?: string[];
+}
+
 export interface CRMTodayResponse {
+  next_steps: CRMNextStep[];
   date: string;
   timezone: string;
   tasks: Record<CRMTaskBucket, CRMAdvisorTaskItem[]>;
@@ -3778,6 +3850,34 @@ export interface CRMTodayResponse {
   birthdays: Array<CRMTodayGuest & { date: string }>;
   drafts_awaiting_review: number;
 }
+
+export interface CRMAutomation {
+  key: string;
+  name: string;
+  what: string;
+  makes: "drafts" | "tasks";
+  enabled: boolean;
+  changed_by: string | null;
+  last_run_at: string | null;
+  last_result: string | null;
+}
+
+async function automationsFrom(path: string, options: RequestInit | undefined, failure: string): Promise<CRMAutomation[]> {
+  const res = await sidecarFetch(`/crm/automations${path}`, options);
+  if (!res.ok) throw await apiFailure(res, failure);
+  return (await res.json()).automations;
+}
+
+export const fetchAutomations = () => automationsFrom("", { cache: "no-store" }, "The automations could not be loaded");
+
+export const runAutomations = () => automationsFrom("/run", { method: "POST" }, "The automations did not run");
+
+export const switchAutomation = (key: string, enabled: boolean) =>
+  automationsFrom(
+    `/${encodeURIComponent(key)}`,
+    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) },
+    "The switch was not saved"
+  );
 
 export async function fetchCrmToday(): Promise<CRMTodayResponse> {
   const res = await sidecarFetch(`/crm/today`, { cache: "no-store" });

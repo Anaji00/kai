@@ -5,6 +5,8 @@ const LABELS: Record<string, string> = {
   flight_delay_chauffeur_update: "Flight and airport pickup",
   priority_circle_welcome: "Priority Circle invitation",
   pre_departure_chaser: "Reminder before the retreat",
+  inquiry_follow_up: "Follow-up on an inquiry",
+  birthday_letter: "Birthday note",
   waitlist_promotion_invite: "Waitlist: a place is held for 48 hours",
   roommate_pair_confirmation: "Roommate introduction",
   bulk_cohort_update: "Note to the group",

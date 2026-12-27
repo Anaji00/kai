@@ -367,6 +367,7 @@ def test_milestone_sweep_with_cron_secret_and_idempotency(test_db_client, monkey
     c2 = CRMClient(
         id=str(uuid.uuid4()),
         full_name="Ready Guest",
+        dietary_requirements="No allergies",
         email="ready@guest-inbox.com",
         passport_expiry="2032-01-01",
         waiver_status="SIGNED",
@@ -418,7 +419,7 @@ def test_milestone_sweep_with_cron_secret_and_idempotency(test_db_client, monkey
         drafts = db.query(ActionDraft).filter(ActionDraft.type == "pre_departure_chaser").all()
         assert len(drafts) == 1
         assert drafts[0].status == "pending_review"
-        assert "[T-30]" in drafts[0].content
+        assert "30 days away" in drafts[0].content and "[T-30]" not in drafts[0].content
 
         # Second sweep is 100% idempotent
         second = client.post(
