@@ -10,7 +10,7 @@ from backend.schemas import (
     CustomGroupResponse,
 )
 from backend.models import CustomGroupInquiry
-from backend.services.retreats_service import get_all_retreats, get_retreat_by_slug_or_id
+from backend.services.retreats_service import get_all_retreats, get_retreat_by_slug_or_id, is_paused
 
 router = APIRouter(prefix="/retreats", tags=["Retreats & Sanctuaries"])
 
@@ -46,7 +46,7 @@ def list_retreat_availability(response: Response, db: Session = Depends(get_db))
 def get_retreat(slug_or_id: str, db: Session = Depends(get_db)):
     """Retrieve comprehensive sanctuary details by slug or ID."""
     retreat = get_retreat_by_slug_or_id(slug_or_id, db=db)
-    if not retreat:
+    if not retreat or is_paused(retreat["id"]):
         raise HTTPException(status_code=404, detail="Sanctuary not found")
     return retreat
 
@@ -55,7 +55,7 @@ def get_retreat(slug_or_id: str, db: Session = Depends(get_db)):
 def get_retreat_availability(slug_or_id: str, db: Session = Depends(get_db)):
     """Check live cohort capacity and available spots."""
     retreat = get_retreat_by_slug_or_id(slug_or_id, db=db)
-    if not retreat:
+    if not retreat or is_paused(retreat["id"]):
         raise HTTPException(status_code=404, detail="Sanctuary not found")
     
     return RetreatAvailabilityResponse(

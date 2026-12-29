@@ -617,6 +617,27 @@ def guest_name_score(full_name: Optional[str], email: Optional[str], text: str) 
     return min(best, 0.85)
 
 
+_ABOUT_THE_GUEST = re.compile(r"\b(?:she|her|hers|he|his|him)\b", re.IGNORECASE)
+
+
+def _is_about_another(guest: Any, text: str) -> bool:
+    """
+    With a guest open on screen and "she" or "his" in the message, somebody else is meant only when their name is there
+    in full or as a name: "new", "room" and "May 2nd" are ordinary words, also when a guest is called New, Room or May.
+    """
+    score = guest_name_score(guest.full_name, guest.email, text)
+    if score < NAMED_SCORE or score >= 0.96:
+        return score >= 0.96
+    folded = _fold_accents(text)
+    names = [part for part in re.split(r"[\s\-]+", _fold_accents((guest.full_name or "").lower())) if len(part) >= 3]
+    for match in re.finditer(rf"\b(?:{'|'.join(map(re.escape, names))})\b(?!\s+\d)", folded, re.IGNORECASE):
+        ordinary = match[0].lower() in _NOT_A_NAME or match[0].lower() == "may"
+        starts = not folded[:match.start()].strip() or re.search(r"[.!?:]\s*$", folded[:match.start()])
+        if not ordinary or (match[0][0].isupper() and not starts):
+            return True
+    return False
+
+
 def resolve_guest_candidates(
     query_text: str,
     db: Session,
@@ -634,6 +655,15 @@ def resolve_guest_candidates(
     q_raw = (query_text or "").strip()
     q_lower = q_raw.lower()
     q_digits = _digits_only(q_raw)
+
+    # The guest on screen comes first when the message says "she" or "his" and names nobody else. A phone number or
+    # an email address in such a message is the new one to save, even when another guest has it too.
+    on_screen = str((guest_context or {}).get("client_id") or (guest_context or {}).get("id") or "").strip()
+    if on_screen and _ABOUT_THE_GUEST.search(q_raw) and not _names_somebody(q_raw):
+        focused = next((c for c in clients if on_screen in (c.id, c.crm_contact_id)), None)
+        if focused and not any(_is_about_another(c, q_raw) for c in clients if c.id != focused.id):
+            tr = _pick_trip(trips_by_client.get(focused.id) or [])
+            return {"status": "matched", "client": focused, "trip": tr, "candidates": [_client_candidate_dict(focused, tr, 0.95)]}
 
     # 1. Exact VAX reservation number match (via CRMCommissionEntry or trip smart_flight / title / notes)
     vax_m = re.search(r"\b(\d{7,10})\b", q_lower)
@@ -825,13 +855,13 @@ def _failure(message: str) -> Dict[str, Any]:
 
 def _retreat_or_error(fields: Dict[str, Any], db: Session) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
     """The retreat an action is for. It is never guessed, unless the CRM holds only one."""
-    from backend.models import SanctuaryCohort
+    from backend.sidecar.services.cohort_capacity import listed_cohorts
 
     named = str(fields.get("sanctuary_slug") or "").strip()
     slug = resolve_cohort_slug(named, db=db)
     if slug:
         return slug, None
-    cohorts = db.query(SanctuaryCohort).order_by(SanctuaryCohort.id).all()
+    cohorts = listed_cohorts(db)
     if not named and len(cohorts) == 1:
         return cohorts[0].slug, None
     known = ", ".join(c.title for c in cohorts[:6]) or "none yet"
@@ -1212,13 +1242,19 @@ def _tier_price(cohort: Optional[Any], room_tier: str) -> Optional[float]:
 
 
 def _handle_create_trip(fields: Dict[str, Any], db: Session, admin: AdminPrincipal) -> Dict[str, Any]:
+    from backend.services.retreats_service import is_paused
     from backend.sidecar.models import CRMTrip
+    from backend.sidecar.services.cohort_capacity import listed_cohorts
     from backend.sidecar.routers.crm import CRMTripCreateRequest, create_crm_trip_record, record_trip_split_payment
 
     slug, error = _retreat_or_error(fields, db)
     if error:
         return error
     cohort = _cohort_row(slug, db)
+    on_offer = listed_cohorts(db)
+    if is_paused(slug) and (not cohort or cohort.id not in {c.id for c in on_offer}):
+        names = ", ".join(c.title for c in on_offer if not is_paused(c.slug))
+        return _failure(f"{cohort.title if cohort else slug.replace('-', ' ').title()} is not offered at the moment. Nothing was booked. On offer now: {names}.")
     room_tier = str(fields.get("room_tier") or "Room to be assigned")
 
     total, error = _money(fields.get("total_investment"), "total_investment")
@@ -2631,10 +2667,10 @@ def _ask_for(prompt: str, options: Optional[List[Dict[str, str]]] = None) -> Dic
 
 
 def _retreat_options(clause: str, db: Session) -> List[Dict[str, str]]:
-    from backend.models import SanctuaryCohort
+    from backend.sidecar.services.cohort_capacity import listed_cohorts
     return [
         {"label": c.title, "subtitle": c.dates or "", "reply_text": f"{clause.rstrip(' .?')} for {c.slug}"}
-        for c in db.query(SanctuaryCohort).order_by(SanctuaryCohort.id).limit(6)
+        for c in listed_cohorts(db)[:6]
     ]
 
 

@@ -1,8 +1,8 @@
 """
 The routine work Kai does by itself once a day, each part with its own switch.
 
-An automation only writes drafts and tasks, or ticks off a checklist task whose fact is already on file. It never
-sends anything, never moves money and never changes a guest's record. Running one twice adds nothing the second time.
+An automation only writes drafts and tasks, logs guests' emails, or ticks off a checklist task whose fact is already
+on file. It never sends anything, never moves money and never changes a guest's details. Running one twice adds nothing the second time.
 """
 import json
 import logging
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from backend.models import ActionDraft, SanctuaryCohort
 from backend.services.auth_service import AdminPrincipal, record_audit
 from backend.sidecar.models import CRMAdvisorTask, CRMAutomationSetting, CRMClient, CRMTrip
-from backend.sidecar.services import task_templates
+from backend.sidecar.services import guest_email, task_templates
 from backend.sidecar.services.crm_ledger import CANCELLED_STATUSES, balance_due, serialized
 from backend.sidecar.services.guest_links import is_placeholder_email
 from backend.sidecar.services.guest_profile import PASSPORT_OK_STATUSES, days_until, guest_history, next_birthday, office_today, passport_status
@@ -228,11 +228,16 @@ class Automation:
     key: str
     name: str
     what: str
-    makes: str  # "drafts" or "tasks"
+    makes: str  # "drafts", "tasks" or "notes"
     run: Callable[[Session, date, AdminPrincipal], str]
 
 
+def _guest_emails(db: Session, today: date, admin: AdminPrincipal) -> str:
+    return guest_email.check_mailbox(db, force=True)
+
+
 AUTOMATIONS: Tuple[Automation, ...] = (
+    Automation(guest_email.SETTING_KEY, "Log guest emails", "Puts each guest's answer on the guest's page. Runs when someone opens Today, and every morning.", "notes", _guest_emails),
     Automation("reminders", "Remind guests what is missing", "60, 30, 14 and 7 days before a retreat, writes each guest one email that asks for everything still missing.", "drafts", _reminders),
     Automation("balance_letters", "Ask for the balance", "Writes to a guest two weeks before the balance is due, and again when it is a week late.", "drafts", _balance_letters),
     Automation("inquiry_follow_ups", "Follow up on inquiries", "Writes to someone who asked about a retreat and has not heard from you for 4 days. Once for each inquiry.", "drafts", _inquiry_follow_ups),
@@ -296,8 +301,8 @@ def run_automations(db: Session, admin: AdminPrincipal, today: Optional[date] = 
             continue
         try:
             # One run at a time, so the daily run and a person pressing the button cannot both write the same letter.
-            if automation.key in ("reminders", "balance_letters"):
-                result = automation.run(db, today, admin)  # these hold the reminder lock themselves
+            if automation.key in ("reminders", "balance_letters", guest_email.SETTING_KEY):
+                result = automation.run(db, today, admin)  # these take their own lock
             else:
                 with serialized(db, f"automation:{automation.key}"):
                     result = automation.run(db, today, admin)

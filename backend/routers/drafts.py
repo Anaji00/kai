@@ -29,6 +29,7 @@ from backend.services.email_service import (
 from backend.sidecar.services.crm_client import KaiTravelCRMClient, crm_client
 from backend.sidecar.services.guest_links import is_placeholder_email
 from backend.sidecar.services.crm_ledger import take_lock
+from backend.sidecar.services.guest_email import guest_reply_to
 from backend.sidecar.services.guest_profile import trim_activity_log
 from backend.sidecar.services.messaging import authorize_and_dispatch_sms
 from backend.sidecar.services.whatsapp_dispatcher import approved_whatsapp_is_sent, build_drafts_digest_card
@@ -435,7 +436,7 @@ def execute_draft_dispatch(db: Session, draft: ActionDraft, operator_name: str =
                 from_email=settings.RESEND_CONCIERGE_FROM_EMAIL,
                 display_name="KAI Wellness Retreats",
                 force_live=True,
-                reply_to=settings.RESEND_REPLY_TO_EMAIL,
+                reply_to=guest_reply_to(db),
                 idempotency_key=f"draft-{draft.id}",
             )
             if not email_res.get("delivered"):

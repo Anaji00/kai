@@ -6,7 +6,6 @@ from starlette.testclient import TestClient
 from backend.database import init_db
 from backend.main import app
 
-from backend.services.retreats_service import RETREATS_CATALOG
 
 init_db()
 client = TestClient(app)
@@ -18,7 +17,7 @@ def test_health():
     data = res.json()
     assert data["status"] in ["healthy", "degraded"]
     assert data["databaseConnected"] is True
-    assert data["totalRetreats"] == len(RETREATS_CATALOG)
+    assert data["totalRetreats"] == 2
     print("[PASS] Health check passed")
 
 
@@ -26,18 +25,18 @@ def test_retreats():
     res = client.get("/api/v1/retreats")
     assert res.status_code == 200
     data = res.json()
-    assert len(data) == len(RETREATS_CATALOG)
-    assert any(r["id"] == "nosara-2027" for r in data)
+    assert len(data) == 2
+    assert any(r["id"] == "cozumel-2027" for r in data)
     assert any(r["id"] == "puerto-vallarta-2027" for r in data)
     print("[PASS] List retreats passed")
 
-    res_single = client.get("/api/v1/retreats/nosara-costa-rica-2027")
+    res_single = client.get("/api/v1/retreats/cozumel-mexico-2027")
     assert res_single.status_code == 200
     single_data = res_single.json()
-    assert single_data["title"] == "Canopy & Ocean Somatic Alignment"
+    assert single_data["title"] == "Dreams Cape Cozumel: Island Renewal Retreat"
     print("[PASS] Single retreat retrieval passed")
 
-    res_avail = client.get("/api/v1/retreats/nosara-2027/availability")
+    res_avail = client.get("/api/v1/retreats/cozumel-2027/availability")
     assert res_avail.status_code == 200
     avail_data = res_avail.json()
     assert avail_data["spotsTotal"] == 14
@@ -50,7 +49,7 @@ def test_booking_workflow():
         "fullName": "Eleanor Vance",
         "email": "eleanor.vance@example.com",
         "phone": "+1 (713) 555-0199",
-        "retreatId": "nosara-2027",
+        "retreatId": "cozumel-2027",
         "roomPreference": "private-suite",
         "movementExperience": "gentle-beginner",
         "passportValid": "yes-valid-6mo",

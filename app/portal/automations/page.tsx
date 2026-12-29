@@ -59,7 +59,7 @@ export default function AutomationsPage() {
         <div className="max-w-xl">
           <h1 className="font-serif text-2xl font-bold text-[#2D3E35]">Automations</h1>
           <p className="mt-1 text-sm text-[#5C6B5E]">
-            Kai does these every morning. They only write emails and tasks. An email goes out only after someone reads it under{" "}
+            Kai does these every morning. They only write emails and tasks, and log what guests send. An email goes out only after someone reads it under{" "}
             <Link href="/portal/drafts" className="underline font-semibold text-[#2D3E35]">
               To approve
             </Link>

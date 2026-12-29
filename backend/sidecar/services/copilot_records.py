@@ -27,6 +27,7 @@ from backend.sidecar.models import (
     StagedLead,
     VendorSupplierRecord,
 )
+from backend.sidecar.services import guest_email
 from backend.sidecar.services.copilot_toolkit import (
     _audit_copilot,
     _cohort_row,
@@ -493,6 +494,7 @@ def delete_record(fields: Fields, db: Session, admin: AdminPrincipal) -> Result:
     if trip:
         remove_booking(db, trip, client)
     elif client and not db.query(CRMTrip).filter(CRMTrip.client_id == client.id).count():
+        guest_email.forget(db, client.id)
         db.delete(client)
     _audit_copilot(db, admin, "COPILOT_DELETE_RECORD", "crm_trips" if trip else "crm_clients", record_id, {"guest": label})
     db.commit()

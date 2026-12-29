@@ -4,7 +4,7 @@ from sqlalchemy import text
 from backend.database import db_url, get_db, is_serverless
 from backend.schemas import HealthResponse
 from backend.config import settings
-from backend.services.retreats_service import RETREATS_CATALOG
+from backend.services.retreats_service import RETREATS_CATALOG, is_paused
 from backend.services.email_service import has_smtp_config
 
 router = APIRouter(prefix="/health", tags=["Health & Diagnostics"])
@@ -65,6 +65,6 @@ def get_health(db: Session = Depends(get_db)):
         databaseConnected=db_connected,
         # False means serverless SQLite in /tmp, where records vanish on the next cold start.
         databasePersistent=not (is_serverless and "sqlite" in db_url),
-        totalRetreats=len(RETREATS_CATALOG),
+        totalRetreats=sum(not is_paused(r["id"]) for r in RETREATS_CATALOG),
         hostAgency=f"{settings.HOST_AGENCY_NAME} ({settings.HOST_AGENCY_STATUS})"
     )

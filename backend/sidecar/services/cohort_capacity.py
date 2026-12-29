@@ -11,6 +11,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.models import Booking, SanctuaryCohort
+from backend.services.retreats_service import is_paused
 from backend.sidecar.models import CRMTrip, StagingIntake
 from backend.sidecar.services.crm_ledger import slug_equals, take_lock
 from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES
@@ -41,6 +42,22 @@ def retreat_names(slug: str) -> List[str]:
     if place.startswith("riviera"):
         return ["riviera-maya", "riviera-2026", "riviera-maya-2026"]
     return list({name, place})
+
+
+def listed_cohorts(db: Session) -> List[SanctuaryCohort]:
+    """
+    The retreats staff work with: those on offer, and a paused one only while a guest, booking or inquiry belongs to it,
+    so that nobody already on file is out of reach.
+    """
+    cohorts = db.query(SanctuaryCohort).order_by(SanctuaryCohort.id).all()
+    if not any(is_paused(c.slug) for c in cohorts):
+        return cohorts
+    in_use = {
+        (slug or "").strip().lower()
+        for column in (CRMTrip.sanctuary_slug, Booking.retreat_id, StagingIntake.sanctuary_slug)
+        for (slug,) in db.query(column).distinct()
+    }
+    return [c for c in cohorts if not is_paused(c.slug) or in_use.intersection(retreat_names(c.slug))]
 
 
 def occupied_places(db: Session, slug: Optional[str], besides_email: Optional[str] = None) -> int:

@@ -17,6 +17,7 @@ import TravelTransitTab from "./travel/TravelTransitTab";
 import MicroclimateWeatherTab from "./travel/MicroclimateWeatherTab";
 import CuratedDiningTab from "./travel/CuratedDiningTab";
 import VerifiedReviewsTab from "./travel/VerifiedReviewsTab";
+import { STAFF_PLACES } from "@/lib/staff-retreats";
 import DestinationDossierTab from "./travel/DestinationDossierTab";
 
 const SANCTUARIES = [
@@ -131,7 +132,7 @@ export default function TravelLogisticsMapView() {
                   onChange={(e) => setSelectedSlug(e.target.value)}
                   className="appearance-none w-full sm:w-72 pl-9 pr-10 py-2.5 bg-white border border-[#E5DDD0] rounded-xl text-xs font-semibold text-[#2D3E35] focus:outline-none focus:ring-2 focus:ring-[#C07D63] shadow-sm cursor-pointer"
                 >
-                  {SANCTUARIES.map((s) => (
+                  {SANCTUARIES.filter((s) => s.slug === selectedSlug || STAFF_PLACES.some((place) => place.slug === s.slug)).map((s) => (
                     <option key={s.slug} value={s.slug}>
                       {s.name}
                     </option>

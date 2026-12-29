@@ -1,5 +1,5 @@
 import type { CRMClientItem, CRMCohortItem, CRMTripItem } from "@/lib/sidecar-api";
-import { RETREATS } from "@/lib/retreats";
+import { OFFERED_RETREATS } from "@/lib/retreats";
 import { flightLabel, isCancelledTrip, isWaitlistedTrip, medicalStatusLabel, realEmail, sameSlug } from "@/lib/crm-display";
 
 export type BookingStatus =
@@ -64,8 +64,8 @@ export interface RosterFilters {
 
 export const NO_FILTERS: RosterFilters = { search: "", retreat: "ALL", status: "ALL", lens: "ALL" };
 
-const WEBSITE_RETREATS: RetreatOption[] = RETREATS.map((r) => ({
-  slug: r.id === "riviera-2026" ? "riviera-maya" : r.id,
+const WEBSITE_RETREATS: RetreatOption[] = OFFERED_RETREATS.map((r) => ({
+  slug: r.id,
   name: `${r.destination} (${r.dates})`,
 }));
 

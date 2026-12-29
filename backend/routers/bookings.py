@@ -16,7 +16,7 @@ from backend.schemas import (
     BookingLookupResponse,
     SuggestedRetreatPlanSchema,
 )
-from backend.services.retreats_service import get_retreat_by_slug_or_id
+from backend.services.retreats_service import get_retreat_by_slug_or_id, is_paused
 from backend.services.email_service import send_booking_confirmation
 from backend.dependencies.auth import get_current_admin
 from backend.config import settings
@@ -198,6 +198,9 @@ def create_booking(
         existing = db.query(Booking).filter(Booking.reference_code == norm_client_ref).first()
         if existing:
             return _duplicate_booking_response(existing, data)
+
+    if retreat and is_paused(retreat["id"]):
+        raise HTTPException(status_code=409, detail="This retreat is not open for booking right now. Please choose Cozumel, Puerto Vallarta or a private group.")
 
     ref_code = norm_client_ref or generate_reference()
     while not norm_client_ref and db.query(Booking).filter(Booking.reference_code == ref_code).first():

@@ -43,6 +43,7 @@ from backend.sidecar.routers import (
     crm as sidecar_crm,
     crm_enhancements as sidecar_crm_enhancements,
     automations as sidecar_automations,
+    guest_email as sidecar_guest_email,
     crm_today as sidecar_crm_today,
 )
 
@@ -188,6 +189,7 @@ app.include_router(sidecar_continuity.router, prefix=f"{settings.API_V1_PREFIX}/
 app.include_router(sidecar_crm_enhancements.cron_router, prefix=f"{settings.API_V1_PREFIX}/sidecar")
 app.include_router(sidecar_crm_today.router, prefix=f"{settings.API_V1_PREFIX}/sidecar", dependencies=[Depends(get_current_admin)])
 app.include_router(sidecar_automations.router, prefix=f"{settings.API_V1_PREFIX}/sidecar", dependencies=[Depends(get_current_admin)])
+app.include_router(sidecar_guest_email.router, prefix=f"{settings.API_V1_PREFIX}/sidecar", dependencies=[Depends(get_current_admin)])
 app.include_router(sidecar_crm_enhancements.router, prefix=f"{settings.API_V1_PREFIX}/sidecar", dependencies=[Depends(get_current_admin)])
 app.include_router(sidecar_crm.router, prefix=f"{settings.API_V1_PREFIX}/sidecar", dependencies=[Depends(get_current_admin)])
 

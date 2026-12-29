@@ -11,7 +11,7 @@ from backend.sidecar.schemas import (
     CopilotChatResponse,
     UploadedDocumentResponse
 )
-from backend.sidecar.services.cohort_capacity import occupied_places
+from backend.sidecar.services.cohort_capacity import listed_cohorts, occupied_places
 from backend.sidecar.services.llm_service import LLMServiceError
 from backend.sidecar.services.copilot_agent import clinical_copilot, TOOL_DESCRIPTIONS_LAYMAN
 from backend.sidecar.services.document_parser_service import (
@@ -330,19 +330,18 @@ DEFAULT_AI_PLAYBOOKS: List[Dict[str, Any]] = [
     {
         "playbook_code": "SCENARIO_13_MEDICAL_FREEZE",
         "scenario_number": 13,
-        "title": "Mid-Stay Emergency Medical Freeze & Hospital Joya Handover",
+        "title": "Mid-Stay Emergency Medical Freeze & Hospital Handover",
         "category": "CLINICAL_RN_TRIAGE",
         "assistant_persona": "Clinical Somatic RN Copilot",
         "trigger_condition": "Guest experiences acute cardiac or neurological event during stay requiring Level-3 hospital telemetry.",
         "automated_actions_json": [
             "Freeze remaining high-exertion itinerary blocks on guest CRMTrip",
-            "Generate bilingual RN clinical handover packet for Hospital Joya Marina Vallarta",
+            "Generate bilingual RN clinical handover packet for the hospital",
             "Stage emergency family & travel insurance concierge notification in Action Review Queue"
         ],
         "sample_payload_json": {
             "sanctuary_slug": "puerto-vallarta-2027",
-            "clinical_event": "Sustained supraventricular tachycardia (SVT > 165 bpm) requiring IV adenosine & 24h telemetry",
-            "local_facility": "Hospital Joya Marina Vallarta (Level-3 Cardiac Unit)"
+            "clinical_event": "Sustained supraventricular tachycardia (SVT > 165 bpm) requiring IV adenosine & 24h telemetry"
         },
         "target_endpoint": "/crm/trips/{trip_id}/emergency-medical-freeze"
     },
@@ -814,7 +813,6 @@ def execute_ai_automation_playbook(
             trip_id=sample_trip.id,
             clinical_event="Sustained supraventricular tachycardia (SVT > 165 bpm) requiring IV adenosine & telemetry",
             attending_clinician=operator_name,
-            local_facility="Hospital Joya Marina Vallarta (Level-3 Cardiac Unit)",
             db=db,
             admin=admin,
         )
@@ -1161,7 +1159,7 @@ async def transcribe_copilot_voice(
             audio_bytes=raw_bytes,
             filename=filename,
             language=language or "en",
-            prompt="KAI Wellness Retreats CRM command: Kareena, Armaan, Puerto Vallarta, Nosara, Amalfi, Bali, Riviera Maya, VAX, waiver, roommate, cohort, chaser.",
+            prompt="KAI Wellness Retreats CRM command: Kareena, Armaan, Cozumel, Puerto Vallarta, VAX, waiver, roommate, cohort, chaser.",
         )
     except LLMServiceError as exc:
         raise HTTPException(status_code=503, detail=f"{exc.message} {exc.diagnostic_hint}")
@@ -1282,7 +1280,7 @@ def get_copilot_crm_snapshot(
         for extra_c in db.query(CRMClient).filter(CRMClient.id.in_(missing_ids)).all():
             clients_by_id[extra_c.id] = extra_c
 
-    cohorts = db.query(SanctuaryCohort).order_by(SanctuaryCohort.id.asc()).limit(15).all()
+    cohorts = listed_cohorts(db)[:15]
     vendors = db.query(VendorSupplierRecord).filter(VendorSupplierRecord.status == "ACTIVE").limit(20).all()
     pending_drafts = db.query(ActionDraft).filter(ActionDraft.status.in_(["PENDING", "pending_review"])).count()
     intakes_count = db.query(StagingIntake).count()

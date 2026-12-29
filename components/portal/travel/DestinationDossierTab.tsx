@@ -122,18 +122,19 @@ export default function DestinationDossierTab({ sanctuarySlug }: DestinationDoss
               </div>
               <div className="text-xs text-[#5C6B5E] space-y-2">
                 <div>
-                  <span className="font-semibold text-[#2D3E35] block">Nearest hospital:</span>
-                  <span>{guide.emergency_clinic_distance}</span>
+                  <span className="font-semibold text-[#2D3E35] block">Ambulance:</span>
+                  <span className="font-semibold text-[#2D3E35]">{guide.ambulance || "Not on file"}</span>
                 </div>
                 <div>
-                  <span className="font-semibold text-[#2D3E35] block">Expert Guide On-Site:</span>
-                  <span className="text-emerald-800 font-medium">
-                    Kareena Islam, BSN, RN is on site.
+                  <span className="font-semibold text-[#2D3E35] block">Hospital:</span>
+                  <span>{guide.emergency_clinic_distance}</span>
+                  <span className={`block mt-0.5 ${guide.care_checked ? "" : "font-semibold text-rose-800"}`}>
+                    {guide.care_checked || "Not checked. Confirm the number before guests travel."}
                   </span>
                 </div>
                 <div>
                   <span className="font-semibold text-[#2D3E35] block">Local contact:</span>
-                  <span className="font-mono text-[#2D3E35] font-semibold">{guide.local_concierge_phone || "+1-800-KAI-CARE"}</span>
+                  <span className="font-mono text-[#2D3E35] font-semibold">{guide.local_concierge_phone || "Not on file"}</span>
                 </div>
               </div>
             </div>

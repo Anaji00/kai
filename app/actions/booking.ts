@@ -59,7 +59,7 @@ async function sendEmailViaSmtp(options: {
   }
 }
 import { BookingFormState } from "@/lib/types";
-import { getRetreatById } from "@/lib/retreats";
+import { getRetreatById, isPaused } from "@/lib/retreats";
 import { backendOrigin } from "@/lib/backend-origin";
 
 // Guest-facing emails send from the verified kaiwellnessretreats.com domain; replies route to Kareena.
@@ -123,6 +123,10 @@ export async function submitBookingInquiry(
   }
 
   const data = validation.data;
+  const chosen = getRetreatById(data.retreatId);
+  if (chosen && isPaused(chosen)) {
+    return { success: false, message: "This retreat is not open for booking right now. Please choose another one or a private group." };
+  }
   const backendUrl = backendOrigin();
   const bookingReference = `KAI-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const waiverSignedAt = new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC";
@@ -173,7 +177,7 @@ export async function submitBookingInquiry(
   }
 
   // 2. Resilient Server Action Fallback
-  const retreat = getRetreatById(data.retreatId);
+  const retreat = chosen;
   const retreatTitle = (retreat ? `${retreat.title} (${retreat.destination})` : data.retreatId).replace(/[\r\n]+/g, " ");
   const safeGuestName = data.fullName.replace(/[\r\n]+/g, " ").trim();
   const retreatDates = retreat ? retreat.dates : "Dates to be confirmed";

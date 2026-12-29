@@ -36,6 +36,7 @@ from backend.sidecar.services.cohort_capacity import (
     close_waitlist_entry,
     find_cohort,
     holds_place,
+    listed_cohorts,
     lock_cohort,
     occupied_places,
     refresh_spots,
@@ -75,7 +76,7 @@ from backend.sidecar.services.milestone_scheduler import (
 )
 from backend.sidecar.services.missing_items import missing_items, missing_items_letter, trip_window
 from backend.sidecar.services.trip_messages import SIGN_OFF
-from backend.sidecar.services import automations, task_templates
+from backend.sidecar.services import automations, guest_email, task_templates
 from backend.sidecar.models import (
     CRMAdvisorTask,
     CRMClient,
@@ -324,7 +325,7 @@ def _serialize_cohort(db: Session, cohort: SanctuaryCohort, matching: List[CRMTr
 @router.get("/cohorts")
 def list_crm_cohorts(db: Session = Depends(get_db)):
     """Returns all database-backed sanctuary cohorts enriched with live occupancy, revenue, and readiness."""
-    cohorts = db.query(SanctuaryCohort).order_by(SanctuaryCohort.year.desc(), SanctuaryCohort.id.asc()).all()
+    cohorts = sorted(listed_cohorts(db), key=lambda c: (-(c.year or 0), c.id))
     slugs = {(c.slug or "").strip().lower() for c in cohorts}
     trips_by_slug: Dict[str, List[CRMTrip]] = {}
     for t in db.query(CRMTrip).filter(func.lower(func.trim(CRMTrip.sanctuary_slug)).in_(slugs)):
@@ -1668,6 +1669,7 @@ def merge_duplicate_clients(
         primary.uploaded_documents = merged_docs
         # Re-point durable uploaded document blobs to primary client
         from backend.sidecar.models import GuestDocumentBlob
+        guest_email.move_to(db, dup.id, primary.id)
         db.query(GuestDocumentBlob).filter(GuestDocumentBlob.client_id == dup.id).update(
             {"client_id": primary.id}, synchronize_session=False
         )

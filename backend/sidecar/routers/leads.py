@@ -9,8 +9,7 @@ from backend.sidecar.schemas import (
     StagedLeadCreate,
     StagedLeadResponse,
     StagedLeadUpdate,
-    LeadApproveRequest,
-    EmailSendRequest
+    LeadApproveRequest
 )
 
 router = APIRouter(prefix="/leads", tags=["Sanctuary Sidecar: B2B Studio Lead Generation"])
@@ -125,40 +124,3 @@ def approve_staged_lead(
     db.commit()
     db.refresh(lead)
     return lead
-
-
-@router.post("/{lead_id}/send-email")
-def send_lead_email(
-    lead_id: str,
-    payload: EmailSendRequest,
-    db: Session = Depends(get_db)
-):
-    """
-    Sends an email to the lead using the provided subject and body.
-    """
-    lead = db.query(StagedLead).filter(StagedLead.id == lead_id).first()
-    if not lead:
-        raise HTTPException(status_code=404, detail="Partner not found")
-        
-    if not lead.email:
-        raise HTTPException(status_code=400, detail="Lead has no email address")
-
-    clean_subject = _clean_lead_text(payload.subject)
-    clean_body = _clean_lead_text(payload.body)
-    if not clean_subject or not clean_body:
-        raise HTTPException(status_code=422, detail="Email subject and body cannot be blank.")
-
-    # Log the email (or actually send it via your email provider here)
-    print(f"Sending email to {lead.email}\nSubject: {payload.subject}\nBody: {payload.body}")
-    
-    lead.status = "AWAITING_INFO"
-    db.commit()
-    db.refresh(lead)
-    
-    return {
-        "status": "success",
-        "message": f"Email sent to {lead.email}",
-        "lead_id": lead.id,
-        "lead_status": lead.status
-    }
-

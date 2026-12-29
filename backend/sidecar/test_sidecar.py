@@ -73,11 +73,11 @@ def test_cohort_telemetry():
     res = client.get("/api/v1/sidecar/intakes/telemetry/cohorts")
     assert res.status_code == 200
     cohorts = res.json()
-    assert len(cohorts) == 6
+    assert {"cozumel-2027", "puerto-vallarta-2027"} <= {c["slug"] for c in cohorts}
     for c in cohorts:
         assert c["capacity_limit"] in [12, 14, 16]
         assert c["remaining_spots"] >= 0
-    print("[PASS] Cohort capacity telemetry verified across all 6 sanctuaries")
+    print("[PASS] Cohort capacity telemetry verified for the retreats on offer")
 
 
 def test_b2b_lead_generation():

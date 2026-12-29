@@ -23,7 +23,7 @@ def build_interactive_intake_card(intake: StagingIntake) -> Dict[str, Any]:
     clinical = intake.clinical_profile or {}
     wellness = getattr(intake, "wellness_profile", {}) or {}
 
-    sanctuary_title = (intake.sanctuary_slug or "nosara").replace("-", " ").title()
+    sanctuary_title = (intake.sanctuary_slug or "not chosen").replace("-", " ").title()
     room_tier = intake.room_tier or "room not chosen"
     cabin_class = flight.get("cabin_class") or "cabin not chosen"
     dep_airport = flight.get("departure_airport") or "airport not given"

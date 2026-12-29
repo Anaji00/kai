@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from backend.models import SanctuaryCohort
 from backend.sidecar.models import CRMAdvisorTask, CRMClient, CRMTrip
-from backend.sidecar.services.cohort_capacity import CLOSED_COHORT_STATUSES, DEFAULT_CAPACITY, occupied_places
+from backend.sidecar.services.cohort_capacity import CLOSED_COHORT_STATUSES, DEFAULT_CAPACITY, listed_cohorts, occupied_places
 from backend.sidecar.services.copilot_toolkit import resolve_cohort_slug, resolve_guest_candidates
 from backend.sidecar.services.crm_ledger import balance_due, compute_trip_paid
 from backend.sidecar.services.guest_profile import days_until, guest_history, next_birthday, parse_date, parse_trip_window
@@ -150,7 +150,7 @@ def _who_eats(db: Session, slug: Optional[str], today: date, lo: str) -> Answer:
 
 def _places(db: Session, slug: Optional[str], today: date, _: str) -> Answer:
     rows = []
-    for cohort in db.query(SanctuaryCohort):
+    for cohort in listed_cohorts(db):
         start, end = parse_trip_window(cohort.dates)
         if slug and (cohort.slug or "").lower() != slug or not slug and end and end < today:
             continue

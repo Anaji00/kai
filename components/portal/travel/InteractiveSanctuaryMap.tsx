@@ -45,7 +45,7 @@ export default function InteractiveSanctuaryMap({
   const layerGroupRef = useRef<any>(null);
   const [activeTileType, setActiveTileType] = useState<"voyager" | "satellite">("voyager");
 
-  const center = SANCTUARY_CENTERS[sanctuarySlug.toLowerCase()] || SANCTUARY_CENTERS.nosara;
+  const center = SANCTUARY_CENTERS[sanctuarySlug.toLowerCase()] || SANCTUARY_CENTERS.cozumel;
   const activeRoute = selectedRoute || (routes.length > 0 ? routes[0] : null);
 
   // Initialize Map

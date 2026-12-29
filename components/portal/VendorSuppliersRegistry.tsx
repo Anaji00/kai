@@ -62,7 +62,7 @@ export default function VendorSuppliersRegistry() {
   const [formData, setFormData] = useState<VendorSupplierCreateRequest>({
     name: "",
     category: "TRANSPORTATION_CHAUFFEUR",
-    sanctuary_slug: "nosara",
+    sanctuary_slug: STAFF_PLACES[0].slug,
     contact_name: "",
     email: "",
     phone: "",
@@ -102,7 +102,7 @@ export default function VendorSuppliersRegistry() {
         setFormData({
           name: (fields.name as string) || "",
           category: (fields.category as string) || "TRANSPORTATION_CHAUFFEUR",
-          sanctuary_slug: (fields.sanctuary_slug as string) || "nosara",
+          sanctuary_slug: (fields.sanctuary_slug as string) || STAFF_PLACES[0].slug,
           contact_name: (fields.contact_name as string) || "",
           email: (fields.email as string) || "",
           phone: (fields.phone as string) || "",

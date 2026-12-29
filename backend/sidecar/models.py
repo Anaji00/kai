@@ -379,7 +379,7 @@ class GuestPortalSession(Base):
     intake_id = Column(String(36), index=True, nullable=True)
     client_name = Column(String(128), nullable=False)
     email = Column(String(128), index=True, nullable=False)
-    sanctuary_slug = Column(String(64), default="nosara", nullable=False)
+    sanctuary_slug = Column(String(64), default="cozumel-2027", nullable=False)
     room_tier = Column(String(64), default="Private Villa Sanctuary", nullable=False)
     flight_request = Column(JSON, nullable=True, default=dict)
     wellness_profile = Column(JSON, nullable=True, default=dict)
@@ -401,7 +401,7 @@ class GuestSomaticPulse(Base):
     id = Column(String(36), primary_key=True, default=generate_uuid_str, index=True)
     intake_id = Column(String(36), index=True, nullable=True)
     guest_name = Column(String(128), nullable=False)
-    sanctuary_slug = Column(String(64), default="nosara", nullable=False)
+    sanctuary_slug = Column(String(64), default="cozumel-2027", nullable=False)
     day_number = Column(Integer, default=1, nullable=False)
     phase = Column(String(32), default="MORNING_AWAKENING", nullable=False)  # MORNING_AWAKENING, EVENING_STILLNESS
     restorative_sleep_score = Column(Integer, default=8, nullable=False)  # 1 - 10
@@ -667,3 +667,23 @@ class CRMAutomationSetting(Base):
     changed_by = Column(String(128), nullable=True)
     last_run_at = Column(DateTime, nullable=True)
     last_result = Column(String(256), nullable=True)
+
+
+class GuestEmail(Base):
+    """An email that reached Kai's guest mailbox (services/guest_email.py). One row for each, so none is read twice."""
+    __tablename__ = "crm_guest_emails"
+
+    id = Column(String(36), primary_key=True, default=generate_uuid_str, index=True)
+    provider_id = Column(String(64), unique=True, nullable=False)
+    message_id = Column(String(255), nullable=True, index=True)
+    direction = Column(String(8), default="IN", nullable=False)  # IN from a guest, OUT from staff
+    from_name = Column(String(128), nullable=True)
+    from_address = Column(String(255), nullable=False, default="")
+    subject = Column(String(255), nullable=False)
+    body = Column(Text, nullable=True)
+    client_ids = Column(JSON, nullable=False, default=list)
+    status = Column(String(16), index=True, nullable=False)  # LOGGED, UNKNOWN (not on the guest list), IGNORED
+    sender_confirmed = Column(Boolean, nullable=True)  # False: the mail servers' checks say the sender may be false
+    received_at = Column(DateTime, nullable=False, index=True)
+    read_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)

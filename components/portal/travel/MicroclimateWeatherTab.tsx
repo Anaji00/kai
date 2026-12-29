@@ -28,6 +28,7 @@ import {
   fetchHistoricalWeatherPatterns,
 } from "@/lib/sidecar-api";
 import { RETREATS } from "@/lib/retreats";
+import { STAFF_PLACES } from "@/lib/staff-retreats";
 
 interface MicroclimateWeatherTabProps {
   sanctuarySlug: string;
@@ -358,7 +359,7 @@ export default function MicroclimateWeatherTab({
             <span>Retreat and dates:</span>
           </div>
           <div className="flex flex-wrap gap-2">
-            {PRESET_DATE_WINDOWS.map((preset) => {
+            {PRESET_DATE_WINDOWS.filter((preset) => STAFF_PLACES.some((place) => place.slug === preset.slug)).map((preset) => {
               const isSelected = activeSlug.includes(preset.slug);
               return (
                 <button

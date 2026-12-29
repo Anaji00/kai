@@ -147,7 +147,7 @@ def test_e2e_emergency_medical_freeze_frees_spot_and_blocks_chasers(r6_env):
     f_body = r_freeze.json()
     assert f_body["status"] == "MEDICAL_FREEZE"
     assert f_body["credit_voucher_code"].startswith("KAI-VOUCHER-")
-    assert "Hospital Joya" in f_body["local_facility"]
+    assert "+52 329 298 0717" in f_body["local_facility"]
 
     # 3. Patient One's CRM 360 dossier shows $0 balance due (frozen credit protected)
     r_detail = client.get(f"/api/v1/sidecar/crm/clients/{c1.id}")

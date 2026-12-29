@@ -413,7 +413,7 @@ export async function dispatchSms(
 // ----------------------------------------------------------------------------
 export async function parseVoucher(
   documentText: string,
-  sanctuarySlug: string = "nosara",
+  sanctuarySlug: string = "cozumel-2027",
   documentName: string = "villa_contract.pdf"
 ): Promise<{
   success: boolean;
@@ -843,16 +843,18 @@ let aiConnected: Promise<boolean> | null = null;
 
 /** Asked once per visit. A failed check counts as not connected and is tried again next time. */
 export function isAiConnected(): Promise<boolean> {
-  aiConnected ??= authFetch(`${getBaseUrl()}/copilot/status`)
-    .then(async (res) => {
-      if (!res.ok) throw new Error("no status");
-      return Boolean((await res.json()).ai_connected);
-    })
-    .catch(() => {
-      aiConnected = null;
-      return false;
-    });
+  aiConnected ??= fetchAiStatus().catch(() => {
+    aiConnected = null;
+    return false;
+  });
   return aiConnected;
+}
+
+/** Whether the AI key is set on the server. Throws when that could not be checked. */
+export async function fetchAiStatus(): Promise<boolean> {
+  const res = await authFetch(`${getBaseUrl()}/copilot/status`);
+  if (!res.ok) throw await apiFailure(res, "The AI connection could not be checked");
+  return Boolean((await res.json()).ai_connected);
 }
 
 export async function rewriteMessage(text: string, style: RewriteStyle): Promise<string> {
@@ -899,25 +901,6 @@ export async function fetchIntegrationProviders(): Promise<IntegrationProvider[]
   const res = await authFetch(`${getBaseUrl()}/webhooks/providers`, { cache: "no-store" });
   if (!res.ok) throw await apiFailure(res, `Could not load the connected services (${res.status}).`);
   return (await res.json()).providers;
-}
-
-// -----------------------------------------------------------------------------
-// Curated Luxury Hospitality Search
-// -----------------------------------------------------------------------------
-export interface CuratedHotel {
-  id: string;
-  gateway: string;
-  gateway_name: string;
-  name: string;
-  stars: number;
-  luxury_tier: string;
-  nightly_rate_usd: number;
-  distance_to_airport: string;
-  sanctuary_proximity: string;
-  amenities: string[];
-  hero_image: string;
-  provider: string;
-  affiliate_url: string;
 }
 
 // ----------------------------------------------------------------------------
@@ -1630,11 +1613,14 @@ export interface DestinationGuide {
   packing_checklist: string[];
   emergency_clinic_distance: string;
   local_concierge_phone?: string;
+  ambulance?: string | null;
+  /** Where the hospital's number was checked, and when. Empty when it was not. */
+  care_checked?: string | null;
   created_at: string;
   updated_at: string;
 }
 
-export async function fetchDestinationGuide(sanctuarySlug = "nosara"): Promise<DestinationGuide | null> {
+export async function fetchDestinationGuide(sanctuarySlug = "cozumel"): Promise<DestinationGuide | null> {
   try {
     const res = await authFetch(`${getBaseUrl()}/travel/destination-guide/${sanctuarySlug}`, { cache: "no-store" });
     if (!res.ok) return null;
@@ -1897,23 +1883,6 @@ export async function syncVendorToCrm(id: string): Promise<VendorSupplier | null
   } catch (e) {
     console.error("syncVendorToCrm error:", e);
     return null;
-  }
-}
-
-
-
-export async function sendLeadEmail(leadId: string, subject: string, body: string): Promise<{ status: string; message: string }> {
-  try {
-    const res = await authFetch(`${getBaseUrl()}/leads/${leadId}/send-email`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ subject, body })
-    });
-    if (!res.ok) throw await apiFailure(res, `Error: ${res.status}`);
-    return await res.json();
-  } catch (error) {
-    console.error("Failed to send lead email:", error);
-    throw error;
   }
 }
 
@@ -3855,7 +3824,7 @@ export interface CRMAutomation {
   key: string;
   name: string;
   what: string;
-  makes: "drafts" | "tasks";
+  makes: "drafts" | "tasks" | "notes";
   enabled: boolean;
   changed_by: string | null;
   last_run_at: string | null;
@@ -3877,6 +3846,53 @@ export const switchAutomation = (key: string, enabled: boolean) =>
     `/${encodeURIComponent(key)}`,
     { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled }) },
     "The switch was not saved"
+  );
+
+export interface GuestEmailItem {
+  id: string;
+  from_name: string | null;
+  from_address: string;
+  subject: string;
+  body: string;
+  received_at: string;
+  /** false: the mail servers' checks say the sender may be false. null: not checked. */
+  sender_confirmed: boolean | null;
+  guests: Array<{ id: string; name: string }>;
+  /** Facts found in the email, waiting for Save. */
+  proposal: FormFillProposal | null;
+}
+
+export interface GuestEmailOverview {
+  address: string;
+  enabled: boolean;
+  /** Why emails are not being logged, in words for staff. */
+  problem: string | null;
+  last_checked_at: string | null;
+  unread: GuestEmailItem[];
+  /** From an address that no guest has. */
+  unknown: GuestEmailItem[];
+}
+
+async function guestEmailsFrom(path: string, options: RequestInit, failure: string): Promise<GuestEmailOverview> {
+  const res = await sidecarFetch(`/crm/guest-emails${path}`, options);
+  if (!res.ok) throw await apiFailure(res, failure);
+  return await res.json();
+}
+
+export const fetchGuestEmails = () => guestEmailsFrom("", { cache: "no-store" }, "The guest emails could not be loaded");
+
+/** Reads the mailbox first (at most once a minute). */
+export const checkGuestEmails = () => guestEmailsFrom("/check", { method: "POST" }, "The guest emails could not be loaded");
+
+export const markGuestEmailRead = (id: string) => guestEmailsFrom(`/${id}/read`, { method: "POST" }, "The email was not marked as read");
+
+export const ignoreGuestEmail = (id: string) => guestEmailsFrom(`/${id}/ignore`, { method: "POST" }, "The email was not removed");
+
+export const assignGuestEmail = (id: string, clientId: string) =>
+  guestEmailsFrom(
+    `/${id}/assign`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_id: clientId }) },
+    "The email was not put on the guest's page"
   );
 
 export async function fetchCrmToday(): Promise<CRMTodayResponse> {

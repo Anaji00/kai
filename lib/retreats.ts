@@ -611,6 +611,14 @@ export const ARCHIVED_RETREATS: Retreat[] = [
   }
 ];
 
+/** Not offered for now. Keep in step with PAUSED_RETREATS in backend/services/retreats_service.py. */
+const PAUSED_RETREAT_IDS = ["nosara-2027", "amalfi-2027", "bali-2027", "riviera-2026"];
+
+export const isPaused = (retreat: Pick<Retreat, "id">) => PAUSED_RETREAT_IDS.includes(retreat.id);
+
+/** The retreats a guest can book and staff can choose. RETREATS also has the past one, for "Where We've Been". */
+export const OFFERED_RETREATS: Retreat[] = [...RETREATS, ...ARCHIVED_RETREATS].filter((r) => !isPaused(r) && r.status !== "completed");
+
 export function getRetreatById(id: string): Retreat | undefined {
   return (
     RETREATS.find((r) => r.id === id || r.slug === id) ||

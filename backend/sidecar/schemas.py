@@ -386,16 +386,6 @@ class WebhookEventLogResponse(BaseModel):
 
 
 # -----------------------------------------------------------------------------
-# Hospitality Search Schemas
-# -----------------------------------------------------------------------------
-class AccommodationSearchRequest(BaseModel):
-    destination: Optional[str] = None
-    check_in: Optional[str] = None
-    check_out: Optional[str] = None
-    luxury_tier: Optional[str] = None
-
-
-# -----------------------------------------------------------------------------
 # Travel, Dynamic Geodesic Routing & Points of Interest Schemas
 # -----------------------------------------------------------------------------
 class RouteCalculateRequest(BaseModel):
@@ -405,7 +395,7 @@ class RouteCalculateRequest(BaseModel):
     destination_name: str
     destination_lat: float
     destination_lon: float
-    sanctuary_slug: Optional[str] = "nosara"
+    sanctuary_slug: Optional[str] = "cozumel-2027"
     terrain_type: Optional[str] = "COASTAL"  # COASTAL, MOUNTAIN, JUNGLE
 
 
@@ -450,7 +440,7 @@ class SomaticPointOfInterestResponse(BaseModel):
 class WeatherForecastRequest(BaseModel):
     lat: float
     lon: float
-    sanctuary_slug: Optional[str] = "nosara"
+    sanctuary_slug: Optional[str] = "cozumel-2027"
 
 
 class WeatherForecastResponse(BaseModel):
@@ -565,6 +555,8 @@ class DestinationGuideResponse(BaseModel):
     packing_checklist: List[str]
     emergency_clinic_distance: str
     local_concierge_phone: Optional[str] = None
+    ambulance: Optional[str] = None
+    care_checked: Optional[str] = None  # where the hospital's number was checked; None once staff changed it
     created_at: datetime
     updated_at: datetime
 
@@ -691,11 +683,6 @@ class LocationScrapeRequest(BaseModel):
     sanctuary_slug: str
     location_query: Optional[str] = None
     target_sections: Optional[List[str]] = None
-
-
-class EmailSendRequest(BaseModel):
-    subject: str
-    body: str
 
 
 # -----------------------------------------------------------------------------

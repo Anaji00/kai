@@ -182,7 +182,7 @@ def compute_custom_route(
     dest_name: str,
     dest_lat: float,
     dest_lon: float,
-    sanctuary_slug: str = "nosara",
+    sanctuary_slug: str = "cozumel-2027",
     terrain: str = "COASTAL"
 ) -> Dict[str, Any]:
     """

@@ -391,6 +391,20 @@ RETREATS_CATALOG: List[Dict[str, Any]] = [
 ]
 
 
+# Not offered for now (decided 2026-12-27). To bring a retreat back, take its line out here and out of PAUSED_RETREAT_IDS
+# in lib/retreats.ts. The short names are those of older calls, emails and bookings.
+PAUSED_RETREATS = {
+    "nosara-2027", "nosara-costa-rica-2027", "nosara",
+    "amalfi-2027", "amalfi-coast-italy-2027", "amalfi",
+    "bali-2027", "ubud-sidemen-bali-2027", "bali",
+    "riviera-2026", "riviera-maya-mexico-2026", "riviera-maya-2026", "riviera-maya",
+}
+
+
+def is_paused(slug_or_id: Optional[str]) -> bool:
+    return (slug_or_id or "").strip().lower() in PAUSED_RETREATS
+
+
 def _resolve_retreat_copy(r: Dict[str, Any], db: Optional[Session] = None) -> Dict[str, Any]:
     retreat_copy = dict(r)
     if r.get("status") == "coming-soon":
@@ -416,8 +430,11 @@ def _resolve_retreat_copy(r: Dict[str, Any], db: Optional[Session] = None) -> Di
 
 
 def get_all_retreats(db: Optional[Session] = None, year: Optional[int] = None) -> List[Dict[str, Any]]:
+    """The retreats on offer, for the public site."""
     results = []
     for r in RETREATS_CATALOG:
+        if is_paused(r["id"]):
+            continue
         if year and r["year"] != year:
             continue
         results.append(_resolve_retreat_copy(r, db))

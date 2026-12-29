@@ -64,31 +64,23 @@ def assess_somatic_stress(primary_symptom: str, work_hours: int, sleep_scale: in
         autonomic_state = "High Sympathetic Overdrive (Adrenal Fatigue Phase)"
         cadence = "4-7-8 Parasympathetic Reset"
         freq = 528
-        slug = "nosara-costa-rica-2027"
-        insight = "Your physiology is maintaining emergency fight-or-flight reserves. The Nosara Canopy sanctuary combines ocean saltwater hydrotherapy and daily restorative vinyasa beneath rainforest canopies to re-establish healthy circadian cortisol rhythms."
     elif primary_symptom == "insomnia" or sleep_scale <= 4:
         autonomic_state = "Dysregulated Sleep Architecture & Circadian Phase Delay"
         cadence = "Coherent Resonance Breathing"
         freq = 432
-        slug = "riviera-maya-mexico-2026"
-        insight = "Elevated nighttime cortisol is impeding restorative slow-wave sleep. The Riviera Maya autumn sanctuary offers rapid seaside somatic resets with 432Hz crystal bowl sound healing directly on ocean sands."
     elif travel_readiness == "mediterranean":
         autonomic_state = "Chronic Cognitive Constriction & Vascular Tension"
         cadence = "Box Breathing (Square Cadence)"
         freq = 528
-        slug = "amalfi-coast-italy-2027"
-        insight = "Desk-bound executive tension requires vascular relaxation and sensory deceleration. The Amalfi Coast sanctuary fuses Mediterranean cold-pressed longevity dining with cliffside silence."
     else:
         autonomic_state = "Somatic Holding Patterns & Neuro-Fascial Strain"
         cadence = "4-7-8 Parasympathetic Reset"
         freq = 432
-        slug = "ubud-sidemen-bali-2027"
-        insight = "Deep energetic tension stored within the pelvic and diaphragmatic fascia is best released through traditional Balinese Melukat water purification and master crystal sound journeys."
 
     return {
         "autonomicState": autonomic_state,
         "recommendedCadence": cadence,
         "recommendedFrequencyHz": freq,
-        "recommendedRetreatSlug": slug,
-        "clinicalInsight": insight
+        "recommendedRetreatSlug": "cozumel-mexico-2027",
+        "clinicalInsight": "A few quiet days by the sea can help you slow down. This is not medical advice."
     }

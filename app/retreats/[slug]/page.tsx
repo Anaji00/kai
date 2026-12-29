@@ -2,7 +2,7 @@ import React from "react";
 import { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import {
   Users,
   Calendar,
@@ -18,7 +18,7 @@ import {
   Globe2,
   Sun,
 } from "lucide-react";
-import { RETREATS, getRetreatBySlug } from "@/lib/retreats";
+import { RETREATS, getRetreatBySlug, isPaused } from "@/lib/retreats";
 import { GuestsMax, PlacesLeft, ReserveLabel } from "@/components/LivePlaces";
 
 interface PageProps {
@@ -89,6 +89,10 @@ export default async function RetreatDetailPage({ params }: PageProps) {
 
   if (!retreat) {
     notFound();
+  }
+  // The past retreat keeps its page. One that is not offered for now sends visitors to those that are.
+  if (isPaused(retreat) && retreat.status !== "completed") {
+    redirect("/retreats");
   }
 
   const isComingSoon = retreat.status === "coming-soon";

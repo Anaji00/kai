@@ -470,7 +470,7 @@ export default function GlobalCommandPaletteModal({
         badge: "Finance",
         badgeColor: "bg-emerald-700 text-white",
         keywords: ["finance", "buyout", "split", "deposit", "balance", "pricing", "margin", "folio"],
-        query: "Split the price of a full villa in Nosara between 14 guests, with a 30% deposit and a 70% balance.",
+        query: "Split the price of a full villa in Cozumel between 14 guests, with a 30% deposit and a 70% balance.",
       },
       {
         id: "ai-logistics-radar",
@@ -519,7 +519,7 @@ export default function GlobalCommandPaletteModal({
       {
         id: "ai-ops-capacity",
         title: "Check how full each retreat is",
-        subtitle: "Check booked vs available spots across Nosara, Amalfi, Bali & Riviera Maya",
+        subtitle: "Check booked vs available spots in Cozumel and Puerto Vallarta",
         mode: "studio_ops",
         icon: Users,
         badge: "Ops",

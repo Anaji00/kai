@@ -23,7 +23,6 @@ from backend.sidecar.schemas import (
     DiningSearchRequest,
     CuratedDiningSpotResponse,
     CuratedDiningCreateRequest,
-    AccommodationSearchRequest,
     DestinationReviewResponse,
     DestinationReviewCreateRequest,
     InboundReviewWebhookPayload,
@@ -51,6 +50,7 @@ from backend.sidecar.services.reviews_service import (
     process_inbound_review_webhook,
     analyze_somatic_sentiment
 )
+from backend.sidecar.services.emergency_care import CHECKED_ON, care_for
 from backend.sidecar.services.destination_service import (
     get_destination_guide,
     update_destination_guide,
@@ -132,7 +132,7 @@ def calculate_dynamic_route(
         dest_name=req.destination_name,
         dest_lat=req.destination_lat,
         dest_lon=req.destination_lon,
-        sanctuary_slug=req.sanctuary_slug or "nosara",
+        sanctuary_slug=req.sanctuary_slug or "cozumel-2027",
         terrain=req.terrain_type or "COASTAL"
     )
 
@@ -376,6 +376,15 @@ def receive_review_webhook(
     return process_inbound_review_webhook(db=db, payload=payload.model_dump())
 
 
+def _with_care(guide) -> DestinationGuideResponse:
+    care = care_for(guide.sanctuary_slug)
+    as_checked = care and care.phone and guide.emergency_clinic_distance == care.line
+    return DestinationGuideResponse.model_validate(guide).model_copy(update={
+        "ambulance": care.ambulance if care else None,
+        "care_checked": f"Checked with {care.checked_with} on {CHECKED_ON}." if as_checked else None,
+    })
+
+
 @router.post("/destination-guide/{sanctuary_slug}", response_model=DestinationGuideResponse)
 def update_sanctuary_guide(
     sanctuary_slug: str,
@@ -388,7 +397,7 @@ def update_sanctuary_guide(
     guide = update_destination_guide(db=db, sanctuary_slug=sanctuary_slug, data=data)
     if not guide:
         raise HTTPException(status_code=404, detail=f"Guide for {sanctuary_slug} not found.")
-    return guide
+    return _with_care(guide)
 
 
 # -----------------------------------------------------------------------------
@@ -406,7 +415,7 @@ def get_sanctuary_guide(
     guide = get_destination_guide(db=db, sanctuary_slug=sanctuary_slug)
     if not guide:
         raise HTTPException(status_code=404, detail=f"Guide for {sanctuary_slug} not found.")
-    return guide
+    return _with_care(guide)
 
 
 # -----------------------------------------------------------------------------
@@ -479,21 +488,3 @@ def get_uploaded_documents(
     List parsed guest medical notes, flight confirmations, and intake documents.
     """
     return db.query(UploadedDocumentRecord).order_by(UploadedDocumentRecord.created_at.desc()).all()
-
-
-# -----------------------------------------------------------------------------
-# 8. Accommodations Search
-# -----------------------------------------------------------------------------
-@router.post("/accommodations/search")
-def search_accommodations(req: AccommodationSearchRequest):
-    """
-    Search available sanctuary accommodations by tier and date.
-    """
-    return {
-        "destination": req.destination or "Nosara",
-        "available_tiers": [
-            {"tier": "Private Ocean Canopy Villa", "price": 1900, "available": True},
-            {"tier": "Sacred Garden Suite", "price": 1420, "available": True},
-        ],
-        "luxury_tier_requested": req.luxury_tier
-    }

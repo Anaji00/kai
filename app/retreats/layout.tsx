@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { RETREATS } from "@/lib/retreats";
+import { OFFERED_RETREATS } from "@/lib/retreats";
 
 export const metadata: Metadata = {
   title: "Sanctuaries & Retreat Calendar | KAI Wellness Retreats",
   description:
-    "Discover our intimate 12–14 guest sanctuaries in Puerto Vallarta and Riviera Maya. Restorative wellness retreats combining mindful movement, crystal sound baths, and genuine cultural connection.",
+    "Discover our intimate 12–14 guest sanctuaries in Cozumel and Puerto Vallarta. Restorative wellness retreats combining mindful movement, crystal sound baths, and genuine cultural connection.",
   alternates: {
     canonical: "https://kaiwellnessretreats.com/retreats",
   },
@@ -61,9 +61,9 @@ export default function RetreatsLayout({
   const retreatListJsonLd = {
     "@context": "https://schema.org",
     "@type": "ItemList",
-    name: "KAI Global Sanctuaries & Retreats 2026-2027",
+    name: "KAI Global Sanctuaries & Retreats 2027",
     description: "A collection of nurse-led luxury wellness retreats.",
-    itemListElement: RETREATS.map((r, idx) => ({
+    itemListElement: OFFERED_RETREATS.map((r, idx) => ({
       "@type": "ListItem",
       position: idx + 1,
       name: r.title,

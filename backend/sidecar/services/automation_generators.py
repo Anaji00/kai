@@ -56,7 +56,7 @@ def generate_guest_companion_invitation_draft(
     phone: str | None,
     portal_url: str,
     sanctuary_name: str,
-    sanctuary_slug: str = "nosara",
+    sanctuary_slug: str = "cozumel-2027",
 ) -> ActionDraft:
     """
     The message that sends a guest the link to their trip page. It waits for review.

@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { failureText } from "@/lib/api-error";
 import { CRMClientItem, CRMCohortItem, CRMTripItem, createCrmCohort } from "@/lib/sidecar-api";
-import { RETREATS } from "@/lib/retreats";
+import { OFFERED_RETREATS } from "@/lib/retreats";
 import { holdsPlace, sameSlug } from "@/lib/crm-display";
 import CohortWorkspace, { type CohortCard } from "./CohortWorkspace";
 
@@ -18,8 +18,8 @@ interface CohortCommandTabProps {
   onInspectTrip?: (tripId: string) => void;
 }
 
-const FALLBACK_COHORTS: CohortCard[] = RETREATS.map((r) => ({
-  slug: r.id === "riviera-2026" ? "riviera-maya" : r.id,
+const FALLBACK_COHORTS: CohortCard[] = OFFERED_RETREATS.map((r) => ({
+  slug: r.id,
   title: r.title,
   dates: r.dates,
   capacity: r.spotsTotal || 14,

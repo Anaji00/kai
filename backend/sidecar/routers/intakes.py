@@ -29,7 +29,7 @@ from backend.sidecar.services.thesis_rag import (
 )
 from backend.sidecar.services.clinical_governance_engine import clinical_hold_conflict, screen_intake
 from backend.sidecar.services.crm_client import crm_client
-from backend.sidecar.services.cohort_capacity import CLOSED_COHORT_STATUSES, DEFAULT_CAPACITY, holds_place, occupied_places, retreat_names
+from backend.sidecar.services.cohort_capacity import CLOSED_COHORT_STATUSES, DEFAULT_CAPACITY, holds_place, listed_cohorts, occupied_places, retreat_names
 from backend.sidecar.services.crm_ledger import serialized, slug_equals
 from backend.sidecar.services.voice_transcriber import extract_entities_from_transcript
 from backend.sidecar.services.llm_service import transcribe_audio, LLMServiceError
@@ -58,7 +58,7 @@ def create_staged_intake(
     Creates a new staged guest intake awaiting founder review and KAI CRM confirmation.
     MANDATORY GOVERNANCE: ZERO DIRECT AUTONOMOUS WRITES TO PRODUCTION CRM.
     """
-    target_slug = _clean_intake_text(payload.sanctuary_slug).lower() or "nosara"
+    target_slug = _clean_intake_text(payload.sanctuary_slug).lower() or "cozumel-2027"
     clean_email = str(payload.email).strip().lower()
     clean_name = _clean_intake_text(payload.client_name) or "Valued Guest"
     clean_phone = _clean_intake_text(payload.phone) or None
@@ -290,7 +290,7 @@ def get_cohort_capacities(db: Session = Depends(get_db)):
     Places taken and left in each retreat that is still taking guests, by the same count the CRM and the public site use.
     """
     results = []
-    for cohort in db.query(SanctuaryCohort).order_by(SanctuaryCohort.id).all():
+    for cohort in listed_cohorts(db):
         if (cohort.status or "").strip().upper() in CLOSED_COHORT_STATUSES:
             continue
         limit = int(cohort.capacity_limit or DEFAULT_CAPACITY)

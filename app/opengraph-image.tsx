@@ -89,7 +89,7 @@ export default async function Image() {
               margin: 0,
             }}
           >
-            Thoughtfully curated luxury retreats created by Kareena & Armaan Islam • Puerto Vallarta • Riviera Maya
+            Thoughtfully curated luxury retreats created by Kareena & Armaan Islam • Cozumel • Puerto Vallarta
           </p>
         </div>
 

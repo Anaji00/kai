@@ -18,6 +18,7 @@ import {
   StagedEmail,
 } from "@/lib/sidecar-api";
 import { formatMoment } from "@/lib/crm-display";
+import GuestMailbox from "@/components/portal/GuestMailbox";
 import { retreatName } from "@/lib/staff-retreats";
 
 const INTENT_WORDS: Record<string, string> = {
@@ -126,6 +127,8 @@ export default function EmailsTriagePage() {
           <span>Refresh Emails</span>
         </button>
       </div>
+
+      <GuestMailbox />
 
       {/* For an email that arrived somewhere else */}
       <div className="bg-white rounded-xl border border-[#E5DDD0] p-5 shadow-sm space-y-4">

@@ -277,7 +277,7 @@ def test_approved_guest_letters_are_emailed_with_a_reply_address(admin_client, o
     for draft_id in (pay(admin_client, trip["id"], 100, "R-1").json()["draft_id"], cancel(admin_client, trip).json()["draft_id"]):
         assert approve(admin_client, draft_id).status_code == 200
         assert outbox.call_args.kwargs["to_emails"] == [trip["client_email"]]
-        assert outbox.call_args.kwargs["reply_to"] == settings.RESEND_REPLY_TO_EMAIL
+        assert outbox.call_args.kwargs["reply_to"] == [settings.RESEND_REPLY_TO_EMAIL]
     assert outbox.call_count == 2
 
 

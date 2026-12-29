@@ -209,7 +209,7 @@ def _generate_nurse_guidance(temp: float, humidity: int, uv: float) -> Tuple[str
     return breath_window, sunset_window, nurse_guidance
 
 
-def fetch_sanctuary_weather_sync(sanctuary_slug: str = "nosara") -> Dict[str, Any]:
+def fetch_sanctuary_weather_sync(sanctuary_slug: str = "cozumel-2027") -> Dict[str, Any]:
     """
     Synchronous weather lookup returning live-cached or verified bioclimatic microclimate data.
     """

@@ -21,6 +21,7 @@ from backend.config import settings
 from backend.database import SessionLocal
 from backend.sidecar.models import GuestPortalSession, GuestSomaticPulse, StagingIntake
 from backend.sidecar.services.dining_service import normalize_sanctuary_slug
+from backend.sidecar.services.emergency_care import guest_line
 from backend.sidecar.services.weather_service import fetch_sanctuary_weather_sync
 from backend.sidecar.services.automation_generators import (
     generate_guest_flight_update_draft,
@@ -249,7 +250,6 @@ SANCTUARY_GUEST_DATA = {
         "villa_name": "Marival Armony Luxury Resort & Suites, Punta de Mita",
         "check_in_time": "Confirmed in your welcome note",
         "check_out_time": "Confirmed in your welcome note",
-        "emergency_clinic": "Your KAI nurse and the resort front desk will share local clinic details on arrival",
         "local_currency": "Mexican Peso (MXN) / USD widely accepted",
         "hero_image": "https://images.unsplash.com/photo-1512813195386-6cf811ad3542?auto=format&fit=crop&w=1600&q=85",
         "daily_schedule": [
@@ -280,7 +280,6 @@ SANCTUARY_GUEST_DATA = {
         "villa_name": "KAI Canopy Estate, Playa Guiones",
         "check_in_time": "2:00 PM",
         "check_out_time": "11:00 AM",
-        "emergency_clinic": "Nosara Medical Center (+506 2682-1212)",
         "local_currency": "Costa Rican Colón (CRC) / USD widely accepted",
         "hero_image": "https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=1600&q=85",
         "daily_schedule": [
@@ -320,7 +319,6 @@ SANCTUARY_GUEST_DATA = {
         "villa_name": "KAI Cliffside Estate, Ravello",
         "check_in_time": "3:00 PM",
         "check_out_time": "10:00 AM",
-        "emergency_clinic": "Ospedale Costa d'Amalfi (+39 089 8791)",
         "local_currency": "Euro (€)",
         "hero_image": "https://images.unsplash.com/photo-1533105079780-92b9be482077?auto=format&fit=crop&w=1600&q=85",
         "daily_schedule": [
@@ -360,7 +358,6 @@ SANCTUARY_GUEST_DATA = {
         "villa_name": "KAI Ayung River Estate, Ubud",
         "check_in_time": "2:00 PM",
         "check_out_time": "11:00 AM",
-        "emergency_clinic": "BIMC Hospital Ubud (+62 361 959911)",
         "local_currency": "Indonesian Rupiah (IDR) / USD accepted at major vendors",
         "hero_image": "https://images.unsplash.com/photo-1537996194471-e657df975ab4?auto=format&fit=crop&w=1600&q=85",
         "daily_schedule": [
@@ -400,7 +397,6 @@ SANCTUARY_GUEST_DATA = {
         "villa_name": "El Dorado Seaside Palms Luxury Suite",
         "check_in_time": "3:00 PM",
         "check_out_time": "12:00 PM",
-        "emergency_clinic": "Hospiten Cancún (+52 998 881 3700)",
         "local_currency": "Mexican Peso (MXN) / USD widely accepted",
         "hero_image": "https://images.unsplash.com/photo-1512813195386-6cf811ad3542?auto=format&fit=crop&w=1600&q=85",
         "daily_schedule": [
@@ -571,7 +567,7 @@ def get_guest_portal_data(token: Optional[str], db: Optional[Session] = None, gu
         "daily_schedule": sanctuary["daily_schedule"],
         "wellness_focus": wellness.get("primary_focus", "Deep rest & nervous system recovery"),
         "wellness_intention": wellness.get("intention", "Restore circadian rhythm and parasympathetic tone."),
-        "emergency_clinic": sanctuary["emergency_clinic"],
+        "emergency_clinic": guest_line(session.get("sanctuary_slug"), BESPOKE_GUEST_DATA["emergency_clinic"]),
         "local_currency": sanctuary["local_currency"],
     }
 
@@ -600,7 +596,7 @@ def record_guest_somatic_pulse(
         pulse = GuestSomaticPulse(
             intake_id=session.get("intake_id"),
             guest_name=session.get("client_name", "Honored Guest"),
-            sanctuary_slug=session.get("sanctuary_slug", "nosara"),
+            sanctuary_slug=session.get("sanctuary_slug", "cozumel-2027"),
             day_number=day_number,
             phase=phase,
             restorative_sleep_score=max(1, min(10, restorative_sleep_score)),

@@ -5,7 +5,7 @@ Tests 5 high-frequency founder/advisor CRM actions via natural language:
   1. Quick-create brand-new guest:
      "Add new guest Sophia Alvarez, email sophia@luxmail.io, phone 312-555-9090"
   2. Quick-book guest into a cohort:
-     "Book Elena Rostova into Nosara Oceanfront King Suite for $3,250"
+     "Book Elena Rostova into Cozumel Oceanfront King Suite for $3,250"
   3. Targeted waitlist promotion with custom hold hours:
      "Promote Camila Solis from waitlist with 72h hold"
   4. Natural task completion, snooze & reassignment with guest name in the middle:
@@ -83,11 +83,11 @@ def r17_env():
             status="OPEN",
         )
         c_nos = SanctuaryCohort(
-            slug="nosara",
-            title="Nosara Canopy Sanctuary",
-            destination="Nosara",
+            slug="cozumel-2027",
+            title="Cozumel Canopy Sanctuary",
+            destination="Cozumel",
             country="Costa Rica",
-            resort_name="KAI Nosara Estate",
+            resort_name="KAI Cozumel Estate",
             gateway_airport="LIR",
             dates="Nov 14–20, 2026",
             year=2026,
@@ -194,10 +194,10 @@ def test_copilot_quick_create_new_guest_in_one_sentence(r17_env):
 
 
 def test_copilot_quick_book_guest_into_cohort_in_one_sentence(r17_env):
-    """'Book Elena Rostova into Nosara Oceanfront King Suite for $3,250' creates CRMTrip cleanly."""
+    """'Book Elena Rostova into Cozumel Oceanfront King Suite for $3,250' creates CRMTrip cleanly."""
     client, db, elena, *_ = r17_env
     plan = plan_universal_actions(
-        "Book Elena Rostova into Nosara Oceanfront King Suite for $3,250",
+        "Book Elena Rostova into Cozumel Oceanfront King Suite for $3,250",
         db=db,
     )
     assert plan is not None and plan["steps"][0]["tool_name"] == "create_trip"
@@ -206,7 +206,7 @@ def test_copilot_quick_book_guest_into_cohort_in_one_sentence(r17_env):
     db.expire_all()
     nos_trip = db.query(CRMTrip).filter(
         CRMTrip.client_id == elena.id,
-        CRMTrip.sanctuary_slug == "nosara",
+        CRMTrip.sanctuary_slug == "cozumel-2027",
     ).first()
     assert nos_trip is not None
     assert nos_trip.total_investment == 3250.0

@@ -226,7 +226,7 @@ def test_pasted_text_adds_to_known_allergies_and_invents_no_deposit(admin_client
     email = f"paste-{uuid.uuid4().hex[:6]}@example.com"
     trip = make_trip(admin_client, email=email, name="Paste Guest")
     admin_client.patch(f"{CRM}/clients/{trip['client_id']}", json={"dietary_requirements": "Severe peanut allergy"})
-    run_action(admin_client, "smart_paste_extract", {"raw_text": f"Guest: Paste Guest {email} Package Total: $6,000.00 Nosara. Vegan please."})
+    run_action(admin_client, "smart_paste_extract", {"raw_text": f"Guest: Paste Guest {email} Package Total: $6,000.00 Cozumel. Vegan please."})
     assert guest(admin_client, trip["client_id"])["client"]["dietary_requirements"] == "Severe peanut allergy; Vegan"
     pasted = next(t for t in guest(admin_client, trip["client_id"])["trips"] if t["total_investment"] == 6000)
     assert (pasted["paid_amount"], pasted["status"]) == (0, "PROPOSED_ITINERARY")

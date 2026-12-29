@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     RESEND_CONCIERGE_FROM_EMAIL: str = os.getenv("RESEND_CONCIERGE_FROM_EMAIL", "KAI Concierge Desk <concierge@kaiwellnessretreats.com>")
     # Senders must use a Resend-verified domain (kaiwellnessretreats.com); guest replies route to Kareena.
     RESEND_REPLY_TO_EMAIL: str = os.getenv("RESEND_REPLY_TO_EMAIL", "kareena@grandtravelcruise.com")
+    # Guests' answers also come here. Resend receives it, and Kai puts each one on the guest's page.
+    GUEST_REPLIES_EMAIL: str = os.getenv("GUEST_REPLIES_EMAIL", "guests@kaiwellnessretreats.com").strip()
     KAREENA_ROUTING_EMAIL: str = os.getenv("KAREENA_ROUTING_EMAIL", "kareena@grandtravelcruise.com")
     ARMAAN_ROUTING_EMAIL: str = os.getenv("ARMAAN_ROUTING_EMAIL", "armaan@grandtravelcruise.com")
 

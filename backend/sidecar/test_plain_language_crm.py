@@ -112,6 +112,25 @@ def test_a_replaced_value_is_shown_beside_the_new_one(admin_client, guest):
     assert step["details"] == [{"label": "Food and allergies", "value": "Allergic to eggs", "added_to": "Vegan"}]
 
 
+@pytest.mark.parametrize("other, message, field, value", [
+    ("Lena Room", "she is allergic to eggs and she wants a quiet room", "dietary_requirements", "Allergic to eggs"),
+    ("May Carter", "her passport expires May 2nd 2036", "passport_expiry", "2036-05-02"),
+    ("Tessa New", "her new phone number is 832-555-0177", "phone", "832-555-0177"),
+])
+def test_an_everyday_word_is_not_another_guest(admin_client, retreat, guest, other, message, field, value):
+    trip = book(admin_client, retreat, other, "CONFIRMED", window(40))
+    edit(CRMClient, trip["client_id"], phone="832-555-0177")  # a couple may share one number
+    step = steps_of(tell(admin_client, guest, message))["upsert_client"]
+    assert step["client_id"] == guest["client_id"] and step[field] == value
+
+
+def test_another_guest_named_in_the_note_is_still_meant(admin_client, retreat, guest):
+    name = unique_name("Delphine")
+    trip = book(admin_client, retreat, name, "CONFIRMED", window(40))
+    for typed in (name, name.split()[1].lower()):
+        assert steps_of(tell(admin_client, guest, f"called {typed}, she is vegan"))["upsert_client"]["client_id"] == trip["client_id"]
+
+
 def test_two_facts_in_one_line_are_both_saved(admin_client, guest):
     steps = steps_of(tell(admin_client, guest, "Her new phone is 832-555-0142, flight is AA1234 landing at 2:15pm"))
     assert steps["upsert_client"]["phone"] == "832-555-0142"

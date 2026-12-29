@@ -99,7 +99,7 @@ def _voucher_total(text: str) -> Tuple[Optional[float], Optional[str]]:
     return _money_in(text) or (None, None)
 
 
-def parse_voucher_text(document_text: Optional[str], sanctuary_slug: str = "nosara") -> Dict[str, Any]:
+def parse_voucher_text(document_text: Optional[str], sanctuary_slug: str = "cozumel-2027") -> Dict[str, Any]:
     """
     Extracts dates, confirmation numbers, room tiers, and rate details
     from raw voucher or contract text.

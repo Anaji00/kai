@@ -28,6 +28,7 @@ import {
 import { addDays, formatDay, officeToday, passportLabel, relativeDays, usd } from "@/lib/crm-display";
 import { notify } from "@/lib/portal-dialog";
 import AskBox from "@/components/portal/AskBox";
+import NewGuestEmails from "./NewGuestEmails";
 import StartHere from "./StartHere";
 import TaskTemplatePicker from "./TaskTemplatePicker";
 
@@ -395,6 +396,8 @@ export default function TodayTab({ revision, clients, trips, onInspectGuest, onI
       />
 
       <StartHere steps={data.next_steps} onInspectGuest={onInspectGuest} onFinishTask={finishTask} onChanged={reload} onNotify={onNotify} />
+
+      <NewGuestEmails onInspectGuest={onInspectGuest} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
         <section aria-label="Tasks" className="bg-white rounded-xl border border-[#E5DDD0] p-4 space-y-3">

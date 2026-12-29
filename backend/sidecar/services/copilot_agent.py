@@ -3,7 +3,9 @@ import re
 from typing import Dict, Any, List, Optional
 
 from backend.config import settings
+from backend.services.retreats_service import is_paused
 from backend.sidecar.services.thesis_rag import SANCTUARY_KNOWLEDGE_SEEDS
+from backend.sidecar.services.emergency_care import care_for
 from backend.sidecar.services.hospitality_client import hospitality_service
 from backend.sidecar.services.geo_routing_service import compute_custom_route
 from backend.sidecar.services.weather_service import fetch_sanctuary_weather_sync, SANCTUARY_COORDS
@@ -271,10 +273,9 @@ class ClinicalCopilotAgent:
             "villa_tier": "Ocean View Suite",
             "suite_tier": "Ocean View Suite",
             "shared_tier": "Ocean View Double Suite",
-            # The retreat's starting price, $2,500 for 4 nights.
-            "nightly_rate_villa": 625,
-            "nightly_rate_suite": 625,
-            "nightly_rate_shared": 625,
+            # The starting price on the website.
+            "starting_price": 2500,
+            "starting_nights": 4,
         },
         "nosara": {
             "slug": "nosara",
@@ -287,12 +288,9 @@ class ClinicalCopilotAgent:
             "villa_tier": "Private Ocean Canopy Villa",
             "suite_tier": "Sacred Garden Suite",
             "shared_tier": "Shared Ocean Pavilion",
-            "nightly_rate_villa": 1900,
-            "nightly_rate_suite": 1420,
-            "nightly_rate_shared": 1130,
-            "standard_6night_villa": 11500,
-            "standard_6night_suite": 8500,
-            "standard_6night_shared": 6800,
+            # The starting price on the website.
+            "starting_price": 3850,
+            "starting_nights": 6,
         },
         "amalfi": {
             "slug": "amalfi",
@@ -305,12 +303,9 @@ class ClinicalCopilotAgent:
             "villa_tier": "Cliffside Stillness Suite",
             "suite_tier": "Cliffside Stillness Suite",
             "shared_tier": "Shared Ocean Pavilion",
-            "nightly_rate_villa": 2100,
-            "nightly_rate_suite": 1600,
-            "nightly_rate_shared": 1250,
-            "standard_6night_villa": 12600,
-            "standard_6night_suite": 9600,
-            "standard_6night_shared": 7500,
+            # The starting price on the website.
+            "starting_price": 4650,
+            "starting_nights": 6,
         },
         "bali": {
             "slug": "bali",
@@ -323,12 +318,9 @@ class ClinicalCopilotAgent:
             "villa_tier": "Private Jungle Canopy Villa",
             "suite_tier": "Sacred Garden Suite",
             "shared_tier": "Shared Ocean Pavilion",
-            "nightly_rate_villa": 1800,
-            "nightly_rate_suite": 1350,
-            "nightly_rate_shared": 1100,
-            "standard_6night_villa": 10800,
-            "standard_6night_suite": 8100,
-            "standard_6night_shared": 6600,
+            # The starting price on the website.
+            "starting_price": 4200,
+            "starting_nights": 8,
         },
         "riviera-maya": {
             "slug": "riviera-maya",
@@ -341,12 +333,9 @@ class ClinicalCopilotAgent:
             "villa_tier": "Cenote & Botanical Ocean Villa",
             "suite_tier": "Sacred Garden Suite",
             "shared_tier": "Shared Ocean Pavilion",
-            "nightly_rate_villa": 1900,
-            "nightly_rate_suite": 1400,
-            "nightly_rate_shared": 1150,
-            "standard_6night_villa": 11400,
-            "standard_6night_suite": 8400,
-            "standard_6night_shared": 6900,
+            # The starting price on the website.
+            "starting_price": 2150,
+            "starting_nights": 3,
         },
         "puerto-vallarta-2027": {
             "slug": "puerto-vallarta-2027",
@@ -359,12 +348,9 @@ class ClinicalCopilotAgent:
             "villa_tier": "Two-Bedroom Oceanfront Penthouse Villa",
             "suite_tier": "Oceanfront King Suite",
             "shared_tier": "Shared Ocean Pavilion",
-            "nightly_rate_villa": 2100,
-            "nightly_rate_suite": 1580,
-            "nightly_rate_shared": 1200,
-            "standard_6night_villa": 12600,
-            "standard_6night_suite": 9500,
-            "standard_6night_shared": 7200,
+            # The starting price on the website.
+            "starting_price": 2450,
+            "starting_nights": 3,
         }
     }
 
@@ -379,7 +365,7 @@ class ClinicalCopilotAgent:
             return "bali"
         if any(w in t for w in ["vallarta", "valarta", "pvr", "jalisco", "sierra madre", "pv", "marival", "armony", "harmony"]):
             return "puerto-vallarta-2027"
-        if any(w in t for w in ["riviera", "rivera", "maya", "mexico", "tulum", "cancun", "cun", "el dorado", "dorado"]):
+        if any(w in t for w in ["riviera", "rivera", "maya", "tulum", "cancun", "cun", "el dorado", "dorado"]):
             return "riviera-maya"
         if any(w in t for w in ["nosara", "noasra", "nosra", "nossara", "rnnosara", "costa rica", "nicoya", "lir", "liberia"]):
             return "nosara"
@@ -574,24 +560,20 @@ class ClinicalCopilotAgent:
 
         # Room tier & pricing
         tier_name = s_cfg["villa_tier"]
-        nightly_rate = s_cfg["nightly_rate_villa"]
         if "cliffside" in msg_lower or "plunge" in msg_lower:
             tier_name = "Private Cliffside Plunge Villa"
-            nightly_rate = s_cfg["nightly_rate_villa"]
         elif "penthouse" in msg_lower:
             tier_name = "Two-Bedroom Oceanfront Penthouse Villa"
-            nightly_rate = s_cfg["nightly_rate_villa"]
         elif "king suite" in msg_lower or "oceanfront king" in msg_lower:
             tier_name = "Oceanfront King Suite"
-            nightly_rate = s_cfg["nightly_rate_suite"]
         elif re.search(r"\b(?:king|suite)\b", msg_lower):
             tier_name = s_cfg["suite_tier"]
-            nightly_rate = s_cfg["nightly_rate_suite"]
         elif "shared" in msg_lower or "pavilion" in msg_lower:
             tier_name = s_cfg["shared_tier"]
-            nightly_rate = s_cfg["nightly_rate_shared"]
 
-        total_amount = nightly_rate * nights
+        # The website has one starting price for each retreat, not a price for each room.
+        nightly_rate = s_cfg["starting_price"] / s_cfg["starting_nights"]
+        total_amount = round(nightly_rate * nights, 2)
         deposit_30 = round(total_amount * 0.30, 2)
         balance_70 = round(total_amount * 0.70, 2)
 
@@ -625,7 +607,7 @@ class ClinicalCopilotAgent:
             "sanctuary_config": s_cfg,
             "nights": nights,
             "room_tier": tier_name,
-            "nightly_rate": nightly_rate,
+            "nightly_rate": round(nightly_rate, 2),
             "total_amount": total_amount,
             "deposit_30": deposit_30,
             "balance_70": balance_70,
@@ -640,8 +622,8 @@ class ClinicalCopilotAgent:
     @staticmethod
     def _retreat_capacity(db: Any) -> List[Dict[str, Any]]:
         """Each retreat's dates, places and live bookings, from the CRM."""
-        from backend.models import SanctuaryCohort
         from backend.sidecar.models import CRMTrip
+        from backend.sidecar.services.cohort_capacity import listed_cohorts
 
         booked: Dict[str, int] = {}
         for trip in db.query(CRMTrip):
@@ -649,7 +631,7 @@ class ClinicalCopilotAgent:
                 slug = (trip.sanctuary_slug or "").lower()
                 booked[slug] = booked.get(slug, 0) + 1
         rows = []
-        for cohort in db.query(SanctuaryCohort).order_by(SanctuaryCohort.id):
+        for cohort in listed_cohorts(db):
             taken = booked.get((cohort.slug or "").lower(), 0)
             limit = int(cohort.capacity_limit or 0)
             rows.append({"slug": cohort.slug, "title": cohort.title, "dates": cohort.dates, "booked": taken, "capacity": limit, "open": max(0, limit - taken)})
@@ -857,7 +839,7 @@ class ClinicalCopilotAgent:
                 f"• **30% Deposit**: **${pr.get('deposit_30_usd', 0):,.2f} USD**\n"
                 f"• **Balance**: **${pr.get('balance_70_usd', 0):,.2f} USD** (due 60 days before the retreat)\n"
                 f"• **Transfer**: from {tr.get('airport')} ({tr.get('estimated_duration')})\n\n"
-                "This is an estimate from the starting price for each night. Nothing has been booked or saved."
+                "This is an estimate from the starting price on the website, and the room can change it. Nothing has been booked or saved."
             )
         elif booking_tc and booking_tc.get("summary"):
             parts.append(f"### Retreat Booking Quote\n{booking_tc['summary']}")
@@ -1058,6 +1040,29 @@ class ClinicalCopilotAgent:
                 "model_used": "KAI-Universal-Toolkit-v1",
             }
 
+        # Check for booking & stay calculation requests (e.g. Frank Lucas for Nosara, 3 nights, or shorthand "jordan pope, amalfi")
+        booking_calc = self.parse_booking_request(
+            message,
+            sanctuary_slug=target_sanctuary,
+            db=db,
+            conversation_history=conversation_history,
+            active_context=active_context
+        )
+        if booking_calc and is_paused(booking_calc["sanctuary_slug"]):
+            paused_text = f"{booking_calc['sanctuary_config']['name']} is not offered at the moment, so I have no price for it and booked nothing. On offer now: Cozumel, Puerto Vallarta and private groups."
+            return {
+                "response_text": iter([paused_text]) if stream else paused_text,
+                "mode": mode,
+                "safety_level": safety_level,
+                "safety_screened": safety_screened,
+                "tool_calls": tool_calls,
+                "citations": [],
+                "suggested_followups": ["How many places are left?"],
+                "form_fill_proposal": None,
+                "sanctuary_slug": target_sanctuary,
+                "model_used": "KAI-Universal-Toolkit-v1",
+            }
+
         # 3d. A small box on a page keeps what it did not understand as a note, or says so. No long reply is made up.
         kept = None
         if inline and db is not None:
@@ -1077,14 +1082,6 @@ class ClinicalCopilotAgent:
                 "model_used": "KAI-Universal-Toolkit-v1",
             }
 
-        # Check for booking & stay calculation requests (e.g. Frank Lucas for Nosara, 3 nights, or shorthand "jordan pope, amalfi")
-        booking_calc = self.parse_booking_request(
-            message,
-            sanctuary_slug=target_sanctuary,
-            db=db,
-            conversation_history=conversation_history,
-            active_context=active_context
-        )
         if booking_calc:
             s_cfg = booking_calc["sanctuary_config"]
             tool_calls.append({
@@ -1120,7 +1117,7 @@ class ClinicalCopilotAgent:
             domain_context_snippets.append(
                 f"PRICE ESTIMATE for {booking_calc['guest_name']} (nothing is booked or saved):\n"
                 f"* {s_cfg['name']}, {booking_calc['nights']} nights, {booking_calc['room_tier']}\n"
-                f"* About ${booking_calc['total_amount']:,.2f} USD at the assistant's standard nightly rate; the retreat's own room price wins.\n"
+                f"* About ${booking_calc['total_amount']:,.2f} USD from the starting price on the website; the agreed room price wins.\n"
                 f"* 30% deposit ${booking_calc['deposit_30']:,.2f}, balance ${booking_calc['balance_70']:,.2f}\n"
                 f"* {booking_calc['remaining_spots']} of {booking_calc['capacity_limit']} places open\n"
                 "* Say it is an estimate, and that to book they should name the guest, the retreat and the agreed price."
@@ -1335,10 +1332,10 @@ class ClinicalCopilotAgent:
                     "hotels": [h["name"] for h in hotels]
                 })
                 hotel_lines = [
-                    f"* {h['name']} ({h['gateway_name']}, ${h['nightly_rate_usd']}/night, {h['distance_to_airport']}): {h['sanctuary_proximity']}. Amenities: {', '.join(h['amenities'][:3])}"
+                    f"* {h['name']} ({h['gateway_name']}, {h['distance_to_airport']}): {h['sanctuary_proximity']}. Amenities: {', '.join(h['amenities'][:3])}"
                     for h in hotels
                 ]
-                domain_context_snippets.append("HOTELS NEAR THE AIRPORT (a fixed list; prices are examples, check them before quoting):\n" + "\n".join(hotel_lines))
+                domain_context_snippets.append("HOTELS NEAR THE AIRPORT (a fixed list without prices or availability; tell staff to look both up):\n" + "\n".join(hotel_lines))
 
         # Check for email drafting inquiries (Only when explicitly requested by Kareena)
         if any(kw in msg_lower for kw in ["draft email", "draft consultation", "follow-up email", "welcome email", "write email", "send email", "email for", "email to"]):
@@ -1544,6 +1541,7 @@ class ClinicalCopilotAgent:
                     "sanctuary": target_sanctuary,
                     "country": guide.country
                 })
+                care = care_for(guide.sanctuary_slug)
                 packing_str = ", ".join(guide.packing_checklist) if isinstance(guide.packing_checklist, list) else str(guide.packing_checklist)
                 domain_context_snippets.append(
                     f"DESTINATION GUIDE for {target_sanctuary.title()} ({guide.country}):\n"
@@ -1551,13 +1549,14 @@ class ClinicalCopilotAgent:
                     f"* Local customs: {guide.temple_customs}\n"
                     f"* Time zone: UTC {guide.circadian_timezone_offset:+d} hours\n"
                     f"* Packing list: {packing_str}\n"
-                    f"* Nearest hospital: {guide.emergency_clinic_distance}\n"
+                    f"* Ambulance: {care.ambulance if care else 'not on file'}\n"
+                    f"* Hospital: {guide.emergency_clinic_distance}\n"
                     f"* Local phone number: {guide.local_concierge_phone}"
                 )
 
         # Check for executive finance / buyout folio inquiries
         if mode == "executive_finance" or any(kw in msg_lower for kw in ["folio", "buyout", "split folio", "installments", "wire reconciliation", "margins", "profitability", "gross margin", "finance", "30/70"]):
-            s_cfg = ClinicalCopilotAgent.SANCTUARY_CONFIG.get(target_sanctuary, ClinicalCopilotAgent.SANCTUARY_CONFIG["nosara"])
+            s_cfg = ClinicalCopilotAgent.SANCTUARY_CONFIG.get(target_sanctuary, ClinicalCopilotAgent.SANCTUARY_CONFIG["cozumel-2027"])
             money = self._query_with_session(db, lambda session: self._retreat_money(target_sanctuary, session))
             folio_summary = (
                 f"### Retreat money · {s_cfg['name']}\n"
@@ -1571,7 +1570,7 @@ class ClinicalCopilotAgent:
 
         # Check for flight radar / chauffeur run-sheet inquiries
         if mode == "travel_logistics" or any(kw in msg_lower for kw in ["/radar", "/transit", "/chauffeur", "/flights", "waves", "chauffeur manifest", "driver sheet", "driver", "pickup", "pickups", "airport", "arrivals", "whatsapp run-sheet", "cirium", "flight radar", "g650er", "part 135", "reroute", "lost luggage"]):
-            s_cfg = ClinicalCopilotAgent.SANCTUARY_CONFIG.get(target_sanctuary, ClinicalCopilotAgent.SANCTUARY_CONFIG["nosara"])
+            s_cfg = ClinicalCopilotAgent.SANCTUARY_CONFIG.get(target_sanctuary, ClinicalCopilotAgent.SANCTUARY_CONFIG["cozumel-2027"])
             radar_summary = self._build_chauffeur_manifest(target_sanctuary, s_cfg, db)
             tool_calls.append({
                 "tool": "generate_chauffeur_radar_manifest",
@@ -1598,7 +1597,7 @@ class ClinicalCopilotAgent:
 
         # Check for chef hospitality & dietary banquet matrix inquiries
         if mode == "chef_hospitality" or any(kw in msg_lower for kw in ["/chef", "banquet matrix", "dietary matrix", "allergen matrix", "allergies", "dietary list", "chef list"]):
-            s_cfg = ClinicalCopilotAgent.SANCTUARY_CONFIG.get(target_sanctuary, ClinicalCopilotAgent.SANCTUARY_CONFIG["nosara"])
+            s_cfg = ClinicalCopilotAgent.SANCTUARY_CONFIG.get(target_sanctuary, ClinicalCopilotAgent.SANCTUARY_CONFIG["cozumel-2027"])
             chef_summary = self._build_dietary_matrix(target_sanctuary, s_cfg, db)
             tool_calls.append({
                 "tool": "generate_chef_dietary_matrix",
@@ -1628,7 +1627,8 @@ Use only guest names, flights, drivers, dietary notes, and figures present in th
 
 CORE RULES:
 1. This is a travel business first. Talk about yoga, wellness or health only when the question is about them.
-2. Groups are kept to 14 guests at most.
+2. Groups are kept to 14 guests at most. Retreats on offer now: Cozumel and Puerto Vallarta, and private groups. No other retreat is offered:
+   never suggest, price or book one. Guests already on file for another retreat are still looked after.
 3. Never give medical advice. If a health note matters, say that a nurse should look at it.
 4. NOTHING IS SAVED FROM THIS CHAT:
    - You cannot change a record. A change is prepared as a card the operator approves; without a card, nothing was prepared.

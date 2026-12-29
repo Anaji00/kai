@@ -646,7 +646,7 @@ function ClientForm({
                   type="text"
                   value={referredBy}
                   onChange={(e) => setReferredBy(e.target.value)}
-                  placeholder="e.g. Sarah Jenkins (Riviera Maya Alumni)"
+                  placeholder="e.g. Sarah Jenkins (past guest)"
                   className="w-full px-3 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none"
                 />
               </div>
@@ -658,7 +658,7 @@ function ClientForm({
                   type="text"
                   value={alumniCohortsText}
                   onChange={(e) => setAlumniCohortsText(e.target.value)}
-                  placeholder="e.g. riviera-maya"
+                  placeholder="e.g. cozumel-2027"
                   className="w-full px-3 py-1.5 rounded-lg bg-[#FAF7F2] border border-[#E5DDD0] text-[#2D3E35] focus:bg-white focus:outline-none"
                 />
               </div>

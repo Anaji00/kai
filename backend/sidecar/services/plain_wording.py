@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from backend.models import ActionDraft
 from backend.sidecar import models
+from backend.sidecar.services.emergency_care import EMERGENCY_CARE
 
 # Model and column, then the first 16 digits of the old text's SHA-1 with the text that replaces it.
 PLAIN_TEXTS = {
@@ -164,9 +165,22 @@ PLAIN_TEXTS = {
             "b0fef243b4584864": ["Light clothes that cover knees and shoulders", "Insect repellent", "Shoes that are easy to take off", "A small bag for day trips"],
             "bb4648b210c0ceb2": ["Biodegradable sunscreen", "Water shoes", "1 light layer for the evening", "Light, comfortable clothes"],
         },
+        # Hospitals and phone numbers nobody had checked.
         "emergency_clinic_distance": {
-            "9fa74a3a1e5a681c": "12 minutes to Hospital CMQ Riviera Nayarit / Punta de Mita (Bilingual 24/7 private hospital)",
-            "89709ca9c708f494": "12 minutes to Paradise Medical Center (Bilingual 24/7 private clinic)",
+            "9fa74a3a1e5a681c": EMERGENCY_CARE["puerto-vallarta"].line,
+            "89709ca9c708f494": EMERGENCY_CARE["nosara"].line,
+            "fcdc1a7983a45a13": EMERGENCY_CARE["puerto-vallarta"].line,
+            "701d41214748e1e8": EMERGENCY_CARE["nosara"].line,
+            "906e1b8086b2db1e": EMERGENCY_CARE["amalfi"].line,
+            "3bb9b807eec22362": EMERGENCY_CARE["bali"].line,
+            "d0092ddb2b188f0b": EMERGENCY_CARE["riviera-maya"].line,
+        },
+        "local_concierge_phone": {
+            "fa5822902c4cd33c": "Not on file",
+            "9f8cb5c07ac13043": "Not on file",
+            "cf18b4e36c27f7de": "Not on file",
+            "5c61743fc80b4d6f": "Not on file",
+            "00796eb1792cdb3b": "Not on file",
         },
     },
 }

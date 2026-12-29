@@ -5,9 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUp, Loader2, Sparkles, X } from "lucide-react";
 import { failureText } from "@/lib/api-error";
-import { notify } from "@/lib/portal-dialog";
 import { dispatchCrmCommand } from "@/lib/portal-form-bus";
-import { type CopilotChatResponse, askKai, executeCopilotCrmAction, undoCrmChange } from "@/lib/sidecar-api";
+import { saveProposal } from "@/lib/save-proposal";
+import { type CopilotChatResponse, askKai } from "@/lib/sidecar-api";
 import ProposedChanges, { needsApproval } from "./ProposedChanges";
 import ReplyText from "./ReplyText";
 
@@ -77,23 +77,9 @@ export default function AskBox({ label, placeholder, examples, guest, retreatSlu
     setBusy("saving");
     setError(null);
     try {
-      const result = await executeCopilotCrmAction({
-        form_type: toSave.form_type,
-        action_type: toSave.action_type,
-        target_id: toSave.target_id,
-        steps: toSave.steps,
-        sanctuary_slug: retreatSlug,
-        fields: toSave.fields || {},
-      });
-      if (!result.success) throw new Error(result.error || result.summary || "That was not saved");
-      const undoId = result.undo_id;
+      await saveProposal(toSave, retreatSlug);
       setText("");
       clear();
-      notify(
-        `Saved: ${toSave.steps?.map((step) => step.title).join(", ") || toSave.form_title}`,
-        "success",
-        undoId ? { label: "Undo", run: () => undoCrmChange(undoId).then(() => "Undone. Everything is as it was before.") } : undefined
-      );
     } catch (err) {
       setError(failureText(err, "That was not saved"));
     } finally {

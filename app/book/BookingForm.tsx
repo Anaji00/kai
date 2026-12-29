@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import confetti from "canvas-confetti";
 import { submitBookingInquiry } from "@/app/actions/booking";
-import { RETREATS, getRetreatById } from "@/lib/retreats";
+import { OFFERED_RETREATS, getRetreatById } from "@/lib/retreats";
 import { placesLeftLabel, useLivePlaces } from "@/lib/live-places";
 import { BookingFormState } from "@/lib/types";
 
@@ -28,7 +28,10 @@ const initialState: BookingFormState = {
 
 export default function BookingForm() {
   const searchParams = useSearchParams();
-  const preselectedRetreatParam = searchParams.get("retreat") || "cozumel-2027";
+  // An old link to a retreat that is not on offer opens the form for the next one.
+  const asked = searchParams.get("retreat");
+  const preselectedRetreatParam =
+    asked === "custom" ? asked : (OFFERED_RETREATS.find((r) => r.id === asked || r.slug === asked) ?? OFFERED_RETREATS[0]).id;
 
   const [selectedRetreatId, setSelectedRetreatId] = useState<string>(preselectedRetreatParam);
   const [prevParam, setPrevParam] = useState<string>(preselectedRetreatParam);
@@ -310,7 +313,7 @@ export default function BookingForm() {
                     onChange={(e) => setSelectedRetreatId(e.target.value)}
                     className="w-full rounded-2xl border border-sand-border bg-sand/40 px-4 py-3 text-xs text-sage focus:border-olive focus:outline-none focus:ring-1 focus:ring-olive transition-colors"
                   >
-                    {RETREATS.map((r) => (
+                    {OFFERED_RETREATS.map((r) => (
                       <option key={r.id} value={r.id}>
                         {r.id === "cozumel-2027"
                           ? `NEXT RETREAT: ${r.destination} (${r.dates}) — Dreams Cape Cozumel`

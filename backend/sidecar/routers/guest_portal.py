@@ -326,7 +326,7 @@ def generate_portal_token(
         intake_id=intake.id,
         client_name=intake.client_name,
         email=intake.email,
-        sanctuary_slug=intake.sanctuary_slug or "nosara",
+        sanctuary_slug=intake.sanctuary_slug or "cozumel-2027",
         room_tier=intake.room_tier or "Private Villa Sanctuary",
         flight_request=intake.flight_request,
         wellness_profile=intake.wellness_profile,
@@ -342,8 +342,8 @@ def generate_portal_token(
                 email=intake.email,
                 phone=intake.phone,
                 portal_url=result["portal_url"],
-                sanctuary_name=(intake.sanctuary_slug or "nosara").replace("-", " ").title(),
-                sanctuary_slug=intake.sanctuary_slug or "nosara",
+                sanctuary_name=(intake.sanctuary_slug or "cozumel-2027").replace("-", " ").title(),
+                sanctuary_slug=intake.sanctuary_slug or "cozumel-2027",
             )
             draft_info = {"draft_id": draft.id, "type": draft.type, "status": draft.status}
         except Exception as e:

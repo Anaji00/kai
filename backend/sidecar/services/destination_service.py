@@ -2,6 +2,9 @@ import re
 from typing import Optional, Dict, Any
 from sqlalchemy.orm import Session
 from backend.sidecar.models import DestinationGuide, generate_uuid_str
+from backend.sidecar.services.emergency_care import EMERGENCY_CARE
+
+NOT_ON_FILE = "Not on file"
 
 _ALLOWED_GUIDE_FIELDS = {
     "country",
@@ -90,7 +93,7 @@ def update_destination_guide(db: Session, sanctuary_slug: str, data: Dict[str, A
             circadian_timezone_offset=sanitized.get("circadian_timezone_offset", -6),
             packing_checklist=sanitized.get("packing_checklist", []),
             emergency_clinic_distance=sanitized.get("emergency_clinic_distance", "Not on file: confirm the nearest hospital"),
-            local_concierge_phone=sanitized.get("local_concierge_phone", "Not on file")
+            local_concierge_phone=sanitized.get("local_concierge_phone", NOT_ON_FILE)
         )
         db.add(guide)
     else:
@@ -125,8 +128,27 @@ def seed_default_destination_guides_if_empty(db: Session) -> None:
                 "Walking sandals and beach shoes",
                 "Valid passport and reusable insulated water bottle"
             ],
-            emergency_clinic_distance="12 minutes to Hospital CMQ Riviera Nayarit / Punta de Mita (Bilingual 24/7 private hospital)",
-            local_concierge_phone="+52-322-226-8200"
+            emergency_clinic_distance=EMERGENCY_CARE["puerto-vallarta"].line,
+            local_concierge_phone=NOT_ON_FILE
+        ),
+        DestinationGuide(
+            id=generate_uuid_str(),
+            sanctuary_slug="cozumel",
+            country="Mexico (Cozumel, Quintana Roo)",
+            visa_requirements="No visa required for US, Canadian, and EU passport holders for stays up to 180 days.",
+            passport_validity="Must be valid for at least 6 months from your scheduled retreat departure date.",
+            temple_customs="Only biodegradable sunscreen is allowed in the marine park. Tipping is customary.",
+            circadian_timezone_offset=-5,  # Eastern Standard Time
+            packing_checklist=[
+                "Light, comfortable clothes",
+                "2 swimsuits",
+                "Biodegradable sunscreen, sunglasses and a sun hat",
+                "Water shoes and sandals",
+                "1 light layer for the evening",
+                "Valid passport and a refillable water bottle",
+            ],
+            emergency_clinic_distance=EMERGENCY_CARE["cozumel"].line,
+            local_concierge_phone=NOT_ON_FILE
         ),
         DestinationGuide(
             id=generate_uuid_str(),
@@ -144,8 +166,8 @@ def seed_default_destination_guides_if_empty(db: Session) -> None:
                 "Light rain jacket",
                 "Your medicines in their original packaging"
             ],
-            emergency_clinic_distance="12 minutes to Paradise Medical Center (Bilingual 24/7 private clinic)",
-            local_concierge_phone="+506-2682-0450"
+            emergency_clinic_distance=EMERGENCY_CARE["nosara"].line,
+            local_concierge_phone=NOT_ON_FILE
         ),
         DestinationGuide(
             id=generate_uuid_str(),
@@ -161,8 +183,8 @@ def seed_default_destination_guides_if_empty(db: Session) -> None:
                 "Sunglasses and a sun hat",
                 "Swimwear"
             ],
-            emergency_clinic_distance="20 minutes to Amalfi Coast Emergency Care (Presidio Ospedaliero di Castiglione)",
-            local_concierge_phone="+39-089-871-200"
+            emergency_clinic_distance=EMERGENCY_CARE["amalfi"].line,
+            local_concierge_phone=NOT_ON_FILE
         ),
         DestinationGuide(
             id=generate_uuid_str(),
@@ -178,8 +200,8 @@ def seed_default_destination_guides_if_empty(db: Session) -> None:
                 "Shoes that are easy to take off",
                 "A small bag for day trips"
             ],
-            emergency_clinic_distance="15 minutes to BIMC Hospital Ubud (International standard medical center)",
-            local_concierge_phone="+62-361-975-400"
+            emergency_clinic_distance=EMERGENCY_CARE["bali"].line,
+            local_concierge_phone=NOT_ON_FILE
         ),
         DestinationGuide(
             id=generate_uuid_str(),
@@ -195,8 +217,8 @@ def seed_default_destination_guides_if_empty(db: Session) -> None:
                 "1 light layer for the evening",
                 "Light, comfortable clothes"
             ],
-            emergency_clinic_distance="10 minutes to Costamed Tulum International Hospital",
-            local_concierge_phone="+52-984-871-300"
+            emergency_clinic_distance=EMERGENCY_CARE["riviera-maya"].line,
+            local_concierge_phone=NOT_ON_FILE
         )
     ]
     to_add = [g for g in default_guides if g.sanctuary_slug not in existing_slugs]

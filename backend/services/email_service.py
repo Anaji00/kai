@@ -6,7 +6,7 @@ import uuid
 import requests
 from email.utils import formataddr, parseaddr
 from email_validator import EmailNotValidError, validate_email
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Union
 from backend.config import settings
 
 logger = logging.getLogger("kai_email_service")
@@ -43,6 +43,11 @@ def _sanitize_header_value(value: Optional[str]) -> str:
     if not value:
         return ""
     return " ".join(value.replace("\r", " ").replace("\n", " ").split()).strip()
+
+
+def _reply_to_values(value: Union[str, List[str], None]) -> List[str]:
+    """Every usable Reply-To address. One that is not valid is left out, and the others still count."""
+    return [clean for one in ([value] if isinstance(value, str) else value or []) if (clean := _clean_reply_to(one))]
 
 
 def _clean_reply_to(value: Optional[str]) -> Optional[str]:
@@ -109,7 +114,7 @@ def _send_smtp_email(
     html_content: Optional[str] = None,
     display_name: str = "KAI Sanctuary Reservations",
     text_content: Optional[str] = None,
-    reply_to: Optional[str] = None,
+    reply_to: Union[str, List[str], None] = None,
 ) -> bool:
     import smtplib
     import ssl
@@ -135,9 +140,9 @@ def _send_smtp_email(
         msg["Subject"] = safe_subject
         msg["From"] = from_header
         msg["To"] = ", ".join(clean_recipients)
-        safe_reply_to = _clean_reply_to(reply_to)
+        safe_reply_to = _reply_to_values(reply_to)
         if safe_reply_to:
-            msg["Reply-To"] = safe_reply_to
+            msg["Reply-To"] = ", ".join(safe_reply_to)
         if text_content:
             msg.attach(MIMEText(text_content, "plain", "utf-8"))
         if html_content:
@@ -170,7 +175,7 @@ def send_email_with_smtp_fallback(
     from_email: Optional[str] = None,
     display_name: str = "KAI Concierge Desk",
     force_live: bool = False,
-    reply_to: Optional[str] = None,
+    reply_to: Union[str, List[str], None] = None,
     idempotency_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
@@ -251,9 +256,9 @@ def send_email_with_smtp_fallback(
             "subject": subject,
         }
         # Reply-To is set explicitly by each caller; there is no implicit default.
-        safe_reply_to = _clean_reply_to(reply_to)
+        safe_reply_to = _reply_to_values(reply_to)
         if safe_reply_to:
-            payload["reply_to"] = safe_reply_to
+            payload["reply_to"] = safe_reply_to if len(safe_reply_to) > 1 else safe_reply_to[0]
         if html_body:
             payload["html"] = html_body
         if text_body or not html_body:

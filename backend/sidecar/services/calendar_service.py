@@ -70,14 +70,14 @@ def get_all_calendar_events(
     """
     from backend.models import SanctuaryCohort
     from backend.sidecar.models import CRMTrip
-    from backend.sidecar.services.cohort_capacity import retreat_names
+    from backend.sidecar.services.cohort_capacity import listed_cohorts, retreat_names
     from backend.sidecar.services.milestone_scheduler import INACTIVE_TRIP_STATUSES, parse_cohort_start_date
 
     events: List[Dict[str, Any]] = []
     cohort_years: Dict[str, int] = {}
 
     # 1. Load live cohorts from DB
-    for c in db.query(SanctuaryCohort).all():
+    for c in listed_cohorts(db):
         start_d = parse_cohort_start_date(c.dates)
         if not start_d:
             continue

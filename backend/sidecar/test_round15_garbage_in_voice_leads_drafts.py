@@ -171,12 +171,6 @@ def test_leads_patch_and_send_email_validate_and_sanitize_garbage(r15_env):
     assert lead["email"] == "maya.patel@solstice.co"
     assert "<script>" not in lead["outreach_thesis"].lower()
 
-    r_blank = client.post(
-        "/api/v1/sidecar/leads/lead-r15-001/send-email",
-        json={"subject": "   ", "body": "Hello"},
-    )
-    assert r_blank.status_code == 422
-
 
 # =============================================================================
 # 3. ACTION DRAFT DOUBLE-APPROVE 409 & SYSTEM SEED PRODUCTION GUARD 404

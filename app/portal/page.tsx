@@ -238,7 +238,7 @@ export default function PortalDashboard() {
         client_name: f.client_name,
         email: f.email,
         phone: f.phone,
-        sanctuary_slug: f.sanctuary_slug || "nosara",
+        sanctuary_slug: f.sanctuary_slug || STAFF_RETREATS[0].slug,
         room_tier: f.room_tier || "Private Villa Sanctuary",
         clinical_profile: {
           intentions: f.clinical_notes || "",

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 logger = logging.getLogger("kai_hospitality_client")
 
-# Curated pre/post-retreat luxury hospitality inventory near sanctuary gateways
+# Hotels near the arrival airports. No prices: they change daily, so staff look them up when a guest asks.
 CURATED_GATEWAY_HOTELS = [
     {
         "id": "hotel_sjo_01",
@@ -13,13 +13,10 @@ CURATED_GATEWAY_HOTELS = [
         "name": "Finca Rosa Blanca Coffee Plantation Resort & Inn",
         "stars": 5,
         "luxury_tier": "Boutique Eco-Luxury",
-        "nightly_rate_usd": 395,
         "distance_to_airport": "15 mins to SJO",
         "sanctuary_proximity": "Ideal for overnight before private morning transfer to Nosara",
         "amenities": ["Organic Coffee Farm", "Chemical-free Springfed Pool", "Farm-to-Table Dining", "Spa Treatments"],
-        "hero_image": "https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1000&q=80",
-        "provider": "Expedia EPS Rapid",
-        "affiliate_url": "https://www.expedia.com/San-Jose-Hotels-Finca-Rosa-Blanca.h12345"
+        "hero_image": "https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1000&q=80"
     },
     {
         "id": "hotel_lir_01",
@@ -28,13 +25,10 @@ CURATED_GATEWAY_HOTELS = [
         "name": "Andaz Costa Rica Resort at Peninsula Papagayo",
         "stars": 5,
         "luxury_tier": "Ultra-Luxury Waterfront",
-        "nightly_rate_usd": 750,
         "distance_to_airport": "30 mins to LIR",
         "sanctuary_proximity": "Direct scenic coastal drive to Nosara / Guiones",
         "amenities": ["Onda Spa", "Adults-Only Saltwater Pool", "Private Beach House", "Mixology & Ceviche Bar"],
-        "hero_image": "https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1000&q=80",
-        "provider": "Expedia EPS Rapid",
-        "affiliate_url": "https://www.expedia.com/Liberia-Hotels-Andaz-Peninsula-Papagayo.h23456"
+        "hero_image": "https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1000&q=80"
     },
     {
         "id": "hotel_nap_01",
@@ -43,13 +37,10 @@ CURATED_GATEWAY_HOTELS = [
         "name": "Grand Hotel Excelsior Vittoria (Sorrento)",
         "stars": 5,
         "luxury_tier": "Historic Cliffside Luxury",
-        "nightly_rate_usd": 920,
         "distance_to_airport": "55 mins to NAP",
         "sanctuary_proximity": "Direct hydrofoil & private car gateway to Amalfi Sanctuary",
         "amenities": ["Michelin-Starred Dining", "Citrus Grove Pool", "Boutique Wellness Spa", "Panoramic Bay Views"],
-        "hero_image": "https://images.unsplash.com/photo-1533105079780-92b9be482077?auto=format&fit=crop&w=1000&q=80",
-        "provider": "Amadeus Hospitality GDS",
-        "affiliate_url": "https://www.expedia.com/Sorrento-Hotels-Grand-Hotel-Excelsior-Vittoria.h34567"
+        "hero_image": "https://images.unsplash.com/photo-1533105079780-92b9be482077?auto=format&fit=crop&w=1000&q=80"
     },
     {
         "id": "hotel_dps_01",
@@ -58,13 +49,10 @@ CURATED_GATEWAY_HOTELS = [
         "name": "The Legian Seminyak Bali",
         "stars": 5,
         "luxury_tier": "Oceanfront Sanctuary Suites",
-        "nightly_rate_usd": 580,
         "distance_to_airport": "25 mins to DPS",
         "sanctuary_proximity": "Ideal 1-night acclimation before private ascent to Ubud & Sidemen",
         "amenities": ["Three-Tiered Infinity Pool", "Holistic Wellness Spa", "Sunset Beachfront Lounge", "Butler Service"],
-        "hero_image": "https://images.unsplash.com/photo-1571896349842-33c89424de2d?auto=format&fit=crop&w=1000&q=80",
-        "provider": "Expedia EPS Rapid",
-        "affiliate_url": "https://www.expedia.com/Bali-Hotels-The-Legian.h45678"
+        "hero_image": "https://images.unsplash.com/photo-1571896349842-33c89424de2d?auto=format&fit=crop&w=1000&q=80"
     },
     {
         "id": "hotel_cun_01",
@@ -73,13 +61,10 @@ CURATED_GATEWAY_HOTELS = [
         "name": "Banyan Tree Mayakoba",
         "stars": 5,
         "luxury_tier": "Private Lagoon Pool Villas",
-        "nightly_rate_usd": 850,
         "distance_to_airport": "35 mins to CUN",
         "sanctuary_proximity": "Adjacent to KAI Riviera Maya Sacred Cenote sanctuary",
         "amenities": ["Hydrothermal Rainforest Spa", "Private Heated Plunge Pools", "Saffron Thai Overwater Dining", "Eco-Boats"],
-        "hero_image": "https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=1000&q=80",
-        "provider": "Expedia EPS Rapid",
-        "affiliate_url": "https://www.expedia.com/Riviera-Maya-Hotels-Banyan-Tree-Mayakoba.h56789"
+        "hero_image": "https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=1000&q=80"
     }
 ]
 

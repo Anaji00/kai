@@ -32,6 +32,7 @@ from backend.sidecar.services.cohort_capacity import (
     require_place,
 )
 from backend.sidecar.services.companions import unlink_companion
+from backend.sidecar.services.emergency_care import care_for
 from backend.sidecar.services.crm_ledger import (
     CANCELLED_STATUSES,
     FROZEN_TRIP_STATUSES,
@@ -1649,12 +1650,8 @@ def freeze_trip_medical_emergency(
 
         slug = (trip.sanctuary_slug or "").lower()
         if not local_facility:
-            if "puerto-vallarta" in slug or "marival" in slug:
-                local_facility = "Hospital Joya Marina Puerto Vallarta (Level 3 Trauma & Cardiac Care, +52 322 226 1010)"
-            elif "nosara" in slug:
-                local_facility = "Hospital Metropolitano & Nosara Red Cross Emergency Base (+506 2682 0405)"
-            else:
-                local_facility = "No hospital on file for this location. Confirm the nearest emergency hospital."
+            care = care_for(slug)
+            local_facility = f"{care.line}. Ambulance: {care.ambulance}" if care else "No hospital on file for this location. Confirm the nearest emergency hospital."
 
         trip.status = "MEDICAL_FREEZE"
         record = trip.cancellation_record if isinstance(trip.cancellation_record, dict) else {}
@@ -2675,7 +2672,7 @@ class SomaticPulseTriagePayload(BaseModel):
     intake_id: Optional[str] = None
     client_name: Optional[str] = None
     client_email: Optional[str] = None
-    sanctuary_slug: str = "nosara"
+    sanctuary_slug: str = "cozumel-2027"
     day_number: int = 1
     phase: str = "MORNING_AWAKENING"
     restorative_sleep_score: int = 8
@@ -3648,7 +3645,7 @@ class ThermalShockEscalationRequest(BaseModel):
     intake_id: Optional[str] = None
     client_email: Optional[str] = None
     client_name: Optional[str] = None
-    sanctuary_slug: str = "nosara"
+    sanctuary_slug: str = "cozumel-2027"
     day_number: int = Field(2, ge=0, le=60)
     spo2_percent: float = Field(88.0, ge=0, le=100, allow_inf_nan=False)
     resting_hr_bpm: int = Field(118, ge=0, le=300)

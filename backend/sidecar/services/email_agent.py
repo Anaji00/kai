@@ -100,7 +100,9 @@ def parse_and_stage_email(
 
     # Sanctuary matching
     sanctuary_slug = "puerto-vallarta-2027"
-    if "puerto vallarta" in body_lower or "marival" in body_lower or "vallarta" in body_lower or "harmony" in body_lower or "armony" in body_lower:
+    if "cozumel" in body_lower:
+        sanctuary_slug = "cozumel-2027"
+    elif "puerto vallarta" in body_lower or "marival" in body_lower or "vallarta" in body_lower or "harmony" in body_lower or "armony" in body_lower:
         sanctuary_slug = "puerto-vallarta-2027"
     elif "nosara" in body_lower or "costa rica" in body_lower:
         sanctuary_slug = "nosara"

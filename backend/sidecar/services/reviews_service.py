@@ -79,7 +79,7 @@ def process_inbound_review_webhook(
     """
     Processes inbound verified guest review webhook from guest survey or retreat check-out.
     """
-    sanctuary_slug = payload.get("sanctuary_slug", "nosara").lower()
+    sanctuary_slug = payload.get("sanctuary_slug", "cozumel-2027").lower()
     guest_name = payload.get("guest_name", "Anonymous Guest")
     stay_dates = payload.get("stay_dates", "Recent Retreat")
     rating = float(payload.get("rating", 5.0))
